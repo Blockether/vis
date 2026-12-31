@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { Example } from '@/design/Example';
-import { ItemChoice, ItemGroup } from './Item';
+import { Radio } from '@/components/Radio/Radio';
+import { Item, ItemGroup } from './Item';
 
 export const group = 'Controls';
 
@@ -12,9 +13,9 @@ export default function ItemExample() {
     <Example component="Item" summary="Choose one project.">
       <ItemGroup role="radiogroup" aria-label="Project" className="w-full sm:w-[calc((100%-var(--layout-lg))/2)]">
         {projects.map(name => (
-          <ItemChoice key={name} checked={selected === name} onClick={() => setSelected(name)}>
+          <Item key={name} leading={<Radio checked={selected === name} onCheckedChange={() => setSelected(name)} />}>
             {name}
-          </ItemChoice>
+          </Item>
         ))}
       </ItemGroup>
     </Example>

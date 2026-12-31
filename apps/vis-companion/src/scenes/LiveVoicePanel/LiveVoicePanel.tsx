@@ -1,3 +1,4 @@
+import { Item } from '@/components/Item/Item';
 import { useCallback, useEffect, useEffectEvent, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { Capacitor } from '@capacitor/core';
@@ -608,12 +609,9 @@ function VoiceConsent({ status, mobile, allowMobileTest, onAllowMobileTest, onDi
                 Mobile audio is unverified. Use low volume. Test speaker echo before relying on
                 hands-free voice.
               </p>
-              <Checkbox
-                checked={allowMobileTest}
-                onCheckedChange={onAllowMobileTest}
-              >
+              <Item leading={<Checkbox checked={allowMobileTest} onCheckedChange={onAllowMobileTest} />}>
                 Enable mobile audio testing
-              </Checkbox>
+              </Item>
             </>
           )}
           <Button variant="cancel" onClick={onDismiss}>Cancel</Button>

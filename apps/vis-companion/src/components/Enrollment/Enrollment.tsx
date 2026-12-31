@@ -1,3 +1,4 @@
+import { Item } from '@/components/Item/Item';
 import { useEffect, useRef, useState } from 'react';
 
 import { applicantPath } from '@/lib/applicantQr';
@@ -111,9 +112,9 @@ function Invitation({ prompt, onClose }: Props) {
       )}
       {phase === 'consent' && <Profile name={name} setName={setName} invalid={invalid} />}
       {phase === 'consent' && !existing && (
-        <Checkbox ref={consent} checked={store} onCheckedChange={setStore}>
+        <Item leading={<Checkbox ref={consent} checked={store} onCheckedChange={setStore} />}>
           Create my identity and store my sign-in keys on this device.
-        </Checkbox>
+        </Item>
       )}
       {path && <ApprovalCode path={path} />}
       {path && qr && <Button key={qr} copy={qr} label="Copy return code">Copy return code</Button>}

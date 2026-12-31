@@ -1,3 +1,4 @@
+import { Item } from '@/components/Item/Item';
 import type { VisualPick } from '@/lib/visualization-selection';
 import { useEffect, useRef, useState } from 'react';
 import type { VisualControls, VisualEdit, VisualField } from '@/lib/visualization-settings';
@@ -14,7 +15,7 @@ import { Switch } from '@/components/Switch/Switch';
 function Control({ field, change }: { field: VisualField; change: (value: VisualField['value']) => void }) {
   switch (field.type) {
     case 'toggle':
-      return <Switch size="sm" label={field.label} checked={field.value} onCheckedChange={change} />;
+      return <Switch className="switch-small" label={field.label} checked={field.value} onCheckedChange={change} />;
     case 'select':
       return (
         <Select aria-label={field.label} className="max-w-3/5 shrink-0 pr-0" options={field.options}
@@ -186,10 +187,10 @@ export function VisualizationControls({ view, edit, prepare, expand, collapse, p
             </div>
           )}
           {group.fields.map(field => (
-            <div key={field.id} className="flex min-h-8 items-center justify-between gap-x-(--layout-lg) py-(--layout-xs)">
+            <Item as="div" key={field.id} className="flex min-h-8 items-center justify-between gap-x-(--layout-lg) py-(--layout-xs)"
+              trailing={<Control field={field} change={value => edit({ group: group.id, field: field.id, value })} />}>
               <span className="min-w-0 break-words face-app type-ui emphasis-heading text-white">{field.label}</span>
-              <Control field={field} change={value => edit({ group: group.id, field: field.id, value })} />
-            </div>
+            </Item>
           ))}
         </SettingsItemList>
       ))}

@@ -1,3 +1,4 @@
+import { Item } from '@/components/Item/Item';
 import { SaveIndicator } from '@/components/SaveIndicator/SaveIndicator';
 import { type SaveStatus } from '@/lib/ui/use-save-status';
 import type { ReactNode } from 'react';
@@ -12,14 +13,13 @@ import { defaultFamily, families, themeModes, themeSelection } from '@/lib/appea
 
 export function GeneralRow({ label, hint, status, children, compact }: { compact?: boolean; status?: SaveStatus; label: string; hint?: string; children: ReactNode }) {
   return (
-    <div className={`flex items-center gap-(--layout-sm) ${compact ? 'appearance-choice' : 'min-h-(--layout-row) justify-between px-(--layout-gutter)'}`}>
+    <Item inset={compact ? undefined : 'regular'} as="div" trailing={children} className={`flex items-center gap-(--layout-sm) ${compact ? 'appearance-choice' : 'min-h-(--layout-row) justify-between'}`}>
       <div className="flex min-w-0 items-center">
         <span className="type-appearance emphasis-label">{label}</span>
         <SaveIndicator status={status} label={label} />
         <SettingInfo label={label} hint={hint} />
       </div>
-      {children}
-    </div>
+    </Item>
   );
 }
 

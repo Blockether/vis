@@ -34,7 +34,7 @@ export default function SwipeActionsExample() {
               <SwipeActions label={title} actions={actions(id, title)} isSelected={id === 'selected'} isCurrent={id === 'current'}
                 compactMenu={id === 'menu shown' ? 'visible' : true}
                 trailing={id === 'menu shown' && (
-                  <span className="flex items-center pr-(--layout-gutter)"><Switch label={title} size="sm" checked={isOn} onCheckedChange={setOn} /></span>
+                  <span className="flex items-center pr-(--layout-gutter)"><Switch label={title} className="switch-small" checked={isOn} onCheckedChange={setOn} /></span>
                 )}>
                 <span className="truncate px-(--layout-gutter) py-(--layout-md) type-ui">{title}</span>
               </SwipeActions>

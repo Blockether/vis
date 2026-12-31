@@ -36,7 +36,7 @@ import { flipSort, jsonEqual, type SortSlot } from '@/lib/live-expr';
 import { LiveState } from '@/lib/live-logic';
 import { CollapsibleTrigger, CollapsibleContent } from '@/components/Collapsible/Collapsible';
 import { Input } from '@/components/Input/Input';
-import { ItemChoice, Item } from '@/components/Item/Item';
+import { Item } from '@/components/Item/Item';
 import { Button } from '@/components/Button/Button';
 import { Kbd } from '@/components/Kbd/Kbd';
 import { Spinner } from '@/components/Spinner/Spinner';
@@ -1732,8 +1732,10 @@ function CardTile({
   const frame = 'block w-full min-w-0 space-y-(--layout-xs) border border-edge-strong px-(--layout-md) py-(--layout-control) text-left';
   if (!node.is_selectable) return <div className={frame}>{body}</div>;
   return (
-    <ItemChoice
-      className="px-(--layout-md) py-(--layout-control)"
+    <Item
+      variant="outline"
+      inset="md"
+      className="min-h-(--layout-choice-height) border-field-edge bg-input py-(--layout-control) face-app type-ui text-white"
       data-node-id={node.id}
       aria-keyshortcuts={shortcut ? ariaShortcut(shortcut.key) : undefined}
       disabled={isSettled || pending || !onActivate}
@@ -1748,8 +1750,8 @@ function CardTile({
         });
       }}
     >
-      <span className="block space-y-(--layout-xs)">{body}</span>
-    </ItemChoice>
+      <span className="block min-w-0 space-y-(--layout-xs) whitespace-normal [overflow-wrap:anywhere]">{body}</span>
+    </Item>
   );
 }
 

@@ -1,3 +1,4 @@
+import { Item } from '@/components/Item/Item';
 import { useEditableRows } from './use-editable-rows';
 import { NestedFieldStatus } from '@/lib/ui/use-field-saves';
 import { SaveIndicator } from '@/components/SaveIndicator/SaveIndicator';
@@ -375,14 +376,15 @@ function ToggleRow({
   onClick: () => void;
 }) {
   return (
-    <div className="flex min-w-0 items-center gap-(--layout-md)">
+    <Item className="flex min-w-0 items-center gap-(--layout-md)" trailing={
+      <Switch className={density === 'compact' ? 'switch-small' : undefined} label={name} checked={isOn} disabled={disabled} onCheckedChange={onClick} />
+    }>
       <div className="flex min-w-0 flex-1 items-center">
         <Text variant="label">{label}</Text>
         <FieldStatus path={path} label={name} />
         <SettingInfo label={name} hint={hint} />
       </div>
-      <Switch size={density === 'compact' ? 'sm' : 'default'} label={name} checked={isOn} disabled={disabled} onCheckedChange={onClick} />
-    </div>
+    </Item>
   );
 }
 

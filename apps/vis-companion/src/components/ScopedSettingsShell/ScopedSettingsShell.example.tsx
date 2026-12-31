@@ -1,3 +1,4 @@
+import { Item } from '@/components/Item/Item';
 import { useState } from 'react';
 import { Button } from '@/components/Button/Button';
 import { SettingsPanel } from '@/components/SettingsPanel/SettingsPanel';
@@ -29,10 +30,11 @@ export default function ScopedSettingsShellExample() {
       {open && (
         <ScopedSettingsShell target={open} onClose={() => setOpen(undefined)}>
           <SettingsPanel title="General" headingLevel={3} defaultOpen>
-            <div className="flex min-h-(--layout-row) items-center justify-between px-(--layout-gutter)">
-              <Text variant="label">Notifications</Text>
+            <Item inset="regular" className="flex min-h-(--layout-row) items-center justify-between" trailing={
               <Switch label="Notifications" checked={isOn} onCheckedChange={setOn} />
-            </div>
+            }>
+              <Text variant="label">Notifications</Text>
+            </Item>
           </SettingsPanel>
         </ScopedSettingsShell>
       )}

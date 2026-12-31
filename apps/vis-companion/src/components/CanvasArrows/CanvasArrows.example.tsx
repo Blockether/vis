@@ -36,7 +36,7 @@ export default function CanvasArrowsExample() {
   return (
     <Example component="CanvasArrows" summary="The arrows of a canvas: lines, marks, tones and labels. Work can move along an arrow.">
       <div className="flex w-full items-center gap-(--layout-md) type-ui text-dialog-hint">
-        <Switch size="sm" label="Show work" checked={isActive} onCheckedChange={setActive} />
+        <Switch className="switch-small" label="Show work" checked={isActive} onCheckedChange={setActive} />
         <span>Show work on the arrows</span>
       </div>
       <div data-canvas="arrows" className="w-full overflow-auto border border-edge bg-ink p-(--layout-lg)">

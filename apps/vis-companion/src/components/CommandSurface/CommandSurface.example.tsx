@@ -42,7 +42,7 @@ export default function CommandSurfaceExample() {
         <Row label="key band">
           <Button aria-pressed={hasBand} onClick={() => setBand(!hasBand)}>{hasBand ? 'Hide band' : 'Show band'}</Button>
         </Row>
-        <Row label="scope"><Checkbox variant="bare" checked={isOn} onCheckedChange={setOn}>The session has commands</Checkbox></Row>
+        <Row label="scope"><Checkbox checked={isOn} onCheckedChange={setOn}>The session has commands</Checkbox></Row>
         <Row label="last command"><span role="status" className="type-ui text-dialog-hint">{last || 'None'}</span></Row>
         {hasBand && <ChordBand registry={registry} group={null} />}
         {list && <CommandPalette registry={registry} mode={list} onClose={() => setList(undefined)} />}

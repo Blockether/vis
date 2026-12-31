@@ -110,7 +110,7 @@ export function BrowserHistory({ recent, open, close }: {
               return (
                 <div key={page.visitedAt + ':' + page.url} data-selected={checked}
                   className="flex min-h-(--layout-action-row) items-center icon-row edge-start edge-end hover:bg-hover data-[selected=true]:bg-hover">
-                  <Checkbox variant="icon" aria-label={'Select ' + page.url} checked={checked}
+                  <Checkbox aria-label={'Select ' + page.url} checked={checked}
                     onCheckedChange={on => { setConfirm(false); select(on ? [...selected, page] : selected.filter(item => item !== page)); }} />
                   <span className="min-w-[5ch] shrink-0 type-control-caption text-dialog-hint tabular-nums"
                     title={page.visitedAt === null ? undefined : date.format(page.visitedAt)}>

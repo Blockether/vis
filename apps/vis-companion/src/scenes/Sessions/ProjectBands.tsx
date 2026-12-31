@@ -252,7 +252,6 @@ function SelectedCount({ count }: { count: number }) {
 function SelectAll({ name, selection }: { name: string; selection: SectionSelection }) {
   return (
     <Checkbox
-      variant="icon"
       aria-label={`Select all in ${name}`}
       checked={selection.count === 0 ? false : selection.count === selection.total ? true : 'indeterminate'}
       disabled={selection.total === 0}

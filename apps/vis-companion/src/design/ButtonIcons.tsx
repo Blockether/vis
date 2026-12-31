@@ -49,7 +49,7 @@ export function IconPicker({ variant, side, value, change }: {
   const filter = query.toLowerCase().replace(/\s/g, '');
   return (
     <div className="flex items-center gap-(--layout-sm)">
-      <Checkbox variant="bare" aria-label={variant + ' ' + side + ' icon'} checked={value.enabled}
+      <Checkbox aria-label={variant + ' ' + side + ' icon'} checked={value.enabled}
         onCheckedChange={enabled => change({ ...value, enabled })}>{side === 'left' ? 'Left' : 'Right'}</Checkbox>
       <Button variant="plain" aria-label={title + ' for ' + variant} aria-haspopup="dialog" aria-expanded={!!at}
         title={value.name.replace(/Icon$/, '')} className="app-focus-ring inline-flex h-(--height-md) items-center justify-center gap-(--layout-xs) border border-field-edge bg-input px-(--layout-sm) text-white hover:border-accent-edge"

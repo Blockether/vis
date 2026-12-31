@@ -574,7 +574,7 @@ export const SessionRow = memo(function SessionRow({
           actions={actions}
           trailing={onPick && (
             <span className={`flex shrink-0 items-center ${LIST_EDGE_END}`}>
-              <Checkbox variant="icon" aria-label={`Select ${title}`} checked={isSelected}
+              <Checkbox aria-label={`Select ${title}`} checked={isSelected}
                 onCheckedChange={() => onPick(session.id)} />
             </span>
           )}

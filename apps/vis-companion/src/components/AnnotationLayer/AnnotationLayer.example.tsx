@@ -68,7 +68,7 @@ export default function AnnotationLayerExample() {
           </div>
         </div>
         <div className="flex items-center gap-(--layout-md) type-ui text-dialog-hint">
-          <Switch size="sm" label="Drawing on" checked={active} onCheckedChange={setActive} />
+          <Switch className="switch-small" label="Drawing on" checked={active} onCheckedChange={setActive} />
           <span>Drawing on</span>
           <span role="status" className="ml-auto">{marks === 1 ? '1 mark' : marks + ' marks'}</span>
         </div>

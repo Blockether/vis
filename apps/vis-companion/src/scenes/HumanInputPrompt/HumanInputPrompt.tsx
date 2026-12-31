@@ -14,7 +14,8 @@ import { NativeDateTimeField } from '@/components/Calendar/Calendar';
 import { Checkbox } from '@/components/Checkbox/Checkbox';
 import { DialogContent, Dialog } from '@/components/Dialog/Dialog';
 import { Input } from '@/components/Input/Input';
-import { ItemGroup, ItemChoice } from '@/components/Item/Item';
+import { Radio } from '@/components/Radio/Radio';
+import { ItemGroup, Item } from '@/components/Item/Item';
 import { Select } from '@/components/Select/Select';
 import { RadioGroup } from '@/components/RadioGroup/RadioGroup';
 import { ToggleGroup, ToggleGroupItem } from '@/components/ToggleGroup/ToggleGroup';
@@ -583,30 +584,14 @@ function ChoiceField({
       <ItemGroup role={isMulti ? 'group' : 'radiogroup'} aria-label={field.label}>
         {options.map((option) => {
           const on = isMulti ? selected.has(option.value) : value === option.value;
-          return isMulti ? (
-            <Checkbox
-              key={option.value}
-              checked={on}
-              disabled={disabled}
-              onCheckedChange={() =>
-                onChange(
-                  field.id,
-                  toggleHumanInputOption(field, { [field.id]: chosen }, option.value),
-                )
-              }
-            >
-              {option.label}
-            </Checkbox>
+          const control = isMulti ? (
+            <Checkbox checked={on} disabled={disabled} onCheckedChange={() =>
+              onChange(field.id, toggleHumanInputOption(field, { [field.id]: chosen }, option.value))
+            } />
           ) : (
-            <ItemChoice
-              key={option.value}
-              checked={on}
-              disabled={disabled}
-              onClick={() => onChange(field.id, option.value)}
-            >
-              {option.label}
-            </ItemChoice>
+            <Radio checked={on} disabled={disabled} onCheckedChange={() => onChange(field.id, option.value)} />
           );
+          return <Item key={option.value} leading={control}>{option.label}</Item>;
         })}
       </ItemGroup>
     </FieldShell>
@@ -1085,7 +1070,6 @@ function CheckboxField({ field, value, controlId, error, disabled, describedBy, 
     >
       <Checkbox
         id={controlId}
-        variant="bare"
         checked={on}
         disabled={disabled}
         aria-required={field.is_required || undefined}

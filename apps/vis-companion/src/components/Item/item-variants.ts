@@ -1,5 +1,12 @@
 import { cva } from 'class-variance-authority';
 
+export const itemInsets = {
+  regular: 'px-(--layout-gutter)',
+  'live-view': 'px-(--layout-live-inset)',
+  md: 'px-(--layout-md)',
+  sm: 'px-(--layout-sm)',
+};
+
 // ListRow: unframed uses default, framed uses outline. Regular uses default, compact uses sm.
 export const itemVariants = cva(
   'flex w-full min-w-0 items-center gap-(--layout-gap) text-left transition-colors enabled:hover:text-accent-ink enabled:active:bg-hover focus-visible:bg-hover focus-visible:outline-none focus-visible:ring-(length:--focus-width) focus-visible:ring-inset focus-visible:ring-accent-edge disabled:opacity-(--disabled-item-opacity) motion-reduce:transition-none',
@@ -10,7 +17,7 @@ export const itemVariants = cva(
         default: 'min-h-(--layout-item) py-(--layout-sm)',
         sm: 'relative min-h-(--layout-item-small) py-(--layout-hairline) after:absolute after:inset-x-0 after:-inset-y-1 after:content-[""] mouse:min-h-(--layout-item-small) mouse:py-0 mouse:after:content-none',
       },
-      inset: { regular: 'px-(--layout-gutter)', 'live-view': 'px-(--layout-live-inset)' },
+      inset: itemInsets,
       selected: { true: 'bg-panel-2', false: '' },
     },
     compoundVariants: [

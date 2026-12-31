@@ -1,3 +1,4 @@
+import { Item } from '@/components/Item/Item';
 import { updateSelection } from '@/lib/ui/choice';
 import { cn } from '@/lib/utils';
 
@@ -16,7 +17,7 @@ export function RadioGroup({ id, label, options, value, disabled, describedBy, o
   return (
     <div data-slot="radio-group" role={selected ? 'group' : 'radiogroup'} aria-label={label} aria-describedby={describedBy} className="grid gap-(--layout-xs)">
       {options.map((option, index) => (
-        <label key={option.value} className={cn('flex min-h-(--height-lg) items-center gap-(--layout-gap) px-(--layout-sm) face-app type-ui hover:bg-hover', disabled && 'opacity-(--disabled-item-opacity)')}>
+        <Item as="label" inset="sm" key={option.value} className={cn('flex min-h-(--height-lg) items-center gap-(--layout-gap) face-app type-ui hover:bg-hover', disabled && 'opacity-(--disabled-item-opacity)')} leading={
           <input
             id={index === 0 ? id : undefined}
             type={selected ? 'checkbox' : 'radio'}
@@ -29,8 +30,9 @@ export function RadioGroup({ id, label, options, value, disabled, describedBy, o
               onChange(updateSelection(options, selected, option.value, event.target.checked));
             }}
           />
+        }>
           {option.label}
-        </label>
+        </Item>
       ))}
     </div>
   );

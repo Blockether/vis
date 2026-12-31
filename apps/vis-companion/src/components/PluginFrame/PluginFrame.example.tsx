@@ -45,7 +45,7 @@ export default function PluginFrameExample() {
   return (
     <Example component="PluginFrame" summary="Runs the view of a plugin in a closed frame. The plugin sees only its state and the theme.">
       <div className="flex w-full items-center gap-(--layout-md) type-ui text-dialog-hint">
-        <Switch size="sm" label="Busy" checked={busy} onCheckedChange={setBusy} />
+        <Switch className="switch-small" label="Busy" checked={busy} onCheckedChange={setBusy} />
         <span>Busy</span>
         <span role="status" className="ml-auto">Revision {state.revision}</span>
       </div>

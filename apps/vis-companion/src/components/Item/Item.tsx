@@ -1,6 +1,7 @@
-import { Slot, Slottable } from '@radix-ui/react-slot';
+import { Slot } from '@radix-ui/react-slot';
 import {
   forwardRef,
+  isValidElement,
   useContext,
   useRef,
   type ButtonHTMLAttributes,
@@ -11,9 +12,12 @@ import {
 import { cn } from '@/lib/utils';
 import { ButtonBase } from '@/components/Button/Button';
 import { iconControlClass } from '@/lib/ui/classes';
-import { IsNestedChoice } from './item-context';
+import { Checkbox } from '@/components/Checkbox/Checkbox';
+import { Radio } from '@/components/Radio/Radio';
+import { Switch } from '@/components/Switch/Switch';
+import { ChoiceLayout, IsNestedChoice } from './item-context';
 import { Text } from '@/components/Text/Text';
-import { itemChoiceVariants, itemOptionVariants, itemVariants } from './item-variants';
+import { itemInsets, itemChoiceVariants, itemOptionVariants, itemVariants } from './item-variants';
 
 /**
  * The page row uses an open frame. A card adds a border. Selection uses raised paper.
@@ -22,11 +26,54 @@ import { itemChoiceVariants, itemOptionVariants, itemVariants } from './item-var
  */
 export const Item = forwardRef<HTMLButtonElement, ButtonHTMLAttributes<HTMLButtonElement> & {
   asChild?: boolean;
+  as?: 'div' | 'label';
+  /** Set when an adjacent switch is an independent action. */
+  independent?: boolean;
+  leading?: ReactNode;
+  trailing?: ReactNode;
   selected?: boolean;
   variant?: 'default' | 'outline';
   size?: 'default' | 'sm';
-  inset?: 'regular' | 'live-view';
-}>(function Item({ asChild = false, selected, variant, size, inset, className, ...props }, ref) {
+  inset?: keyof typeof itemInsets;
+}>(function Item({ as: layout, independent, asChild = false, leading, trailing, children, selected, variant, size, inset, className, ...props }, ref) {
+  const controls = [leading, trailing].filter(node =>
+    isValidElement(node) && (node.type === Checkbox || node.type === Radio || node.type === Switch));
+  const choice = controls.length === 1 ? controls[0] : null;
+  if (isValidElement<{ checked: boolean | 'indeterminate' }>(choice) && choice.type !== Switch) {
+    const frame = cn(itemChoiceVariants({ checked: choice.props.checked !== false }), className);
+    return (
+      <ChoiceLayout.Provider value={{ frame, render: mark => (
+        <span className={cn('flex min-w-0 items-start gap-(--layout-gap)', trailing != null && 'w-full')}>
+          {choice === leading ? mark : leading}
+          <span className="min-w-0 flex-1 whitespace-normal [overflow-wrap:anywhere]">{children}</span>
+          {choice === trailing ? mark : trailing}
+        </span>
+      ) }}>
+        <Slot ref={ref} {...props}>{choice}</Slot>
+      </ChoiceLayout.Provider>
+    );
+  }
+  if (layout === 'label') {
+    return <label className={cn(inset && itemInsets[inset], className)}>{leading}{children}{trailing}</label>;
+  }
+  if (layout === 'div' || controls.length > 0) {
+    return (
+      <div data-slot="item-layout" className={cn(!layout && 'flex min-w-0 items-center justify-between gap-(--layout-gap)', inset && itemInsets[inset], className)}
+        onClick={independent || controls.length > 1 ? undefined : event => {
+          if (event.defaultPrevented || !(event.target instanceof Element) || !event.currentTarget.contains(event.target)) return;
+          // Adjacent actions and popovers must not change the setting.
+          const action = event.target.closest('button, a, input, select, textarea, label, [role="button"], [role="link"], [role="switch"]');
+          if (action && event.currentTarget.contains(action)) return;
+          const control = event.currentTarget.querySelector<HTMLButtonElement>(':scope > [role="switch"]:enabled');
+          if (!control) return;
+          event.stopPropagation();
+          control.focus({ preventScroll: true });
+          control.click();
+        }}>
+        {leading}{children}{trailing}
+      </div>
+    );
+  }
   return (
     <ButtonBase
       asChild={asChild}
@@ -37,7 +84,9 @@ export const Item = forwardRef<HTMLButtonElement, ButtonHTMLAttributes<HTMLButto
       data-row-surface=""
       className={cn(itemVariants({ variant, size, inset, selected }), className)}
       {...props}
-    />
+    >
+      {leading == null && trailing == null ? children : <>{leading}{children}{trailing}</>}
+    </ButtonBase>
   );
 });
 Item.displayName = 'Item';
@@ -144,39 +193,6 @@ export const ItemConfirm = forwardRef<HTMLDivElement, Omit<HTMLAttributes<HTMLDi
   );
 });
 ItemConfirm.displayName = 'ItemConfirm';
-
-// A checked state makes the row a radio. Action rows have no selection mark.
-export const ItemChoice = forwardRef<HTMLButtonElement, ButtonHTMLAttributes<HTMLButtonElement> & {
-  asChild?: boolean;
-  checked?: boolean;
-}>(function ItemChoice({ asChild = false, checked, className, children, ...props }, ref) {
-  const glyph = checked === undefined ? null : (
-    <span aria-hidden="true" className="flex h-[1lh] shrink-0 items-center">
-      {checked ? '●' : '○'}
-    </span>
-  );
-  const label = (content: ReactNode) => (
-    <span className="flex min-w-0 items-start gap-(--layout-gap)">
-      {glyph}
-      <span className="min-w-0 whitespace-normal [overflow-wrap:anywhere]">{content}</span>
-    </span>
-  );
-  return (
-    <ButtonBase
-      asChild={asChild}
-      ref={ref}
-      type={asChild ? undefined : 'button'}
-      data-slot="item-choice"
-      role={checked === undefined ? undefined : 'radio'}
-      aria-checked={checked}
-      className={cn(itemChoiceVariants({ checked: checked ?? false }), className)}
-      {...props}
-    >
-      {asChild ? <Slottable child={children}>{label}</Slottable> : label(children)}
-    </ButtonBase>
-  );
-});
-ItemChoice.displayName = 'ItemChoice';
 
 /** Join the row borders. A class selector limits restyling when a turn mounts. */
 export const ItemGroup = forwardRef<HTMLDivElement, HTMLAttributes<HTMLDivElement> & {

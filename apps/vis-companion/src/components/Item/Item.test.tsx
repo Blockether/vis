@@ -2,7 +2,10 @@
 import { fireEvent, render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it, vi } from 'vitest';
-import { ItemChoice, ItemConfirm, ItemGroup } from './Item';
+import { Checkbox } from '@/components/Checkbox/Checkbox';
+import { Switch } from '@/components/Switch/Switch';
+import { Radio } from '@/components/Radio/Radio';
+import { Item, ItemConfirm, ItemGroup } from './Item';
 
 describe('ItemConfirm', () => {
 
@@ -54,8 +57,8 @@ describe('ItemConfirm', () => {
 it('keeps the radio mark and accessible state in sync', () => {
   render(
     <ItemGroup role="radiogroup" aria-label="Project">
-      <ItemChoice checked>Companion</ItemChoice>
-      <ItemChoice checked={false}>Gateway</ItemChoice>
+      <Item leading={<Radio checked />}>Companion</Item>
+      <Item leading={<Radio checked={false} />}>Gateway</Item>
     </ItemGroup>,
   );
   const selected = screen.getByRole('radio', { name: 'Companion' });
@@ -64,4 +67,41 @@ it('keeps the radio mark and accessible state in sync', () => {
   expect(selected).toHaveTextContent('●');
   expect(other).not.toBeChecked();
   expect(other).toHaveTextContent('○');
+});
+
+it('uses one control for the whole item and ignores clicks on auxiliary actions', async () => {
+  const user = userEvent.setup();
+  const change = vi.fn();
+  const view = render(<Item leading={<Checkbox checked="indeterminate" onCheckedChange={change} />}>Files</Item>);
+  const box = screen.getByRole('checkbox', { name: 'Files' });
+  expect(box).toBePartiallyChecked();
+  expect(view.container.querySelectorAll('button')).toHaveLength(1);
+  await user.click(screen.getByText('Files'));
+  expect(change.mock.calls).toEqual([[true]]);
+  await user.click(box);
+  expect(change).toHaveBeenCalledTimes(2);
+  view.rerender(<Item trailing={<Switch label="Audio" checked={false} onCheckedChange={change} />}>
+    Audio<button type="button">Info</button>
+  </Item>);
+  await user.click(screen.getByRole('button', { name: 'Info' }));
+  expect(change).toHaveBeenCalledTimes(2);
+  await user.click(screen.getByText('Audio'));
+  await user.click(screen.getByRole('switch'));
+  expect(change).toHaveBeenCalledTimes(4);
+  view.rerender(<Item trailing={<Checkbox disabled checked={false} onCheckedChange={change} />}>Locked</Item>);
+  await user.click(screen.getByText('Locked'));
+  expect(change).toHaveBeenCalledTimes(4);
+});
+
+it('keeps controls on opposite sides independent', async () => {
+  const user = userEvent.setup();
+  const select = vi.fn();
+  const toggle = vi.fn();
+  render(<Item leading={<Checkbox aria-label="Select" checked={false} onCheckedChange={select} />}
+    trailing={<Switch label="Audio" checked={false} onCheckedChange={toggle} />}>Audio</Item>);
+  await user.click(screen.getByRole('switch'));
+  expect(select).not.toHaveBeenCalled();
+  await user.click(screen.getByRole('checkbox'));
+  expect(select).toHaveBeenCalledOnce();
+  expect(toggle).toHaveBeenCalledOnce();
 });

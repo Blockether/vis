@@ -1,3 +1,4 @@
+import { Item } from '@/components/Item/Item';
 import { type ComponentProps, useEffect, useId, useRef, useState } from 'react';
 import type { Call } from '@/lib/identity-client';
 import { councilAccess, councilLinks, type Attach } from '@/lib/identity-council';
@@ -96,14 +97,15 @@ function ModelAccessSwitch({ access }: { access: ModelAccess }) {
 
   const label = 'Allow gateway models';
   return <div>
-    <div className="flex min-h-(--layout-navigation-row) items-center gap-(--layout-md)">
+    <Item className="flex min-h-(--layout-navigation-row) items-center gap-(--layout-md)" trailing={
+      <Switch id={id} label={label} aria-describedby={description} checked={allowed}
+        disabled={busy} isBusy={busy} onCheckedChange={allow => void change(allow)} />
+    }>
       <label htmlFor={id} className="flex min-w-0 flex-1 cursor-pointer flex-col justify-center self-stretch">
         <span className="emphasis-label">{label}</span>
         <span id={description} className="type-ui text-muted">Lets this member choose a model. Turning this off does not disable inference.</span>
       </label>
-      <Switch id={id} label={label} aria-describedby={description} checked={allowed}
-        disabled={busy} isBusy={busy} onCheckedChange={allow => void change(allow)} />
-    </div>
+    </Item>
     {failed && <output>Could not change model access. Try again.</output>}
   </div>;
 }

@@ -1,4 +1,4 @@
-import { createContext } from 'react';
+import { createContext, type ReactNode } from 'react';
 
 /**
  * WHETHER THE CHOICES AROUND THIS ONE STAND INSIDE A NESTED CLUSTER.
@@ -8,3 +8,9 @@ import { createContext } from 'react';
  * group it is already written inside.
  */
 export const IsNestedChoice = createContext(false);
+
+// A choice owns the only interactive root. Item supplies its frame and label.
+export const ChoiceLayout = createContext<{
+  frame: string;
+  render: (indicator: ReactNode) => ReactNode;
+} | null>(null);

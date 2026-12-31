@@ -13,7 +13,7 @@ export default function PageSurfaceExample() {
   return (
     <Example component="PageSurface" summary="Shows a page at the size of a device. The page gets smaller to fit the panel.">
       <div className="flex w-full items-center gap-(--layout-md) type-ui text-dialog-hint">
-        <Switch size="sm" label="Device toolbar" checked={enabled} onCheckedChange={setEnabled} />
+        <Switch className="switch-small" label="Device toolbar" checked={enabled} onCheckedChange={setEnabled} />
         <span>Device toolbar</span>
         <span role="status" className="ml-auto">{layout} layout</span>
       </div>

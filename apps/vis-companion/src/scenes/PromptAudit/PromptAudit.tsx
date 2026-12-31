@@ -542,9 +542,6 @@ function PromptLedger({
       {decisions.map((decision) => (
         <div key={decision.id} className="flex items-start gap-(--layout-gap) border-b border-edge px-(--layout-gutter) py-(--layout-sm)">
           <Checkbox
-            // A row checkbox fills the flex row that it sits in; here it shares the row with
-            // the decision, so it keeps its own width and the text keeps the rest.
-            variant="icon"
             className="w-8 shrink-0 self-start"
             aria-label={`Send the decision about ${decision.key}`}
             checked={chosen.has(decision.id)}

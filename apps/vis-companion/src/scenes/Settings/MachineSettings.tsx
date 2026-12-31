@@ -44,7 +44,7 @@ import {
 import { Alert } from '@/components/Alert/Alert';
 import { Button } from '@/components/Button/Button';
 import { Input } from '@/components/Input/Input';
-import { ItemConfirm } from '@/components/Item/Item';
+import { Item, ItemConfirm } from '@/components/Item/Item';
 import { Select } from '@/components/Select/Select';
 import { Switch } from '@/components/Switch/Switch';
 import { Text } from '@/components/Text/Text';
@@ -595,11 +595,13 @@ function SettingControl({ model }: { model: SettingEditorModel }) {
     );
   }
   return (
-    <div className="grid min-w-0 grid-cols-[minmax(0,1fr)_auto] min-h-(--layout-row) items-center gap-x-(--layout-gap) gap-y-(--layout-xs) px-(--layout-gutter)">
+    <Item inset="regular" as="div" className="grid min-w-0 grid-cols-[minmax(0,1fr)_auto] min-h-(--layout-row) items-center gap-x-(--layout-gap) gap-y-(--layout-xs)" trailing={
+      toggle.type === 'boolean'
+        ? <Switch className="self-center" label={toggle.label} checked={typeof preview === 'boolean' ? preview : !!toggle.enabled} isBusy={busy} disabled={busy || lock !== null} onCheckedChange={() => void track(onToggle)} />
+        : toggle.type === 'enum' && <EnumSetting toggle={typeof preview === 'string' ? { ...toggle, value: preview } : toggle} busy={busy} disabled={lock !== null} onPick={(value) => void pick(value)} />
+    }>
       <SettingLabel model={model} />
-      {toggle.type === 'boolean' && <Switch className="self-center" label={toggle.label} checked={typeof preview === 'boolean' ? preview : !!toggle.enabled} isBusy={busy} disabled={busy || lock !== null} onCheckedChange={() => void track(onToggle)} />}
-      {toggle.type === 'enum' && <EnumSetting toggle={typeof preview === 'string' ? { ...toggle, value: preview } : toggle} busy={busy} disabled={lock !== null} onPick={(value) => void pick(value)} />}
-    </div>
+    </Item>
   );
 }
 
@@ -1949,16 +1951,7 @@ function McpServerEntry({ model, server }: { model: McpServersModel; server: Mcp
   return (
     <div className="min-w-0" data-mcp-server={server.name}>
       <SwipeActions label={server.name} actions={actions} alignMenuWithHeader>
-        <div className="@container flex min-w-0 items-center gap-(--layout-lg) px-(--layout-gutter)">
-          <div
-            role="group"
-            aria-label={server.name}
-            aria-description={needsSignIn ? 'Sign-in required' : state.label}
-            className="flex min-h-(--layout-row) min-w-0 flex-1 items-center gap-(--layout-gap)"
-          >
-            <McpServerIdentity server={server} model={model} expanded={expanded} idle={idle} />
-            <McpServerStatus server={server} model={model} state={state} idle={idle} needsSignIn={needsSignIn} />
-          </div>
+        <Item independent inset="regular" className="@container flex min-w-0 items-center gap-(--layout-lg)" trailing={
           <Switch
             label={`${server.name} MCP server`}
             checked={enableIntent?.name === server.name ? enableIntent.enabled : server.enabled}
@@ -1976,7 +1969,17 @@ function McpServerEntry({ model, server }: { model: McpServersModel; server: Mcp
             }
             onCheckedChange={() => void toggle(server)}
           />
-        </div>
+        }>
+          <div
+            role="group"
+            aria-label={server.name}
+            aria-description={needsSignIn ? 'Sign-in required' : state.label}
+            className="flex min-h-(--layout-row) min-w-0 flex-1 items-center gap-(--layout-gap)"
+          >
+            <McpServerIdentity server={server} model={model} expanded={expanded} idle={idle} />
+            <McpServerStatus server={server} model={model} state={state} idle={idle} needsSignIn={needsSignIn} />
+          </div>
+        </Item>
       </SwipeActions>
       {expanded && <McpServerEditor model={model} />}
     </div>

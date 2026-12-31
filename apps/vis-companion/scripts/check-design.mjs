@@ -269,12 +269,21 @@ async function check(page) {
   await menu.getByRole('option', { name: 'Blockether', exact: true }).click();
   await cycleTo(initialMode);
   const checkbox = page.locator('#checkbox');
-  assert.deepEqual(await checkbox.getByRole('tab').allTextContents(), ['row', 'bare', 'icon']);
-  await checkbox.getByRole('tab', { name: 'bare' }).click();
-  await checkbox.getByRole('checkbox', { name: 'Notifications' }).click();
-  await checkbox.getByRole('tab', { name: 'icon' }).click();
-  assert.equal(await checkbox.getByRole('checkbox', { name: 'Notifications' }).isChecked(), false);
-  const toolbar = checkbox.locator('header');
+  assert.equal(await checkbox.getByRole('tab').count(), 0);
+  const notifications = checkbox.getByRole('checkbox', { name: 'Notifications', exact: true });
+  await notifications.click();
+  assert.equal(await notifications.isChecked(), false);
+  assert.equal(await checkbox.getByRole('checkbox', { name: 'All channels' }).getAttribute('aria-checked'), 'mixed');
+  assert(await checkbox.getByRole('checkbox', { name: 'Disabled' }).isDisabled());
+  const projects = page.locator('#item [role=radiogroup]');
+  await projects.getByText('Gateway', { exact: true }).click();
+  assert.deepEqual(await projects.getByRole('radio', { checked: true }).allTextContents(), ['●Gateway']);
+  await projects.getByRole('radio', { name: 'Gateway' }).press('ArrowDown');
+  assert.deepEqual(await projects.getByRole('radio', { checked: true }).allTextContents(), ['●Contract']);
+  const toggle = page.locator('#switch').getByRole('switch');
+  await page.locator('#switch [data-preview]').getByText('Notifications', { exact: true }).click();
+  assert.equal(await toggle.isChecked(), false);
+  const toolbar = page.locator('#range-slider header');
   const aligned = await toolbar.evaluate(node => {
     const rects = [...node.querySelectorAll('button')].map(button => button.getBoundingClientRect());
     return rects.every(rect => rect.top === rects[0].top && rect.bottom === rects[0].bottom)
@@ -299,7 +308,7 @@ async function check(page) {
   assert(await copy.evaluate(button => button.offsetHeight <= 14 && button.offsetWidth <= 14));
   await code.click();
   assert.equal(await checkbox.locator('pre').count(), 0);
-  assert.equal(await checkbox.getByRole('tab', { selected: true }).innerText(), 'icon');
+  assert.equal(await notifications.isChecked(), false);
   const group = page.locator('#toggle-group');
   assert.equal(await group.getByRole('radiogroup').count(), 1);
   const picker = group.getByRole('radiogroup', { name: 'Location' });
@@ -346,6 +355,9 @@ async function check(page) {
     return [style.fontFamily, style.fontSize, style.lineHeight, style.fontWeight];
   });
   assert.deepEqual(await metrics(path), await metrics(query), 'The path and search query share one type style');
+  const pathEnd = await path.boundingBox();
+  const queryStart = await query.boundingBox();
+  assert(queryStart.x - pathEnd.x - pathEnd.width <= 8, 'Keep the query close to the path separator');
   const settings = page.locator('#search-input').getByRole('searchbox', { name: 'Search settings' });
   await settings.fill('Test');
   await settings.press('Escape');

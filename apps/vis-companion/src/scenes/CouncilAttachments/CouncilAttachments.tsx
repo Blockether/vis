@@ -1,3 +1,4 @@
+import { Item } from '@/components/Item/Item';
 import { useRef, useState } from 'react';
 import type { PendingAttachment } from '@/lib/attachments';
 import { Refused } from '@/lib/identity-client';
@@ -128,17 +129,18 @@ function Reader({ access }: { access: Access }) {
         <p>Joining connects only the sessions you choose. Your prior history stays private.</p>
         {state.invitation.sessions.length === 0 && <p>You have no session to connect. Create one in a project on this gateway, then refresh.</p>}
         {choices(state.invitation).map(({ label, value }) => (
-          <Checkbox
-            key={value}
-            disabled={busy}
-            checked={selectedIds.has(value)}
-            onCheckedChange={checked => setState({
-              ...state,
-              selected: checked ? [...state.selected, value] : state.selected.filter(id => id !== value),
-            })}
-          >
+          <Item key={value} leading={
+            <Checkbox
+              disabled={busy}
+              checked={selectedIds.has(value)}
+              onCheckedChange={checked => setState({
+                ...state,
+                selected: checked ? [...state.selected, value] : state.selected.filter(id => id !== value),
+              })}
+            />
+          }>
             <bdi>{label}</bdi>
-          </Checkbox>
+          </Item>
         ))}
         <div className="flex flex-wrap gap-(--layout-gap)">
           <Button disabled={busy || !state.selected.length || state.selected.length > 100} onClick={() => void run(true)}>Join Council</Button>
@@ -217,17 +219,18 @@ function SpaceView({ sessions: initial, space, access }: { sessions: Session[]; 
   if (editor) return <>
     <p>Choose which sessions to link to <bdi>{space.name}</bdi>.</p>
     {choices(editor).map(({ label, value }) => (
-      <Checkbox
-        key={value}
-        disabled={busy}
-        checked={active.has(value)}
-        onCheckedChange={checked => edit({
-          ...editor,
-          linked: checked ? [...editor.linked, value] : editor.linked.filter(id => id !== value),
-        })}
-      >
+      <Item key={value} leading={
+        <Checkbox
+          disabled={busy}
+          checked={active.has(value)}
+          onCheckedChange={checked => edit({
+            ...editor,
+            linked: checked ? [...editor.linked, value] : editor.linked.filter(id => id !== value),
+          })}
+        />
+      }>
         <bdi>{label}</bdi>
-      </Checkbox>
+      </Item>
     ))}
     <Button disabled={busy || !access.replace || active.size > 100} onClick={() => void manage()}>Save sessions</Button>
     <Button variant="cancel" disabled={busy} onClick={() => edit(undefined)}>Cancel</Button>

@@ -59,7 +59,7 @@ export function SearchInput({
     )}>
       <SearchMark />
       {breadcrumbs && (
-        <span className="flex min-w-0 items-center justify-end overflow-hidden face-app type-field">
+        <span className="-mr-(--layout-xs) flex min-w-0 items-center justify-end overflow-hidden face-app type-field">
           {breadcrumbs}
         </span>
       )}

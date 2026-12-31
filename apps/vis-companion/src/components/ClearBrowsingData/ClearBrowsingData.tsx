@@ -32,7 +32,7 @@ function DataType({ label, detail, checked, select, disabled }: {
   disabled: boolean;
 }) {
   const hint = useId();
-  return <Checkbox variant="bare" className="m-0 w-full py-(--layout-md)" disabled={disabled}
+  return <Checkbox className="m-0 w-full py-(--layout-md)" disabled={disabled}
     aria-label={label} aria-describedby={hint} checked={checked} onCheckedChange={select}>
     <span className="block type-ui emphasis-strong">{label}</span>
     <span id={hint} className="mt-(--layout-xs) block type-control-caption text-dialog-hint">{detail}</span>
