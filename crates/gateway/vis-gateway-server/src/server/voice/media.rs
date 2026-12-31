@@ -933,6 +933,28 @@ impl Media {
         Ok(())
     }
 
+    async fn speak_remaining(
+        &mut self,
+        turn: &str,
+        index: usize,
+        phase: BlockConversationPhase,
+        text: &str,
+        source: &str,
+        events: &mut Events,
+    ) -> Result<()> {
+        let words = if phase == BlockConversationPhase::Answer
+            && let Some(task) = self.turns.get(turn)
+        {
+            crate::turns::voice::remaining(index, text, &task.sources)
+        } else {
+            text
+        };
+        if words.is_empty() {
+            return Ok(());
+        }
+        self.speak(turn, words, source, None, events).await
+    }
+
     async fn speak_answer(
         &mut self,
         turn: &str,
@@ -951,7 +973,7 @@ impl Media {
         let mut conversation = false;
         let mut silent = false;
         let mut unavailable = false;
-        for block in content {
+        for (index, block) in content.into_iter().enumerate() {
             match block {
                 Block::Conversation {
                     id, phase, text, ..
@@ -959,7 +981,8 @@ impl Media {
                     conversation = true;
                     answer |= phase == BlockConversationPhase::Answer;
                     let source = format!("presentation:{id}");
-                    self.speak(turn, &text, &source, None, events).await?;
+                    self.speak_remaining(turn, index, phase, &text, &source, events)
+                        .await?;
                 }
                 Block::Silence { .. } => silent = true,
                 Block::Error(error) => {
@@ -1468,6 +1491,38 @@ mod tests {
             _ => None,
         };
         events.iter().filter_map(text).collect()
+    }
+
+    #[tokio::test]
+    async fn final_voice_answer_only_reads_the_unstreamed_tail() {
+        let mut media = voice("00000000-0000-0000-0000-000000000005", Some("pokka-local")).await;
+        media.turns.insert(
+            "turn".into(),
+            Turn {
+                epoch: 0,
+                status: Agent::Running,
+                min_iteration: 0,
+                sources: BTreeSet::new(),
+            },
+        );
+        let mut read = crate::turns::voice::stream("turn".into(), 1);
+        let mut events = Events::new();
+        for part in read(r#"{"type":"conversation","phase":"answer","text":"Jasne. Jasne. Got"#) {
+            let event = Payload::SpeechCommitted(part);
+            media.turn_event(&event, &mut events).await.unwrap();
+            media.turn_event(&event, &mut events).await.unwrap();
+        }
+        assert_eq!(spoken(&events), ["Jasne.", "Jasne."]);
+        let answer = Block::Conversation {
+            id: "answer".into(),
+            phase: BlockConversationPhase::Answer,
+            text: "Jasne. Jasne. Gotowe.".into(),
+        };
+        media
+            .speak_answer("turn", vec![answer], &mut events)
+            .await
+            .unwrap();
+        assert_eq!(spoken(&events), ["Jasne.", "Jasne.", "Gotowe."]);
     }
 
     #[tokio::test]

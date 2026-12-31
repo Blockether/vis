@@ -53,7 +53,7 @@ mod restart;
 pub(crate) mod task_wait;
 mod title;
 pub(crate) mod usage;
-mod voice;
+pub(crate) mod voice;
 use crate::{events::NativeEvents, server::NativeRandom, store::NativeStore};
 use serde_json::Value;
 #[cfg(test)]
@@ -3383,6 +3383,59 @@ struct TurnPolicy {
     prior: Option<crate::store::folds::Prior>,
 }
 impl TurnPolicy {
+    async fn check_answer(&self, refused: &Lock<Option<Vec<i64>>>) -> AnswerGate {
+        if self.shared {
+            return AnswerGate::Accept;
+        }
+        if self.interactive
+            && !self.child
+            && self.host.gateway().is_some_and(|gw| {
+                let read = self.cursor.load(Ordering::SeqCst).cast_unsigned();
+                gw.team().has_open_question(&self.sid, read)
+            })
+        {
+            return AnswerGate::Suspend;
+        }
+        let owner = if self.child {
+            self.host
+                .0
+                .store
+                .agent_get(self.sid.clone())
+                .await
+                .ok()
+                .flatten()
+                .map_or_else(|| self.sid.clone(), |agent| agent.leader_id.to_string())
+        } else {
+            self.sid.clone()
+        };
+        let Ok(rows) = self.host.0.store.agent_list(owner).await else {
+            return continue_for_council(
+                "Could not check the subagents. Try the final answer again.".into(),
+            );
+        };
+        let gate = {
+            let runs = self.host.0.runs.lock();
+            running_children_gate(&rows, &self.sid, |sid| {
+                runs.active.get(sid).map(|run| !run.cancel.stopped())
+            })
+        };
+        let turn = self.unacked.lock().0.clone();
+        if !matches!(gate, AnswerGate::Accept) || self.logs.is_empty() || turn.is_empty() {
+            return gate;
+        }
+        let Ok(rows) = self
+            .host
+            .0
+            .store
+            .guest_council_replies(self.sid.clone(), turn, self.logs.clone())
+            .await
+        else {
+            return gate;
+        };
+        let open: Vec<i64> = rows.iter().map(|row| row.entry_id).collect();
+        open_requests_gate(&open, &mut refused.lock())
+    }
+
     /// Say why the provider read less than half of the old messages from its cache.
     fn log_lost_cache(
         &self,
@@ -3641,6 +3694,19 @@ impl driver::Policy for TurnPolicy {
 
     fn expose_reply_prose(&self) -> bool {
         !self.voice && self.selected.is_none()
+    }
+
+    async fn speech_stream(&self, call: &driver::CallRequest) -> Option<driver::SpeechStream> {
+        if !self.voice || self.selected.is_some() || self.shared || self.child || self.active_goal()
+        {
+            return None;
+        }
+        // A preview must not consume the one refusal of an unanswered request.
+        let preview = Lock::new(self.refused_requests.lock().clone());
+        if !matches!(self.check_answer(&preview).await, AnswerGate::Accept) {
+            return None;
+        }
+        Some(voice::stream(self.turn_id.clone(), call.iteration))
     }
 
     async fn progress_presentation(&self, text: &str, history: &[Message]) -> Option<Vec<Block>> {
@@ -3977,56 +4043,7 @@ impl driver::Policy for TurnPolicy {
     }
 
     async fn answer_gate(&self, _candidate: &[Block]) -> AnswerGate {
-        if self.shared {
-            return AnswerGate::Accept;
-        }
-        if self.interactive
-            && !self.child
-            && self.host.gateway().is_some_and(|gw| {
-                let read = self.cursor.load(Ordering::SeqCst).cast_unsigned();
-                gw.team().has_open_question(&self.sid, read)
-            })
-        {
-            return AnswerGate::Suspend;
-        }
-        let owner = if self.child {
-            self.host
-                .0
-                .store
-                .agent_get(self.sid.clone())
-                .await
-                .ok()
-                .flatten()
-                .map_or_else(|| self.sid.clone(), |agent| agent.leader_id.to_string())
-        } else {
-            self.sid.clone()
-        };
-        let Ok(rows) = self.host.0.store.agent_list(owner).await else {
-            return continue_for_council(
-                "Could not check the subagents. Try the final answer again.".into(),
-            );
-        };
-        let gate = {
-            let runs = self.host.0.runs.lock();
-            running_children_gate(&rows, &self.sid, |sid| {
-                runs.active.get(sid).map(|run| !run.cancel.stopped())
-            })
-        };
-        let turn = self.unacked.lock().0.clone();
-        if !matches!(gate, AnswerGate::Accept) || self.logs.is_empty() || turn.is_empty() {
-            return gate;
-        }
-        let Ok(rows) = self
-            .host
-            .0
-            .store
-            .guest_council_replies(self.sid.clone(), turn, self.logs.clone())
-            .await
-        else {
-            return gate;
-        };
-        let open: Vec<i64> = rows.iter().map(|row| row.entry_id).collect();
-        open_requests_gate(&open, &mut self.refused_requests.lock())
+        self.check_answer(&self.refused_requests).await
     }
 
     fn answer_block_id(&self) -> Option<String> {

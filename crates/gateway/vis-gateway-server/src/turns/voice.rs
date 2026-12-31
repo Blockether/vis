@@ -3,6 +3,7 @@
 use serde::{Deserialize, Serialize};
 use vis_contract::{
     content::{Block, BlockConversationPhase, BlockError, BlockSilenceReason},
+    event::SpeechCommitted,
     foreign::given,
 };
 use vis_llm_providers::canonical::{Content, FinalResponse, Message, Role};
@@ -11,12 +12,180 @@ pub(super) const PROMPT: &str = "This is a hands-free conversation with a screen
 Keep spoken replies to one or two short sentences. Use the screen for detail only when needed. \
 Speech transcripts can be wrong or cut off. Do not guess missing words or treat a fragment as agreement. \
 Use one complete object per line, with no ID or code fence. End each record with a newline. \
-For conversation use {\"type\":\"conversation\",\"text\":\"Your words\",\"phase\":\"answer\"}. \
-The same text is displayed and spoken. It must be plain text, at most 400 characters. Do not include code, links, Markdown, secrets or reasoning. \
+For conversation use {\"type\":\"conversation\",\"phase\":\"answer\",\"text\":\"Your words\"}. \
+Put phase before text. Write one sentence per record. Each answer sentence plays immediately. The same text is displayed and spoken. It must be plain text, at most 400 characters. Do not include code, links, Markdown, secrets or reasoning. \
 Use phase progress for verified progress. Every final reply must have an answer, even after progress. \
 For the screen only use {\"type\":\"visual\",\"markdown\":\"Screen content\"}. \
 If the user requests silence, use {\"type\":\"silence\",\"reason\":\"user_requested\"} instead of conversation. Never combine silence and conversation. \
 Use at most 65536 characters and 256 records. Do not repeat earlier speech. Keep all tool permissions and approvals unchanged.";
+
+fn boundaries(text: &str) -> impl Iterator<Item = usize> + '_ {
+    text.match_indices(char::is_whitespace)
+        .filter_map(|(end, _)| {
+            let prefix = text.get(..end)?.trim_end_matches(['"', '”', '»', ')']);
+            if !prefix.ends_with(['.', '!', '?', '…']) {
+                return None;
+            }
+            let word = prefix.split_whitespace().next_back()?;
+            if word.ends_with('.')
+                && (word.chars().count() == 2
+                    || matches!(
+                        word.to_lowercase().as_str(),
+                        "np."
+                            | "itp."
+                            | "dr."
+                            | "prof."
+                            | "ul."
+                            | "m.in."
+                            | "ok."
+                            | "tj."
+                            | "tzn."
+                            | "e.g."
+                            | "i.e."
+                            | "mr."
+                            | "mrs."
+                    ))
+            {
+                return None;
+            }
+            Some(end)
+        })
+}
+
+// A retry or the final presentation can extend a prefix already in the playback queue.
+fn source(index: usize, prefix: &str) -> String {
+    format!("sentence:{index}:{:x}", md5::compute(prefix))
+}
+
+pub(crate) fn remaining<'a>(
+    index: usize,
+    text: &'a str,
+    sources: &std::collections::BTreeSet<String>,
+) -> &'a str {
+    if sources.is_empty() || !crate::server::voice::speech_text(text) {
+        return text;
+    }
+    let end = boundaries(text)
+        .chain([text.trim_end().len()])
+        .filter(|&end| {
+            text.get(..end)
+                .is_some_and(|prefix| sources.contains(&source(index, prefix)))
+        })
+        .last()
+        .unwrap_or_default();
+    text.get(end..).unwrap_or_default().trim_start()
+}
+
+// Leave room for progress and the final tail in the eight-segment playback queue.
+const EARLY_SENTENCES: u64 = 6;
+
+struct Speaker {
+    turn: String,
+    iteration: u64,
+    index: usize,
+    offset: usize,
+    segment: u64,
+}
+
+impl Speaker {
+    fn append(&mut self, text: &str, closed: bool, ready: &mut Vec<SpeechCommitted>) {
+        let ends = boundaries(text).chain(closed.then_some(text.trim_end().len()));
+        for end in ends {
+            if end <= self.offset || self.segment >= EARLY_SENTENCES {
+                continue;
+            }
+            let Some(words) = text.get(self.offset..end) else {
+                break;
+            };
+            let Some(prefix) = text.get(..end) else { break };
+            let words = words.trim_start();
+            let source_end = u64::try_from(prefix.encode_utf16().count()).unwrap_or_default();
+            let size = u64::try_from(words.encode_utf16().count()).unwrap_or_default();
+            ready.push(SpeechCommitted {
+                turn_id: self.turn.clone().into(),
+                position: None,
+                created_at: None,
+                iteration: self.iteration,
+                segment_index: self.segment,
+                source: source(self.index, prefix),
+                block_id: format!("conversation_{}", self.index),
+                phase: vis_contract::nullable::Nullable::Value(
+                    BlockConversationPhase::Answer.wire().into(),
+                ),
+                text: words.into(),
+                source_start: source_end.saturating_sub(size),
+                source_end,
+            });
+            self.offset = end;
+            self.segment = self.segment.saturating_add(1);
+        }
+    }
+
+    fn read(&mut self, raw: &str, newline: bool, ready: &mut Vec<SpeechCommitted>) -> bool {
+        // Only a trailing JSON string can be incomplete. Never guess its type or phase.
+        let closed = raw.trim_end().ends_with('}');
+        let record = if closed || newline {
+            serde_json::from_str::<Record>(raw).ok()
+        } else if raw.len() <= 4096 && raw.contains(['.', '!', '?', '…']) {
+            serde_json::from_str::<Record>(&format!(r#"{raw}"}}"#)).ok()
+        } else {
+            return true;
+        };
+        let Some(record) = record else {
+            return !newline;
+        };
+        let record_kind = record.kind;
+        if let Some(Block::Conversation {
+            phase: BlockConversationPhase::Answer,
+            text,
+            ..
+        }) = record.block(String::new())
+            && crate::server::voice::speech_text(&text)
+        {
+            self.append(&text, closed, ready);
+            return true;
+        }
+        !closed || matches!(record_kind, Kind::Visual)
+    }
+}
+
+pub(crate) fn stream(turn: String, iteration: u64) -> vis_engine::driver::SpeechStream {
+    let mut line = String::new();
+    let mut speaker = Speaker {
+        turn,
+        iteration,
+        index: 0,
+        offset: 0,
+        segment: 0,
+    };
+    let mut length = 0_usize;
+    Box::new(move |delta| {
+        let mut ready = Vec::new();
+        length = length.saturating_add(delta.encode_utf16().count());
+        for chunk in delta.split_inclusive('\n') {
+            if speaker.index >= 256 || length > 65536 || speaker.segment >= EARLY_SENTENCES {
+                break;
+            }
+            line.push_str(chunk);
+            let newline = chunk.ends_with('\n');
+            let raw = line.trim_start();
+            if raw.is_empty() {
+                line.clear();
+                continue;
+            }
+            if !speaker.read(raw, newline, &mut ready) {
+                speaker.index = 256;
+                break;
+            }
+            if newline {
+                speaker.index = speaker.index.saturating_add(1);
+                line.clear();
+                speaker.offset = 0;
+            }
+        }
+        ready
+    })
+}
 
 pub(super) fn records(reply: &FinalResponse) -> Vec<Block> {
     let mut raw = String::new();
@@ -209,6 +378,40 @@ fn block_id(index: usize, record: &Record) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn speech_survives_token_boundaries_and_skips_screen_text() {
+        let raw = r#"{"type":"visual","markdown":"Screen only."}
+{"type":"conversation","phase":"answer","text":"Sprawdź np. 3.14. Powiedz \"tak\"!"}
+{"type":"conversation","text":"Zaż\u00f3łć.","phase":"answer"}"#;
+        for split in raw.char_indices().map(|(i, _)| i) {
+            let (left, right) = raw.split_at(split);
+            let mut read = stream("turn".into(), 1);
+            let heard: Vec<_> = read(left)
+                .into_iter()
+                .chain(read(right))
+                .map(|part| part.text)
+                .collect();
+            assert_eq!(
+                heard,
+                ["Sprawdź np. 3.14.", "Powiedz \"tak\"!", "Zażółć."],
+                "{split}"
+            );
+        }
+    }
+
+    #[test]
+    fn speech_needs_an_explicit_safe_answer() {
+        for raw in [
+            r#"{"type":"conversation","text":"Maybe. Wait"#,
+            r#"{"type":"conversation","phase":"progress","text":"Working."}"#,
+            r#"{"type":"silence","reason":"user_requested"}"#,
+            r#"{"type":"conversation","phase":"answer","text":"Read https://example.com. Next"#,
+            r#"{"type":"conversation","phase":"answer","text":"Use *this*. Next"#,
+        ] {
+            assert!(stream("turn".into(), 1)(raw).is_empty());
+        }
+    }
 
     #[test]
     fn plain_voice_prose_has_a_spoken_answer() {

@@ -62,6 +62,9 @@ pub trait Provider: Send + Sync {
     ) -> BoxFuture<'_, Result<Pin<Box<dyn ProviderStream>>, StreamFailure>>;
 }
 
+/// One decoder per provider attempt.
+pub type SpeechStream = Box<dyn FnMut(&str) -> Vec<vis_contract::event::SpeechCommitted> + Send>;
+
 /// Prepared input for a pending fold. May change on rerouting or repair.
 pub type InputObserver = Arc<dyn Fn(u64) -> BoxFuture<'static, ()> + Send + Sync>;
 
@@ -349,6 +352,10 @@ pub trait Policy {
     /// Typed presentations must not publish the provider text as prose.
     fn expose_reply_prose(&self) -> bool {
         true
+    }
+    /// Decode speakable text from one provider attempt.
+    async fn speech_stream(&self, _call: &CallRequest) -> Option<SpeechStream> {
+        None
     }
     /// A typed progress message beside tool calls, before execution starts.
     async fn progress_presentation(&self, _text: &str, _history: &[Message]) -> Option<Vec<Block>> {
@@ -957,6 +964,33 @@ impl<P: Policy> Driver<'_, P> {
         Ok(())
     }
 
+    async fn stream_speech(
+        &self,
+        event: &StreamEvent,
+        speech: &mut Option<SpeechStream>,
+    ) -> Result<(), RunError> {
+        if matches!(event, StreamEvent::ToolCallStart { .. }) {
+            *speech = None;
+        }
+        let (Some(decode), StreamEvent::TextDelta { text, .. }) = (speech.as_mut(), event) else {
+            return Ok(());
+        };
+        for part in decode(text) {
+            if self
+                .ports
+                .policy
+                .mask(&self.run.session_id, &part.text)
+                .await
+                != part.text
+            {
+                *speech = None;
+                break;
+            }
+            self.emit(Payload::SpeechCommitted(part)).await?;
+        }
+        Ok(())
+    }
+
     async fn ask(
         &mut self,
         request: &mut CallRequest,
@@ -993,6 +1027,7 @@ impl<P: Policy> Driver<'_, P> {
                 return Ok(Asked::Cancelled);
             };
             let (sent, mut response) = attempt?;
+            let mut speech = self.ports.policy.speech_stream(&sent).await;
             if let Ok(stream) = &mut response
                 && let Some(observer) = self.ports.policy.input_observer(&sent.run)
             {
@@ -1028,9 +1063,11 @@ impl<P: Policy> Driver<'_, P> {
                             ) => break Failure::from_stream(error, self.ports.clock.wall_ms()),
                             Some(ProviderFrame::Classified(error)) => break *error,
                             Some(ProviderFrame::Retry(retry)) => {
+                                speech = None;
                                 self.provider_retry(*retry).await?;
                             }
                             Some(ProviderFrame::Event(event)) => {
+                                self.stream_speech(&event, &mut speech).await?;
                                 let streamed = self
                                     .state
                                     .stream(event, self.ports.policy.expose_reply_prose());

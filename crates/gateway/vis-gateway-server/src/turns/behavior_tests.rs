@@ -89,6 +89,7 @@ pub(super) struct Script {
     pub(super) steps: Lock<VecDeque<Step>>,
     pub(super) calls: Lock<Vec<CallRequest>>,
     pub(super) release: Notify,
+    pub(super) prefix: Lock<Option<String>>,
     /// The root and the project of each turn that started.
     pub(super) scopes: Lock<Vec<(Option<String>, Option<String>)>>,
 }
@@ -133,7 +134,11 @@ impl Script {
     }
 }
 
-struct Once(Option<ProviderFrame>, Option<BoxFuture<'static, ()>>);
+struct Once(
+    Option<ProviderFrame>,
+    Option<BoxFuture<'static, ()>>,
+    Option<String>,
+);
 
 impl ProviderStream for Once {
     fn observe_input(mut self: Pin<&mut Self>, observer: driver::InputObserver) {
@@ -146,6 +151,11 @@ impl ProviderStream for Once {
         }));
     }
     fn poll_frame(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Option<ProviderFrame>> {
+        if let Some(text) = self.2.take() {
+            return Poll::Ready(Some(ProviderFrame::Event(
+                canonical::StreamEvent::TextDelta { index: 0, text },
+            )));
+        }
         if let Some(wait) = &mut self.1 {
             std::task::ready!(wait.as_mut().poll(cx));
             self.1 = None;
@@ -173,10 +183,11 @@ impl Provider for Model {
                     .into(),
                     ..Default::default()
                 };
-                Ok(
-                    Box::pin(Once(Some(ProviderFrame::Reply(Box::new(reply))), None))
-                        as Pin<Box<dyn ProviderStream>>,
-                )
+                Ok(Box::pin(Once(
+                    Some(ProviderFrame::Reply(Box::new(reply))),
+                    None,
+                    None,
+                )) as Pin<Box<dyn ProviderStream>>)
             });
         }
         if (self.0.overflow_first || self.0.compact.is_some()) && call.request.background {
@@ -198,10 +209,11 @@ impl Provider for Model {
                     finish: Some(canonical::FinishReason::Stop),
                     ..Default::default()
                 };
-                Ok(
-                    Box::pin(Once(Some(ProviderFrame::Reply(Box::new(reply))), None))
-                        as Pin<Box<dyn ProviderStream>>,
-                )
+                Ok(Box::pin(Once(
+                    Some(ProviderFrame::Reply(Box::new(reply))),
+                    None,
+                    None,
+                )) as Pin<Box<dyn ProviderStream>>)
             });
         }
         let counted = self.0.count.map(|count| count(&call.request));
@@ -289,10 +301,11 @@ impl Provider for Model {
                 finish: Some(finish),
                 ..FinalResponse::default()
             };
-            Ok(
-                Box::pin(Once(Some(ProviderFrame::Reply(Box::new(reply))), hold))
-                    as Pin<Box<dyn ProviderStream>>,
-            )
+            Ok(Box::pin(Once(
+                Some(ProviderFrame::Reply(Box::new(reply))),
+                hold,
+                self.0.prefix.take(),
+            )) as Pin<Box<dyn ProviderStream>>)
         })
     }
 }
@@ -829,7 +842,14 @@ fn livevoice_guidance_reaches_the_model_only_on_voice_turns() {
         )
         .await;
         let sid = h.session(Some("Voice guidance")).await;
-        script.reply(r#"{"type":"conversation","phase":"answer","text":"Did I hear you right: start with identity?"}"#);
+        let events = &h.gateway.services().events;
+        let mut heard = events
+            .hub()
+            .subscribe_raw((sid.clone(), events.cursor(&sid)), 1_000, None);
+        script.prefix.replace(Some(
+            r#"{"type":"conversation","phase":"answer","text":"Jasne, sprawdź. Nowy pas"#.into(),
+        ));
+        script.hold(r#"{"type":"conversation","phase":"answer","text":"Jasne, sprawdź. Nowy pasek działa."}"#);
         let voice = h
             .submit(
                 &sid,
@@ -837,6 +857,19 @@ fn livevoice_guidance_reaches_the_model_only_on_voice_turns() {
                     "turn_features":{"voice_projection":true,"voice_segments":true}}),
             )
             .await;
+        let first = tokio::time::timeout(Duration::from_secs(5), async {
+            loop {
+                let frame = std::future::poll_fn(|cx| heard.poll_event(cx, 1_000))
+                    .await
+                    .unwrap();
+                if let Payload::SpeechCommitted(speech) = frame.payload() {
+                    break speech.text.clone();
+                }
+            }
+        })
+        .await;
+        script.release.notify_one();
+        assert_eq!(first.as_deref(), Ok("Jasne, sprawdź."));
         h.until(async || status(&h, &sid, voice["turn_id"].as_str().unwrap()).await == "completed")
             .await;
         script.reply("Here are the options.");

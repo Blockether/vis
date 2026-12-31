@@ -166,16 +166,13 @@ impl Output {
     }
 
     fn take_drained(&mut self, voice: &str, id: u32) -> Option<VoicePlayback> {
-        if !self
+        let index = self
             .segments
-            .front()
-            .is_some_and(|s| s.id == id && s.finished && s.played == s.sent)
-        {
-            return None;
-        }
+            .iter()
+            .position(|s| s.id == id && s.finished && s.played == s.sent)?;
         Some(
             self.segments
-                .pop_front()?
+                .remove(index)?
                 .receipt(voice, self.epoch, "drained"),
         )
     }
@@ -189,6 +186,19 @@ impl Output {
         Ok(self.abort_event(Abort::Acknowledged))
     }
 
+    fn next_sentence(&self) -> Option<usize> {
+        self.segments
+            .iter()
+            .position(|s| !s.finished && !self.muted)
+    }
+
+    // Synthesis can run ahead, but all sentences share one second of playback credit.
+    fn credit(&self) -> u32 {
+        self.segments.iter().fold(CREDIT, |left, s| {
+            left.saturating_sub(s.sent.saturating_sub(s.played))
+        })
+    }
+
     pub(super) async fn next(&mut self, port: &NativeInference, lease: &Lease) -> Result<Update> {
         if self.aborting {
             return self
@@ -196,11 +206,8 @@ impl Output {
                 .await
                 .map(|event| Update::Aborted(event.into()));
         }
-        let Some(segment) = self
-            .segments
-            .front_mut()
-            .filter(|s| !s.finished && !self.muted)
-        else {
+        let credit = self.credit();
+        let Some(segment) = self.next_sentence().and_then(|i| self.segments.get_mut(i)) else {
             return pending().await;
         };
         if self.stream.is_none() {
@@ -236,7 +243,7 @@ impl Output {
         let Some(pcm) = self.held.as_ref() else {
             return Err(ENGINE_FAILED);
         };
-        if segment.sent - segment.played + pcm.len() as u32 > CREDIT {
+        if pcm.len() as u32 > credit {
             return pending().await;
         }
         let bytes = voice_pcm::encode(self.epoch, segment.id, segment.sent, pcm);
@@ -259,6 +266,23 @@ mod tests {
         assert_eq!(output.epoch(), 1);
         assert_eq!(output.commit("turn", "answer", "Goodbye."), Some(1));
         assert!(output.receipt("voice", 0, 1, 1).unwrap().is_none());
+    }
+
+    #[test]
+    fn synthesize_next_sentence_while_first_is_playing() {
+        let mut output = Output::default();
+        output.commit("turn", "one", "First.").unwrap();
+        output.commit("turn", "two", "Second.").unwrap();
+        let first = output.segments.front_mut().unwrap();
+        first.sent = CREDIT;
+        first.finished = true;
+        assert_eq!(output.next_sentence(), Some(1));
+        assert_eq!(output.credit(), 0);
+        assert!(output.receipt("voice", 0, 0, 480).unwrap().is_none());
+        assert_eq!(output.credit(), 480);
+        assert!(output.receipt("voice", 0, 0, CREDIT).unwrap().is_some());
+        assert_eq!(output.next_sentence(), Some(0));
+        assert_eq!(output.credit(), CREDIT);
     }
 
     #[test]
