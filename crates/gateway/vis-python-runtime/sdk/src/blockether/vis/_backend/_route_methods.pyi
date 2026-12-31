@@ -24,9 +24,8 @@ class Routes:
 
     Get it from `Client.routes`. A method normally sends one request and returns
     the parsed answer. The method name is the HTTP method and the route. `body`
-    and `query` use the wire schema of the gateway, not Python objects. The five
-    pure evaluation methods run in the SDK and do not use `query` or a request
-    deadline. For ordinary workflows, use `Client`, `Session` and `Turn` methods.
+    and `query` use the wire schema of the gateway, not Python objects. For
+    ordinary workflows, use `Client`, `Session` and `Turn` methods.
 
     A route failure raises `GatewayError`. An IO failure or a malformed answer
     raises `TransportError` or a subclass. A mutation is sent one time only.
@@ -65,7 +64,7 @@ class Routes:
         self, session_id: str, *, query: Query = ..., timeout: float | None = ...
     ) -> None: ...
     def delete_session_client_plugins(
-        self, session_id: str, *, timeout: float | None = ...
+        self, session_id: str, *, query: Query = ..., timeout: float | None = ...
     ) -> _types.EmptyObject: ...
     def delete_session_secrets(
         self,
@@ -169,10 +168,10 @@ class Routes:
         self, *, query: Query = ..., timeout: float | None = ...
     ) -> _types.Capabilities: ...
     def get_decision_model(
-        self, model_ref: str, *, timeout: float | None = ...
+        self, model_ref: str, *, query: Query = ..., timeout: float | None = ...
     ) -> _types.DecisionModel: ...
     def get_decision_models(
-        self, *, timeout: float | None = ...
+        self, *, query: Query = ..., timeout: float | None = ...
     ) -> _types.DecisionModels: ...
     def get_devices(
         self, *, query: Query = ..., timeout: float | None = ...
@@ -266,7 +265,7 @@ class Routes:
         self, session_id: str, *, query: Query = ..., timeout: float | None = ...
     ) -> _types.SessionArtifacts: ...
     def get_session_client_calls(
-        self, session_id: str, *, timeout: float | None = ...
+        self, session_id: str, *, query: Query = ..., timeout: float | None = ...
     ) -> _types.ClientCalls: ...
     def get_session_context(
         self, session_id: str, *, query: Query = ..., timeout: float | None = ...
@@ -388,7 +387,7 @@ class Routes:
         timeout: float | None = ...,
     ) -> _types.TaskStatus: ...
     def get_session_tasks(
-        self, session_id: str, *, timeout: float | None = ...
+        self, session_id: str, *, query: Query = ..., timeout: float | None = ...
     ) -> _types.TaskList: ...
     def get_session_tasks_log(
         self,
@@ -605,53 +604,53 @@ class Routes:
         self,
         automation_id: str,
         *,
+        body: JSONValue = ...,
         query: Query = ...,
         timeout: float | None = ...,
-        body: JSONValue = ...,
     ) -> _types.AutomationsAutomation: ...
     def patch_project(
         self,
         project_id: str,
         *,
+        body: JSONValue = ...,
         query: Query = ...,
         timeout: float | None = ...,
-        body: JSONValue = ...,
     ) -> _types.Project: ...
     def patch_project_sessions(
         self,
         project_id: str,
         *,
+        body: JSONValue = ...,
         query: Query = ...,
         timeout: float | None = ...,
-        body: JSONValue = ...,
     ) -> _types.ProjectSessionsMoved: ...
     def patch_router(
-        self, *, query: Query = ..., timeout: float | None = ..., body: JSONValue = ...
+        self, *, body: JSONValue = ..., query: Query = ..., timeout: float | None = ...
     ) -> _types.RouterFleet: ...
     def patch_session(
         self,
         session_id: str,
         *,
+        body: JSONValue = ...,
         query: Query = ...,
         timeout: float | None = ...,
-        body: JSONValue = ...,
     ) -> _types.SessionRecord: ...
     def patch_session_model(
         self,
         session_id: str,
         *,
+        body: JSONValue = ...,
         query: Query = ...,
         timeout: float | None = ...,
-        body: JSONValue = ...,
     ) -> _types.SessionModelRecord: ...
     def patch_session_turn(
         self,
         session_id: str,
         turn_id: str,
         *,
+        body: JSONValue = ...,
         query: Query = ...,
         timeout: float | None = ...,
-        body: JSONValue = ...,
     ) -> _types.TurnRecord: ...
     def patch_session_views_live(
         self,
@@ -663,23 +662,23 @@ class Routes:
         timeout: float | None = ...,
     ) -> _types.SdkViewStatus: ...
     def patch_settings(
-        self, *, query: Query = ..., timeout: float | None = ..., body: JSONValue = ...
+        self, *, body: JSONValue = ..., query: Query = ..., timeout: float | None = ...
     ) -> _types.Settings: ...
     def patch_space(
         self,
         space_id: str,
         *,
+        body: JSONValue = ...,
         query: Query = ...,
         timeout: float | None = ...,
-        body: JSONValue = ...,
     ) -> _types.SpaceRecord: ...
     def patch_speech_voice(
         self,
         voice_id: str,
         *,
+        body: JSONValue = ...,
         query: Query = ...,
         timeout: float | None = ...,
-        body: JSONValue = ...,
     ) -> _types.SpeechVoice: ...
     def patch_views_live(
         self,
@@ -699,12 +698,12 @@ class Routes:
         self,
         automation_id: str,
         *,
+        body: JSONValue = ...,
         query: Query = ...,
         timeout: float | None = ...,
-        body: JSONValue = ...,
     ) -> _types.AutomationsSecretCreated: ...
     def post_automations(
-        self, *, query: Query = ..., timeout: float | None = ..., body: JSONValue = ...
+        self, *, body: JSONValue = ..., query: Query = ..., timeout: float | None = ...
     ) -> _types.AutomationsAutomation: ...
     def post_clients(
         self, *, body: JSONValue = ..., query: Query = ..., timeout: float | None = ...
@@ -718,7 +717,7 @@ class Routes:
         timeout: float | None = ...,
     ) -> _types.DecisionModel: ...
     def post_devices(
-        self, *, query: Query = ..., timeout: float | None = ..., body: JSONValue = ...
+        self, *, body: JSONValue = ..., query: Query = ..., timeout: float | None = ...
     ) -> _types.DeviceRegistered: ...
     def post_devices_test(
         self, *, query: Query = ..., timeout: float | None = ...
@@ -727,7 +726,7 @@ class Routes:
         self, *, body: JSONValue = ..., query: Query = ..., timeout: float | None = ...
     ) -> _types.SdkEventReceipt: ...
     def post_fs_mkdir(
-        self, *, query: Query = ..., timeout: float | None = ..., body: JSONValue = ...
+        self, *, body: JSONValue = ..., query: Query = ..., timeout: float | None = ...
     ) -> _types.FsEntry: ...
     def post_generate(
         self, *, body: JSONValue = ..., query: Query = ..., timeout: float | None = ...
@@ -736,63 +735,63 @@ class Routes:
         self,
         view_id: str,
         *,
+        body: JSONValue = ...,
         query: Query = ...,
         timeout: float | None = ...,
-        body: JSONValue = ...,
     ) -> _types.ViewOutcome: ...
     def post_live_views(
         self, *, query: Query = ..., timeout: float | None = ..., body: JSONValue = ...
     ) -> _types.AppDoorAnswer | _types.SdkViewResult: ...
     def post_machines_order(
-        self, *, query: Query = ..., timeout: float | None = ..., body: JSONValue = ...
+        self, *, body: JSONValue = ..., query: Query = ..., timeout: float | None = ...
     ) -> _types.MachineOrder: ...
     def post_mcp_server_auth_cancel(
         self,
         name: str,
         *,
+        body: JSONValue = ...,
         query: Query = ...,
         timeout: float | None = ...,
-        body: JSONValue = ...,
     ) -> _types.McpAuthCancelled: ...
     def post_mcp_server_auth_complete(
         self,
         name: str,
         *,
+        body: JSONValue = ...,
         query: Query = ...,
         timeout: float | None = ...,
-        body: JSONValue = ...,
     ) -> _types.McpAuthFlow: ...
     def post_mcp_server_auth_logout(
         self,
         name: str,
         *,
+        body: JSONValue = ...,
         query: Query = ...,
         timeout: float | None = ...,
-        body: JSONValue = ...,
     ) -> _types.McpTokenStatus: ...
     def post_mcp_server_auth_poll(
         self,
         name: str,
         *,
+        body: JSONValue = ...,
         query: Query = ...,
         timeout: float | None = ...,
-        body: JSONValue = ...,
     ) -> _types.McpAuthFlow: ...
     def post_mcp_server_auth_start(
         self,
         name: str,
         *,
+        body: JSONValue = ...,
         query: Query = ...,
         timeout: float | None = ...,
-        body: JSONValue = ...,
     ) -> _types.McpAuthFlow: ...
     def post_mcp_server_enable(
         self,
         name: str,
         *,
+        body: JSONValue = ...,
         query: Query = ...,
         timeout: float | None = ...,
-        body: JSONValue = ...,
     ) -> _types.McpServer: ...
     def post_mcp_server_kill(
         self, name: str, *, query: Query = ..., timeout: float | None = ...
@@ -801,16 +800,16 @@ class Routes:
         self, name: str, *, query: Query = ..., timeout: float | None = ...
     ) -> _types.McpServer: ...
     def post_mcp_servers(
-        self, *, query: Query = ..., timeout: float | None = ..., body: JSONValue = ...
+        self, *, body: JSONValue = ..., query: Query = ..., timeout: float | None = ...
     ) -> _types.McpServer: ...
     def post_mcp_servers_test(
-        self, *, query: Query = ..., timeout: float | None = ..., body: JSONValue = ...
+        self, *, body: JSONValue = ..., query: Query = ..., timeout: float | None = ...
     ) -> _types.McpTest: ...
     def post_notifications(
         self, *, body: JSONValue = ..., query: Query = ..., timeout: float | None = ...
     ) -> _types.EmptyObject: ...
     def post_plugins_reload(
-        self, *, query: Query = ..., timeout: float | None = ..., body: JSONValue = ...
+        self, *, body: JSONValue = ..., query: Query = ..., timeout: float | None = ...
     ) -> _types.ExtensionReload: ...
     def post_plugins_run(
         self,
@@ -820,104 +819,114 @@ class Routes:
         timeout: float | None = ...,
     ) -> _types.PluginSnapshot: ...
     def post_projects(
-        self, *, query: Query = ..., timeout: float | None = ..., body: JSONValue = ...
+        self, *, body: JSONValue = ..., query: Query = ..., timeout: float | None = ...
     ) -> _types.Project: ...
     def post_projects_ensure(
-        self, *, query: Query = ..., timeout: float | None = ..., body: JSONValue = ...
+        self, *, body: JSONValue = ..., query: Query = ..., timeout: float | None = ...
     ) -> _types.Project: ...
     def post_provider_account_auth_cancel(
         self,
         provider_id: str,
         account_id: str,
         *,
+        body: JSONValue = ...,
         query: Query = ...,
         timeout: float | None = ...,
-        body: JSONValue = ...,
     ) -> _types.ProviderAuth: ...
     def post_provider_account_auth_complete(
         self,
         provider_id: str,
         account_id: str,
         *,
+        body: JSONValue = ...,
         query: Query = ...,
         timeout: float | None = ...,
-        body: JSONValue = ...,
     ) -> _types.ProviderAuth: ...
     def post_provider_account_auth_poll(
         self,
         provider_id: str,
         account_id: str,
         *,
+        body: JSONValue = ...,
         query: Query = ...,
         timeout: float | None = ...,
-        body: JSONValue = ...,
     ) -> _types.ProviderAuth: ...
     def post_provider_account_auth_start(
         self,
         provider_id: str,
         account_id: str,
         *,
+        body: JSONValue = ...,
         query: Query = ...,
         timeout: float | None = ...,
-        body: JSONValue = ...,
     ) -> _types.ProviderAuth: ...
     def post_provider_account_logout(
         self,
         provider_id: str,
         account_id: str,
         *,
+        body: JSONValue = ...,
         query: Query = ...,
         timeout: float | None = ...,
-        body: JSONValue = ...,
     ) -> _types.ProviderAuth: ...
     def post_provider_accounts(
         self,
         provider_id: str,
         *,
+        body: JSONValue = ...,
         query: Query = ...,
         timeout: float | None = ...,
-        body: JSONValue = ...,
     ) -> _types.ProviderAccount: ...
     def post_provider_auth_cancel(
         self,
         provider_id: str,
         *,
+        body: JSONValue = ...,
         query: Query = ...,
         timeout: float | None = ...,
-        body: JSONValue = ...,
     ) -> _types.ProviderAuth: ...
     def post_provider_auth_complete(
         self,
         provider_id: str,
         *,
+        body: JSONValue = ...,
         query: Query = ...,
         timeout: float | None = ...,
-        body: JSONValue = ...,
     ) -> _types.ProviderAuth: ...
     def post_provider_auth_poll(
         self,
         provider_id: str,
         *,
+        body: JSONValue = ...,
         query: Query = ...,
         timeout: float | None = ...,
-        body: JSONValue = ...,
     ) -> _types.ProviderAuth: ...
     def post_provider_auth_start(
-        self, provider_id: str, *, query: Query = ..., timeout: float | None = ...
+        self,
+        provider_id: str,
+        *,
+        body: JSONValue = ...,
+        query: Query = ...,
+        timeout: float | None = ...,
     ) -> _types.ProviderAuth: ...
     def post_provider_logout(
-        self, provider_id: str, *, query: Query = ..., timeout: float | None = ...
+        self,
+        provider_id: str,
+        *,
+        body: JSONValue = ...,
+        query: Query = ...,
+        timeout: float | None = ...,
     ) -> _types.ProviderAuth: ...
     def post_provider_reset_credits_consume(
         self,
         provider_id: str,
         *,
+        body: JSONValue = ...,
         query: Query = ...,
         timeout: float | None = ...,
-        body: JSONValue = ...,
     ) -> _types.ProviderResetOutcome: ...
     def post_providers(
-        self, *, query: Query = ..., timeout: float | None = ..., body: JSONValue = ...
+        self, *, body: JSONValue = ..., query: Query = ..., timeout: float | None = ...
     ) -> _types.RouterFleet: ...
     def post_secrets_reveal(
         self,
@@ -955,17 +964,17 @@ class Routes:
         self,
         session_id: str,
         *,
+        content: bytes | None,
         query: Query = ...,
         timeout: float | None = ...,
-        content: bytes | None,
     ) -> _types.Upload: ...
     def post_session_cancel_current(
         self,
         session_id: str,
         *,
+        body: JSONValue = ...,
         query: Query = ...,
         timeout: float | None = ...,
-        body: JSONValue = ...,
     ) -> _types.TurnCancel: ...
     def post_session_client_call_activity(
         self,
@@ -987,9 +996,9 @@ class Routes:
         self,
         session_id: str,
         *,
+        body: JSONValue = ...,
         query: Query = ...,
         timeout: float | None = ...,
-        body: JSONValue = ...,
     ) -> _types.CouncilWatchTask: ...
     def post_session_council_entries(
         self,
@@ -1014,17 +1023,17 @@ class Routes:
         self,
         session_id: str,
         *,
+        body: JSONValue = ...,
         query: Query = ...,
         timeout: float | None = ...,
-        body: JSONValue = ...,
     ) -> _types.SessionWrapped: ...
     def post_session_fs_actions_open(
         self,
         session_id: str,
         *,
+        body: JSONValue = ...,
         query: Query = ...,
         timeout: float | None = ...,
-        body: JSONValue = ...,
     ) -> _types.SessionFsOpen: ...
     def post_session_fs_copy(
         self,
@@ -1118,17 +1127,17 @@ class Routes:
         self,
         session_id: str,
         *,
+        body: JSONValue = ...,
         query: Query = ...,
         timeout: float | None = ...,
-        body: JSONValue = ...,
     ) -> _types.KeybindingRunResult: ...
     def post_session_mcp_apps_rpc(
         self,
         session_id: str,
         *,
+        body: JSONValue = ...,
         query: Query = ...,
         timeout: float | None = ...,
-        body: JSONValue = ...,
     ) -> _types.McpAppRpcAnswer: ...
     def post_session_prompt_audit_accept(
         self,
@@ -1187,9 +1196,9 @@ class Routes:
         self,
         session_id: str,
         *,
+        body: JSONValue = ...,
         query: Query = ...,
         timeout: float | None = ...,
-        body: JSONValue = ...,
     ) -> _types.SessionBlock: ...
     def post_session_shell(
         self,
@@ -1221,15 +1230,25 @@ class Routes:
         self,
         session_id: str,
         *,
+        body: JSONValue = ...,
         query: Query = ...,
         timeout: float | None = ...,
-        body: JSONValue = ...,
     ) -> _client.Response | _types.VoiceJob: ...
     def post_session_task_acknowledge(
-        self, session_id: str, task_id: str, *, timeout: float | None = ...
+        self,
+        session_id: str,
+        task_id: str,
+        *,
+        query: Query = ...,
+        timeout: float | None = ...,
     ) -> _types.TaskAcknowledgement: ...
     def post_session_task_cancel(
-        self, session_id: str, task_id: str, *, timeout: float | None = ...
+        self,
+        session_id: str,
+        task_id: str,
+        *,
+        query: Query = ...,
+        timeout: float | None = ...,
     ) -> _types.TaskCancel: ...
     def post_session_turn_cancel(
         self,
@@ -1243,26 +1262,26 @@ class Routes:
         self,
         session_id: str,
         *,
+        body: JSONValue = ...,
         query: Query = ...,
         timeout: float | None = ...,
-        body: JSONValue = ...,
     ) -> _types.TurnRecord: ...
     def post_session_view(
         self,
         session_id: str,
         view_id: str,
         *,
+        body: JSONValue = ...,
         query: Query = ...,
         timeout: float | None = ...,
-        body: JSONValue = ...,
     ) -> _types.ViewOutcome: ...
     def post_session_view_launch(
         self,
         session_id: str,
         *,
+        body: JSONValue = ...,
         query: Query = ...,
         timeout: float | None = ...,
-        body: JSONValue = ...,
     ) -> _types.AppDoorAnswer: ...
     def post_session_views_input(
         self,
@@ -1345,9 +1364,9 @@ class Routes:
         self,
         session_id: str,
         *,
+        content: bytes | None,
         query: Query = ...,
         timeout: float | None = ...,
-        content: bytes | None,
     ) -> _types.VoiceJob: ...
     def post_session_voice_dictation(
         self, session_id: str, *, query: Query = ..., timeout: float | None = ...
@@ -1356,41 +1375,41 @@ class Routes:
         self,
         session_id: str,
         *,
+        body: JSONValue = ...,
         query: Query = ...,
         timeout: float | None = ...,
-        body: JSONValue = ...,
     ) -> _types.VoiceLiveStart: ...
     def post_sessions(
-        self, *, query: Query = ..., timeout: float | None = ..., body: JSONValue = ...
+        self, *, body: JSONValue = ..., query: Query = ..., timeout: float | None = ...
     ) -> _types.SessionCreated: ...
     def post_sessions_archive(
-        self, *, query: Query = ..., timeout: float | None = ..., body: JSONValue = ...
+        self, *, body: JSONValue = ..., query: Query = ..., timeout: float | None = ...
     ) -> _types.SessionArchive: ...
     def post_sessions_import(
-        self, *, query: Query = ..., timeout: float | None = ..., content: bytes | None
+        self, *, content: bytes | None, query: Query = ..., timeout: float | None = ...
     ) -> _types.SessionRecord: ...
     def post_setting_preview(
         self,
         setting_id: str,
         *,
+        body: JSONValue = ...,
         query: Query = ...,
         timeout: float | None = ...,
-        body: JSONValue = ...,
     ) -> _types.SettingPreviewResult: ...
     def post_settings(
-        self, *, query: Query = ..., timeout: float | None = ..., body: JSONValue = ...
+        self, *, body: JSONValue = ..., query: Query = ..., timeout: float | None = ...
     ) -> _types.Setting: ...
     def post_spaces(
-        self, *, query: Query = ..., timeout: float | None = ..., body: JSONValue = ...
+        self, *, body: JSONValue = ..., query: Query = ..., timeout: float | None = ...
     ) -> _types.SpaceRecord: ...
     def post_speech(
-        self, *, query: Query = ..., timeout: float | None = ..., body: JSONValue = ...
+        self, *, body: JSONValue = ..., query: Query = ..., timeout: float | None = ...
     ) -> _client.Response | _types.VoiceJob: ...
     def post_speech_model(
         self, *, query: Query = ..., timeout: float | None = ...
     ) -> _types.VoiceModel: ...
     def post_speech_voices(
-        self, *, query: Query = ..., timeout: float | None = ..., content: bytes | None
+        self, *, content: bytes | None, query: Query = ..., timeout: float | None = ...
     ) -> _types.SpeechVoice: ...
     def post_state_clear(
         self,
@@ -1463,7 +1482,7 @@ class Routes:
         timeout: float | None = ...,
     ) -> _types.SdkViewWatchReply: ...
     def post_voice(
-        self, *, query: Query = ..., timeout: float | None = ..., content: bytes | None
+        self, *, content: bytes | None, query: Query = ..., timeout: float | None = ...
     ) -> _types.VoiceJob: ...
     def post_voice_model(
         self, *, query: Query = ..., timeout: float | None = ...
@@ -1477,9 +1496,9 @@ class Routes:
         iteration_id: str,
         index: str,
         *,
+        body: JSONValue = ...,
         query: Query = ...,
         timeout: float | None = ...,
-        body: JSONValue = ...,
     ) -> _types.AgentNote: ...
     def put_session_iterations_attachments_visualization(
         self,
@@ -1495,9 +1514,9 @@ class Routes:
         self,
         session_id: str,
         *,
+        body: JSONValue = ...,
         query: Query = ...,
         timeout: float | None = ...,
-        body: JSONValue = ...,
     ) -> _types.SessionRead: ...
     def put_session_secrets(
         self,
@@ -1526,7 +1545,7 @@ class Routes:
         timeout: float | None = ...,
     ) -> _types.SdkNullValue: ...
     def put_web_brand(
-        self, *, query: Query = ..., timeout: float | None = ..., body: JSONValue = ...
+        self, *, body: JSONValue = ..., query: Query = ..., timeout: float | None = ...
     ) -> _types.WebBrand: ...
 
 class AsyncRoutes:
@@ -1557,7 +1576,7 @@ class AsyncRoutes:
         self, session_id: str, *, query: Query = ..., timeout: float | None = ...
     ) -> None: ...
     async def delete_session_client_plugins(
-        self, session_id: str, *, timeout: float | None = ...
+        self, session_id: str, *, query: Query = ..., timeout: float | None = ...
     ) -> _types.EmptyObject: ...
     async def delete_session_secrets(
         self,
@@ -1661,10 +1680,10 @@ class AsyncRoutes:
         self, *, query: Query = ..., timeout: float | None = ...
     ) -> _types.Capabilities: ...
     async def get_decision_model(
-        self, model_ref: str, *, timeout: float | None = ...
+        self, model_ref: str, *, query: Query = ..., timeout: float | None = ...
     ) -> _types.DecisionModel: ...
     async def get_decision_models(
-        self, *, timeout: float | None = ...
+        self, *, query: Query = ..., timeout: float | None = ...
     ) -> _types.DecisionModels: ...
     async def get_devices(
         self, *, query: Query = ..., timeout: float | None = ...
@@ -1758,7 +1777,7 @@ class AsyncRoutes:
         self, session_id: str, *, query: Query = ..., timeout: float | None = ...
     ) -> _types.SessionArtifacts: ...
     async def get_session_client_calls(
-        self, session_id: str, *, timeout: float | None = ...
+        self, session_id: str, *, query: Query = ..., timeout: float | None = ...
     ) -> _types.ClientCalls: ...
     async def get_session_context(
         self, session_id: str, *, query: Query = ..., timeout: float | None = ...
@@ -1880,7 +1899,7 @@ class AsyncRoutes:
         timeout: float | None = ...,
     ) -> _types.TaskStatus: ...
     async def get_session_tasks(
-        self, session_id: str, *, timeout: float | None = ...
+        self, session_id: str, *, query: Query = ..., timeout: float | None = ...
     ) -> _types.TaskList: ...
     async def get_session_tasks_log(
         self,
@@ -2097,53 +2116,53 @@ class AsyncRoutes:
         self,
         automation_id: str,
         *,
+        body: JSONValue = ...,
         query: Query = ...,
         timeout: float | None = ...,
-        body: JSONValue = ...,
     ) -> _types.AutomationsAutomation: ...
     async def patch_project(
         self,
         project_id: str,
         *,
+        body: JSONValue = ...,
         query: Query = ...,
         timeout: float | None = ...,
-        body: JSONValue = ...,
     ) -> _types.Project: ...
     async def patch_project_sessions(
         self,
         project_id: str,
         *,
+        body: JSONValue = ...,
         query: Query = ...,
         timeout: float | None = ...,
-        body: JSONValue = ...,
     ) -> _types.ProjectSessionsMoved: ...
     async def patch_router(
-        self, *, query: Query = ..., timeout: float | None = ..., body: JSONValue = ...
+        self, *, body: JSONValue = ..., query: Query = ..., timeout: float | None = ...
     ) -> _types.RouterFleet: ...
     async def patch_session(
         self,
         session_id: str,
         *,
+        body: JSONValue = ...,
         query: Query = ...,
         timeout: float | None = ...,
-        body: JSONValue = ...,
     ) -> _types.SessionRecord: ...
     async def patch_session_model(
         self,
         session_id: str,
         *,
+        body: JSONValue = ...,
         query: Query = ...,
         timeout: float | None = ...,
-        body: JSONValue = ...,
     ) -> _types.SessionModelRecord: ...
     async def patch_session_turn(
         self,
         session_id: str,
         turn_id: str,
         *,
+        body: JSONValue = ...,
         query: Query = ...,
         timeout: float | None = ...,
-        body: JSONValue = ...,
     ) -> _types.TurnRecord: ...
     async def patch_session_views_live(
         self,
@@ -2155,23 +2174,23 @@ class AsyncRoutes:
         timeout: float | None = ...,
     ) -> _types.SdkViewStatus: ...
     async def patch_settings(
-        self, *, query: Query = ..., timeout: float | None = ..., body: JSONValue = ...
+        self, *, body: JSONValue = ..., query: Query = ..., timeout: float | None = ...
     ) -> _types.Settings: ...
     async def patch_space(
         self,
         space_id: str,
         *,
+        body: JSONValue = ...,
         query: Query = ...,
         timeout: float | None = ...,
-        body: JSONValue = ...,
     ) -> _types.SpaceRecord: ...
     async def patch_speech_voice(
         self,
         voice_id: str,
         *,
+        body: JSONValue = ...,
         query: Query = ...,
         timeout: float | None = ...,
-        body: JSONValue = ...,
     ) -> _types.SpeechVoice: ...
     async def patch_views_live(
         self,
@@ -2191,12 +2210,12 @@ class AsyncRoutes:
         self,
         automation_id: str,
         *,
+        body: JSONValue = ...,
         query: Query = ...,
         timeout: float | None = ...,
-        body: JSONValue = ...,
     ) -> _types.AutomationsSecretCreated: ...
     async def post_automations(
-        self, *, query: Query = ..., timeout: float | None = ..., body: JSONValue = ...
+        self, *, body: JSONValue = ..., query: Query = ..., timeout: float | None = ...
     ) -> _types.AutomationsAutomation: ...
     async def post_clients(
         self, *, body: JSONValue = ..., query: Query = ..., timeout: float | None = ...
@@ -2210,7 +2229,7 @@ class AsyncRoutes:
         timeout: float | None = ...,
     ) -> _types.DecisionModel: ...
     async def post_devices(
-        self, *, query: Query = ..., timeout: float | None = ..., body: JSONValue = ...
+        self, *, body: JSONValue = ..., query: Query = ..., timeout: float | None = ...
     ) -> _types.DeviceRegistered: ...
     async def post_devices_test(
         self, *, query: Query = ..., timeout: float | None = ...
@@ -2219,7 +2238,7 @@ class AsyncRoutes:
         self, *, body: JSONValue = ..., query: Query = ..., timeout: float | None = ...
     ) -> _types.SdkEventReceipt: ...
     async def post_fs_mkdir(
-        self, *, query: Query = ..., timeout: float | None = ..., body: JSONValue = ...
+        self, *, body: JSONValue = ..., query: Query = ..., timeout: float | None = ...
     ) -> _types.FsEntry: ...
     async def post_generate(
         self, *, body: JSONValue = ..., query: Query = ..., timeout: float | None = ...
@@ -2228,63 +2247,63 @@ class AsyncRoutes:
         self,
         view_id: str,
         *,
+        body: JSONValue = ...,
         query: Query = ...,
         timeout: float | None = ...,
-        body: JSONValue = ...,
     ) -> _types.ViewOutcome: ...
     async def post_live_views(
         self, *, query: Query = ..., timeout: float | None = ..., body: JSONValue = ...
     ) -> _types.AppDoorAnswer | _types.SdkViewResult: ...
     async def post_machines_order(
-        self, *, query: Query = ..., timeout: float | None = ..., body: JSONValue = ...
+        self, *, body: JSONValue = ..., query: Query = ..., timeout: float | None = ...
     ) -> _types.MachineOrder: ...
     async def post_mcp_server_auth_cancel(
         self,
         name: str,
         *,
+        body: JSONValue = ...,
         query: Query = ...,
         timeout: float | None = ...,
-        body: JSONValue = ...,
     ) -> _types.McpAuthCancelled: ...
     async def post_mcp_server_auth_complete(
         self,
         name: str,
         *,
+        body: JSONValue = ...,
         query: Query = ...,
         timeout: float | None = ...,
-        body: JSONValue = ...,
     ) -> _types.McpAuthFlow: ...
     async def post_mcp_server_auth_logout(
         self,
         name: str,
         *,
+        body: JSONValue = ...,
         query: Query = ...,
         timeout: float | None = ...,
-        body: JSONValue = ...,
     ) -> _types.McpTokenStatus: ...
     async def post_mcp_server_auth_poll(
         self,
         name: str,
         *,
+        body: JSONValue = ...,
         query: Query = ...,
         timeout: float | None = ...,
-        body: JSONValue = ...,
     ) -> _types.McpAuthFlow: ...
     async def post_mcp_server_auth_start(
         self,
         name: str,
         *,
+        body: JSONValue = ...,
         query: Query = ...,
         timeout: float | None = ...,
-        body: JSONValue = ...,
     ) -> _types.McpAuthFlow: ...
     async def post_mcp_server_enable(
         self,
         name: str,
         *,
+        body: JSONValue = ...,
         query: Query = ...,
         timeout: float | None = ...,
-        body: JSONValue = ...,
     ) -> _types.McpServer: ...
     async def post_mcp_server_kill(
         self, name: str, *, query: Query = ..., timeout: float | None = ...
@@ -2293,16 +2312,16 @@ class AsyncRoutes:
         self, name: str, *, query: Query = ..., timeout: float | None = ...
     ) -> _types.McpServer: ...
     async def post_mcp_servers(
-        self, *, query: Query = ..., timeout: float | None = ..., body: JSONValue = ...
+        self, *, body: JSONValue = ..., query: Query = ..., timeout: float | None = ...
     ) -> _types.McpServer: ...
     async def post_mcp_servers_test(
-        self, *, query: Query = ..., timeout: float | None = ..., body: JSONValue = ...
+        self, *, body: JSONValue = ..., query: Query = ..., timeout: float | None = ...
     ) -> _types.McpTest: ...
     async def post_notifications(
         self, *, body: JSONValue = ..., query: Query = ..., timeout: float | None = ...
     ) -> _types.EmptyObject: ...
     async def post_plugins_reload(
-        self, *, query: Query = ..., timeout: float | None = ..., body: JSONValue = ...
+        self, *, body: JSONValue = ..., query: Query = ..., timeout: float | None = ...
     ) -> _types.ExtensionReload: ...
     async def post_plugins_run(
         self,
@@ -2312,104 +2331,114 @@ class AsyncRoutes:
         timeout: float | None = ...,
     ) -> _types.PluginSnapshot: ...
     async def post_projects(
-        self, *, query: Query = ..., timeout: float | None = ..., body: JSONValue = ...
+        self, *, body: JSONValue = ..., query: Query = ..., timeout: float | None = ...
     ) -> _types.Project: ...
     async def post_projects_ensure(
-        self, *, query: Query = ..., timeout: float | None = ..., body: JSONValue = ...
+        self, *, body: JSONValue = ..., query: Query = ..., timeout: float | None = ...
     ) -> _types.Project: ...
     async def post_provider_account_auth_cancel(
         self,
         provider_id: str,
         account_id: str,
         *,
+        body: JSONValue = ...,
         query: Query = ...,
         timeout: float | None = ...,
-        body: JSONValue = ...,
     ) -> _types.ProviderAuth: ...
     async def post_provider_account_auth_complete(
         self,
         provider_id: str,
         account_id: str,
         *,
+        body: JSONValue = ...,
         query: Query = ...,
         timeout: float | None = ...,
-        body: JSONValue = ...,
     ) -> _types.ProviderAuth: ...
     async def post_provider_account_auth_poll(
         self,
         provider_id: str,
         account_id: str,
         *,
+        body: JSONValue = ...,
         query: Query = ...,
         timeout: float | None = ...,
-        body: JSONValue = ...,
     ) -> _types.ProviderAuth: ...
     async def post_provider_account_auth_start(
         self,
         provider_id: str,
         account_id: str,
         *,
+        body: JSONValue = ...,
         query: Query = ...,
         timeout: float | None = ...,
-        body: JSONValue = ...,
     ) -> _types.ProviderAuth: ...
     async def post_provider_account_logout(
         self,
         provider_id: str,
         account_id: str,
         *,
+        body: JSONValue = ...,
         query: Query = ...,
         timeout: float | None = ...,
-        body: JSONValue = ...,
     ) -> _types.ProviderAuth: ...
     async def post_provider_accounts(
         self,
         provider_id: str,
         *,
+        body: JSONValue = ...,
         query: Query = ...,
         timeout: float | None = ...,
-        body: JSONValue = ...,
     ) -> _types.ProviderAccount: ...
     async def post_provider_auth_cancel(
         self,
         provider_id: str,
         *,
+        body: JSONValue = ...,
         query: Query = ...,
         timeout: float | None = ...,
-        body: JSONValue = ...,
     ) -> _types.ProviderAuth: ...
     async def post_provider_auth_complete(
         self,
         provider_id: str,
         *,
+        body: JSONValue = ...,
         query: Query = ...,
         timeout: float | None = ...,
-        body: JSONValue = ...,
     ) -> _types.ProviderAuth: ...
     async def post_provider_auth_poll(
         self,
         provider_id: str,
         *,
+        body: JSONValue = ...,
         query: Query = ...,
         timeout: float | None = ...,
-        body: JSONValue = ...,
     ) -> _types.ProviderAuth: ...
     async def post_provider_auth_start(
-        self, provider_id: str, *, query: Query = ..., timeout: float | None = ...
+        self,
+        provider_id: str,
+        *,
+        body: JSONValue = ...,
+        query: Query = ...,
+        timeout: float | None = ...,
     ) -> _types.ProviderAuth: ...
     async def post_provider_logout(
-        self, provider_id: str, *, query: Query = ..., timeout: float | None = ...
+        self,
+        provider_id: str,
+        *,
+        body: JSONValue = ...,
+        query: Query = ...,
+        timeout: float | None = ...,
     ) -> _types.ProviderAuth: ...
     async def post_provider_reset_credits_consume(
         self,
         provider_id: str,
         *,
+        body: JSONValue = ...,
         query: Query = ...,
         timeout: float | None = ...,
-        body: JSONValue = ...,
     ) -> _types.ProviderResetOutcome: ...
     async def post_providers(
-        self, *, query: Query = ..., timeout: float | None = ..., body: JSONValue = ...
+        self, *, body: JSONValue = ..., query: Query = ..., timeout: float | None = ...
     ) -> _types.RouterFleet: ...
     async def post_secrets_reveal(
         self,
@@ -2447,17 +2476,17 @@ class AsyncRoutes:
         self,
         session_id: str,
         *,
+        content: bytes | None,
         query: Query = ...,
         timeout: float | None = ...,
-        content: bytes | None,
     ) -> _types.Upload: ...
     async def post_session_cancel_current(
         self,
         session_id: str,
         *,
+        body: JSONValue = ...,
         query: Query = ...,
         timeout: float | None = ...,
-        body: JSONValue = ...,
     ) -> _types.TurnCancel: ...
     async def post_session_client_call_activity(
         self,
@@ -2479,9 +2508,9 @@ class AsyncRoutes:
         self,
         session_id: str,
         *,
+        body: JSONValue = ...,
         query: Query = ...,
         timeout: float | None = ...,
-        body: JSONValue = ...,
     ) -> _types.CouncilWatchTask: ...
     async def post_session_council_entries(
         self,
@@ -2506,17 +2535,17 @@ class AsyncRoutes:
         self,
         session_id: str,
         *,
+        body: JSONValue = ...,
         query: Query = ...,
         timeout: float | None = ...,
-        body: JSONValue = ...,
     ) -> _types.SessionWrapped: ...
     async def post_session_fs_actions_open(
         self,
         session_id: str,
         *,
+        body: JSONValue = ...,
         query: Query = ...,
         timeout: float | None = ...,
-        body: JSONValue = ...,
     ) -> _types.SessionFsOpen: ...
     async def post_session_fs_copy(
         self,
@@ -2610,17 +2639,17 @@ class AsyncRoutes:
         self,
         session_id: str,
         *,
+        body: JSONValue = ...,
         query: Query = ...,
         timeout: float | None = ...,
-        body: JSONValue = ...,
     ) -> _types.KeybindingRunResult: ...
     async def post_session_mcp_apps_rpc(
         self,
         session_id: str,
         *,
+        body: JSONValue = ...,
         query: Query = ...,
         timeout: float | None = ...,
-        body: JSONValue = ...,
     ) -> _types.McpAppRpcAnswer: ...
     async def post_session_prompt_audit_accept(
         self,
@@ -2679,9 +2708,9 @@ class AsyncRoutes:
         self,
         session_id: str,
         *,
+        body: JSONValue = ...,
         query: Query = ...,
         timeout: float | None = ...,
-        body: JSONValue = ...,
     ) -> _types.SessionBlock: ...
     async def post_session_shell(
         self,
@@ -2713,15 +2742,25 @@ class AsyncRoutes:
         self,
         session_id: str,
         *,
+        body: JSONValue = ...,
         query: Query = ...,
         timeout: float | None = ...,
-        body: JSONValue = ...,
     ) -> _client.Response | _types.VoiceJob: ...
     async def post_session_task_acknowledge(
-        self, session_id: str, task_id: str, *, timeout: float | None = ...
+        self,
+        session_id: str,
+        task_id: str,
+        *,
+        query: Query = ...,
+        timeout: float | None = ...,
     ) -> _types.TaskAcknowledgement: ...
     async def post_session_task_cancel(
-        self, session_id: str, task_id: str, *, timeout: float | None = ...
+        self,
+        session_id: str,
+        task_id: str,
+        *,
+        query: Query = ...,
+        timeout: float | None = ...,
     ) -> _types.TaskCancel: ...
     async def post_session_turn_cancel(
         self,
@@ -2735,26 +2774,26 @@ class AsyncRoutes:
         self,
         session_id: str,
         *,
+        body: JSONValue = ...,
         query: Query = ...,
         timeout: float | None = ...,
-        body: JSONValue = ...,
     ) -> _types.TurnRecord: ...
     async def post_session_view(
         self,
         session_id: str,
         view_id: str,
         *,
+        body: JSONValue = ...,
         query: Query = ...,
         timeout: float | None = ...,
-        body: JSONValue = ...,
     ) -> _types.ViewOutcome: ...
     async def post_session_view_launch(
         self,
         session_id: str,
         *,
+        body: JSONValue = ...,
         query: Query = ...,
         timeout: float | None = ...,
-        body: JSONValue = ...,
     ) -> _types.AppDoorAnswer: ...
     async def post_session_views_input(
         self,
@@ -2837,9 +2876,9 @@ class AsyncRoutes:
         self,
         session_id: str,
         *,
+        content: bytes | None,
         query: Query = ...,
         timeout: float | None = ...,
-        content: bytes | None,
     ) -> _types.VoiceJob: ...
     async def post_session_voice_dictation(
         self, session_id: str, *, query: Query = ..., timeout: float | None = ...
@@ -2848,41 +2887,41 @@ class AsyncRoutes:
         self,
         session_id: str,
         *,
+        body: JSONValue = ...,
         query: Query = ...,
         timeout: float | None = ...,
-        body: JSONValue = ...,
     ) -> _types.VoiceLiveStart: ...
     async def post_sessions(
-        self, *, query: Query = ..., timeout: float | None = ..., body: JSONValue = ...
+        self, *, body: JSONValue = ..., query: Query = ..., timeout: float | None = ...
     ) -> _types.SessionCreated: ...
     async def post_sessions_archive(
-        self, *, query: Query = ..., timeout: float | None = ..., body: JSONValue = ...
+        self, *, body: JSONValue = ..., query: Query = ..., timeout: float | None = ...
     ) -> _types.SessionArchive: ...
     async def post_sessions_import(
-        self, *, query: Query = ..., timeout: float | None = ..., content: bytes | None
+        self, *, content: bytes | None, query: Query = ..., timeout: float | None = ...
     ) -> _types.SessionRecord: ...
     async def post_setting_preview(
         self,
         setting_id: str,
         *,
+        body: JSONValue = ...,
         query: Query = ...,
         timeout: float | None = ...,
-        body: JSONValue = ...,
     ) -> _types.SettingPreviewResult: ...
     async def post_settings(
-        self, *, query: Query = ..., timeout: float | None = ..., body: JSONValue = ...
+        self, *, body: JSONValue = ..., query: Query = ..., timeout: float | None = ...
     ) -> _types.Setting: ...
     async def post_spaces(
-        self, *, query: Query = ..., timeout: float | None = ..., body: JSONValue = ...
+        self, *, body: JSONValue = ..., query: Query = ..., timeout: float | None = ...
     ) -> _types.SpaceRecord: ...
     async def post_speech(
-        self, *, query: Query = ..., timeout: float | None = ..., body: JSONValue = ...
+        self, *, body: JSONValue = ..., query: Query = ..., timeout: float | None = ...
     ) -> _client.Response | _types.VoiceJob: ...
     async def post_speech_model(
         self, *, query: Query = ..., timeout: float | None = ...
     ) -> _types.VoiceModel: ...
     async def post_speech_voices(
-        self, *, query: Query = ..., timeout: float | None = ..., content: bytes | None
+        self, *, content: bytes | None, query: Query = ..., timeout: float | None = ...
     ) -> _types.SpeechVoice: ...
     async def post_state_clear(
         self,
@@ -2955,7 +2994,7 @@ class AsyncRoutes:
         timeout: float | None = ...,
     ) -> _types.SdkViewWatchReply: ...
     async def post_voice(
-        self, *, query: Query = ..., timeout: float | None = ..., content: bytes | None
+        self, *, content: bytes | None, query: Query = ..., timeout: float | None = ...
     ) -> _types.VoiceJob: ...
     async def post_voice_model(
         self, *, query: Query = ..., timeout: float | None = ...
@@ -2969,9 +3008,9 @@ class AsyncRoutes:
         iteration_id: str,
         index: str,
         *,
+        body: JSONValue = ...,
         query: Query = ...,
         timeout: float | None = ...,
-        body: JSONValue = ...,
     ) -> _types.AgentNote: ...
     async def put_session_iterations_attachments_visualization(
         self,
@@ -2987,9 +3026,9 @@ class AsyncRoutes:
         self,
         session_id: str,
         *,
+        body: JSONValue = ...,
         query: Query = ...,
         timeout: float | None = ...,
-        body: JSONValue = ...,
     ) -> _types.SessionRead: ...
     async def put_session_secrets(
         self,
@@ -3018,5 +3057,5 @@ class AsyncRoutes:
         timeout: float | None = ...,
     ) -> _types.SdkNullValue: ...
     async def put_web_brand(
-        self, *, query: Query = ..., timeout: float | None = ..., body: JSONValue = ...
+        self, *, body: JSONValue = ..., query: Query = ..., timeout: float | None = ...
     ) -> _types.WebBrand: ...

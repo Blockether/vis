@@ -33,12 +33,16 @@ const rust = new Map([...read('crates/wire/vis-contract/src/routes_gen.rs')
   .map(([, method, path, mutation, security, exempt]) =>
     [method.toUpperCase() + ' ' + path, { security, mutation: mutation === 'true', exempt: exempt === 'true' }]));
 
-// Explicit bindings carry the verb and path in their docstrings. Resolve generated
-// owner routes in declaration order, then check every name against both SDK stubs.
+// Hand-written methods carry the verb and path in their docstrings, and the table _NAMES
+// has the other names that do not follow from the route. Resolve the rest in declaration
+// order, then check every name against both SDK stubs.
 const backend = `crates/gateway/vis-${runtime}-runtime/sdk/src/blockether/vis/_backend/_route_methods.py`;
-const direct = new Map([...read(backend).split('class Routes:')[1].split('class AsyncRoutes:')[0]
-  .matchAll(/^    def ([a-z]\w*)\([\s\S]*?"""([A-Z]+ \/v1\/\S+)/gm)]
-  .map(([, name, id]) => [id, name]));
+const [written, maker] = read(backend).split('class Routes:')[1].split('class AsyncRoutes:');
+const direct = new Map([
+  ...[...written.matchAll(/^    def ([a-z]\w*)\([\s\S]*?"""([A-Z]+ \/v1\/\S+)/gm)].map(([, name, id]) => [id, name]),
+  ...[...maker.matchAll(/^    "([A-Z]+ \/v1\/\S+)": "(\w+)",$/gm)].map(([, id, name]) => [id, name]),
+]);
+const aliases = Object.fromEntries([...maker.matchAll(/^    "(\w+)": "(\w+)",$/gm)].map(([, short, name]) => [short, name]));
 const used = new Set(direct.values());
 const stubs = read(backend + 'i').split('class Routes:')[1].split('class AsyncRoutes:')
   .map(part => new Set([...part.matchAll(/^    (?:async )?def (\w+)\(/gm)].map(([, name]) => name)));
@@ -50,7 +54,6 @@ function clientMethod(id, verb, path, params) {
     if (path.startsWith('/v1/sessions/:sid/')) name = name.replace('_sessions_', '_session_');
     if (params.length > 1 && path.endsWith(':entry-id')) name = name.replace('_entries', '_entry');
     if (used.has(name)) {
-      const aliases = { sid: 'session_id', cid: 'client_id' };
       name += '_' + params.map(p => aliases[p.name] ?? p.name.replaceAll('-', '_')).join('_');
     }
     used.add(name);

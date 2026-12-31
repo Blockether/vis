@@ -21,6 +21,10 @@ Maintain the view builders in `sdk/src/blockether/vis/_ui_generated.py`. Keep th
 and source plans in `sdk/src/blockether/vis/_builders.json`.
 To regenerate the wire types in `_types_generated.py`, run `cargo run --bin vis-gen`.
 
+A new gateway route needs no Python code: `_backend/_route_methods.py` makes a method for each route of the
+contract. Write a method there only when it changes its arguments or its answer. A name that does not follow
+from the route goes in the table `_NAMES`. Then run `uv run python -m blockether.vis.aio._generate`.
+
 Name the type of each value. A shape of the contract has a type in `_types_generated.py`. Open data has a
 named type in `_wire.py`, such as `JSONObject`. Ruff and the rule `sdk-loose-json` refuse `Any`, and the
 rule also refuses `Mapping[str, object]`, `dict[str, object]` and `**name: object`.

@@ -11,6 +11,7 @@ from pathlib import Path
 
 import pytest
 from blockether.vis import AsyncClient, Client, Session, _contracts, aio
+from blockether.vis.errors import ProtocolError
 from blockether.vis.types import DecisionRequest
 from contract_requests import answer_errors
 from jsonschema import Draft202012Validator
@@ -394,6 +395,26 @@ def test_sdk_route_answers_follow_the_wire_contract():
         )
         expected += "".join(" | _types." + _camel(shape) for shape in schemas)
         assert annotation == expected, key
+
+
+def test_each_named_route_is_in_the_contract():
+    from blockether.vis._backend import _route_methods as routes
+
+    methods = _public_route_methods()
+    assert {key: methods[key].__name__ for key in routes._NAMES} == routes._NAMES
+    paths = {route["path"] for route in _contracts.schema("gateway")["x-vis-routes"]}
+    assert routes._SHORT_ARGUMENTS <= paths
+
+
+def test_an_empty_answer_is_an_error_only_where_the_contract_promises_json():
+    def respond(method, path, body):
+        return compatible(method, path, body) or (200, b"", "application/json")
+
+    with endpoint(respond) as (url, _), Client.gateway(url) as client:
+        assert client.routes.delete_session("sid") is None
+        for read in (client.routes.get_devices, client.routes.get_automations):
+            with pytest.raises(ProtocolError):
+                read()
 
 
 @pytest.mark.parametrize(

@@ -36,6 +36,7 @@ class RouteOperation(TypedDict):
 
     request: str
     response: str
+    summary: str
     request_schema: NotRequired[str]
     statuses: NotRequired[dict[str, RouteStatus]]
 

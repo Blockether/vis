@@ -34,7 +34,11 @@ def test_aio_route_stub_preserves_openers_and_empty_json_response_types():
     from blockether.vis.aio._generate import routes_stub
 
     empty = _owner_route(
-        "get_empty", "GET", "/empty", {}, {"request": "none", "response": "json"}
+        "get_empty",
+        "GET",
+        "/empty",
+        {},
+        {"request": "none", "response": "json", "summary": "Read nothing"},
     )
     assert signature(empty).return_annotation == "None"
 
