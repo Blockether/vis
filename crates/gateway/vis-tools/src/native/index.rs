@@ -13,10 +13,11 @@
 
 use fff_search::{
     Casing, ContentCacheBudget, FFFMode, FFFQuery, FileItem, FilePicker, FilePickerOptions,
-    FuzzyQuery, FuzzySearchOptions, GrepMode, GrepSearchOptions, PaginationArgs, QueryParser,
-    SharedFilePicker, SharedFrecency,
+    FuzzyQuery, FuzzySearchOptions, GrepMode, GrepSearchOptions, ListOptions, PaginationArgs,
+    QueryParser, SharedFilePicker, SharedFrecency,
     frecency::FrecencyTracker,
     ignore::{GlobalExcludes, IgnoreOverlay},
+    list_directory_with,
 };
 use serde::Deserialize;
 use serde_json::Value;
@@ -646,6 +647,23 @@ pub fn configure(root: &Path, settings: Settings) {
 /// The settings of a session root, or the defaults.
 pub fn settings(root: &Path) -> Settings {
     pool().settings.get(root).cloned().unwrap_or_default()
+}
+
+/// The folders below `root` that the ignore rules keep, from one walk without an index.
+pub fn folders(root: &Path, settings: &Settings) -> Option<Vec<PathBuf>> {
+    let options = ListOptions {
+        max_depth: usize::MAX,
+        include_hidden: true,
+        respect_ignore_files: true,
+        follow_symlinks: false,
+    };
+    let listed = list_directory_with(root, &options, &settings.overlay(root)).ok()?;
+    let folders = listed.into_iter().filter(|entry| entry.is_dir);
+    Some(
+        folders
+            .map(|entry| root.join(entry.relative_path))
+            .collect(),
+    )
 }
 
 /// The pooled index of `root`. The first call starts the scan.
