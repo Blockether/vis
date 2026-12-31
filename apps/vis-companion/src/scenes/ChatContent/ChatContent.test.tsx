@@ -69,7 +69,7 @@ describe('authentication error recovery', () => {
     );
     // User choice: a red band to the column edges, like the band of a request. It has no strips.
     const card = view.getByRole('alert');
-    expect(card).toHaveClass('bleed-band', 'bg-err-surface', 'type-caption');
+    expect(card).toHaveClass('bleed-band', 'bg-err-surface', 'type-answer');
     expect(card.className).not.toMatch(/\bborder|warn/);
     expect(card.querySelector('.border-t')).toBeNull();
     // User request: no Diagnostics toggle. The provider and the code show at once on one quiet line.

@@ -3122,7 +3122,7 @@ export function ErrorBlockCard({ block }: { block: ErrorBlock }) {
     <section
       role="alert"
       aria-label={label}
-      className="mt-(--layout-sm) mb-(--layout-md) min-w-0 bleed-band bg-err-surface py-(--layout-md) face-app type-caption text-answer-foreground"
+      className="mt-(--layout-sm) mb-(--layout-md) min-w-0 bleed-band bg-err-surface py-(--layout-md) face-app type-answer text-answer-foreground"
     >
       {explanation && (
         <p className="break-words">{explanation}</p>
