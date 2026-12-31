@@ -14,7 +14,7 @@ export function FormLabel({ label, hint, tag, optional, status, children }: {
 }) {
   return (
     <div data-slot="form-label" className="@container min-w-0">
-      <div className="grid min-w-0 grid-cols-[minmax(0,1fr)_auto] items-center gap-y-(--layout-xs) sm:@lg:grid-cols-[minmax(0,1fr)_auto_minmax(0,calc(100%-12rem))]">
+      <div className="grid min-w-0 grid-cols-[minmax(0,1fr)_auto] items-center gap-y-(--layout-xs)">
         <label className="contents">
           <Text variant="label" className="min-w-0 break-words pr-(--layout-sm)">
             {label}{optional && <>
@@ -23,7 +23,7 @@ export function FormLabel({ label, hint, tag, optional, status, children }: {
             </>}
             {tag}
           </Text>
-          <span className="col-span-2 row-start-2 min-w-0 sm:@lg:col-span-1 sm:@lg:col-start-3 sm:@lg:row-start-1">{children}</span>
+          <span className="col-span-2 row-start-2 min-w-0">{children}</span>
         </label>
         <span className="col-start-2 row-start-1 flex min-h-(--layout-inline-height) items-center justify-end">
           <span className="inline-flex w-7 shrink-0 justify-center [&>[data-save-status]]:ml-0">

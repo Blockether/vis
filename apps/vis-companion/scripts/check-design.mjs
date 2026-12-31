@@ -410,15 +410,17 @@ async function check(page) {
     const field = getComputedStyle(row.querySelector('input'));
     const mark = row.querySelector('[data-setting-info], [data-save-status]');
     const box = row.querySelector('input').getBoundingClientRect();
-    const edge = box.top > labelNode.getBoundingClientRect().bottom ? box.right : box.left;
+    const caption = labelNode.getBoundingClientRect();
     return {
       matches: field.fontSize === label.fontSize && field.lineHeight === label.lineHeight,
-      inset: mark && edge - mark.getBoundingClientRect().right,
+      stacked: box.top >= caption.bottom && Math.abs(box.left - caption.left) < 1,
+      inset: mark && box.right - mark.getBoundingClientRect().right,
     };
   }));
   assert(formMetrics.length && formMetrics.every(row => row.matches), 'Match field and label typography');
+  assert(formMetrics.every(row => row.stacked), 'Place every label above its field');
   const marks = formMetrics.flatMap(row => row.inset === null ? [] : [row.inset]);
-  assert(marks.length && marks.every(inset => inset >= 0 && inset <= 10), 'Align form icons above the right edge or beside the left edge');
+  assert(marks.length && marks.every(inset => inset >= 0 && inset <= 10), 'Align form icons above the right edge');
   await checkColourFields(page);
   const palette = await page.locator('#color-picker').getAttribute('data-roles');
   assert(palette.includes('--palette-dialog-hint'));
