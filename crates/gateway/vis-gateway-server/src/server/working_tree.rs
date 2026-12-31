@@ -6,6 +6,7 @@ use std::{
 use vis_contract::env::Var;
 
 fn git(root: &Path, args: &[&str]) -> io::Result<Output> {
+    vis_gateway_core::host_helpers::require()?;
     let mut command = Command::new("git");
     for (name, _) in vis_contract::env::all() {
         if name.to_string_lossy().starts_with("GIT_") {
@@ -30,6 +31,17 @@ fn git(root: &Path, args: &[&str]) -> io::Result<Output> {
         .args(args)
         .stdin(Stdio::null())
         .output()
+}
+
+#[cfg(all(test, unix))]
+#[test]
+fn identity_blocks_git() {
+    if !crate::login_env::tests::is_own_process(std::thread::current().name().unwrap()) {
+        return;
+    }
+    vis_gateway_core::host_helpers::disable();
+    let error = git(Path::new("/"), &["--version"]).unwrap_err();
+    assert_eq!(error.kind(), io::ErrorKind::PermissionDenied);
 }
 
 pub(crate) fn vc_files(root: &Path) -> Option<Vec<String>> {

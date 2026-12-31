@@ -239,6 +239,7 @@ mod platform {
             .await
         }
         async fn start(program: &str, args: &[&str]) -> Option<Self> {
+            vis_gateway_core::host_helpers::require().ok()?;
             let mut child = Command::new(program)
                 .args(args)
                 .stdin(Stdio::piped())

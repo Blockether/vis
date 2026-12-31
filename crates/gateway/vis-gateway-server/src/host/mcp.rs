@@ -408,6 +408,13 @@ impl mcp::Host for Host {
         mut server: Definition,
     ) -> ApiFuture<'_, Arc<dyn Connection>> {
         Box::pin(async move {
+            if server.spec.stdio().is_some() && vis_gateway_core::host_helpers::require().is_err() {
+                return Err(mcp::fault(
+                    403,
+                    "mcp/test-failed",
+                    "An identity gateway cannot launch MCP stdio servers.",
+                ));
+            }
             vis_contract::env::login::ready().await;
             server.spec = self.expanded(&server.spec)?;
             if server.spec.remote().is_some() {

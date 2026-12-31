@@ -68,6 +68,7 @@ fn command(program: &str, path: &Path) -> Command {
 }
 
 fn player(path: &Path) -> Option<Command> {
+    vis_gateway_core::host_helpers::require().ok()?;
     match env::consts::OS {
         "macos" => Some(command("afplay", path)),
         "windows" => {

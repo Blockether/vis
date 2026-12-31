@@ -329,6 +329,7 @@ pub(super) fn sha(input: &str) -> bool {
 
 fn git(root: &Path, args: &[&str], capture: bool, protocol: &str) -> io::Result<String> {
     use std::io::Read;
+    vis_gateway_core::host_helpers::require()?;
     let fail = || {
         bad("Could not fetch the GitHub commit. Check Git, the repository URL, and the connection.")
     };

@@ -215,6 +215,7 @@ fn parse_route_get(output: &str) -> Option<String> {
 
 /// The stdout of a short command, or none when it is missing, fails or hangs.
 fn command_stdout(program: &str) -> Option<String> {
+    vis_gateway_core::host_helpers::require().ok()?;
     let mut child = Command::new(program)
         .args(["-n", "get", "default"])
         .stdin(Stdio::null())

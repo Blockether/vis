@@ -822,6 +822,13 @@ fn release_recovery_memory() {
 }
 
 pub(crate) async fn serve(mut options: Options) -> io::Result<()> {
+    #[cfg(all(
+        feature = "identity-bootstrap",
+        any(target_os = "macos", target_os = "linux")
+    ))]
+    identity::restrict_helpers();
+    #[cfg(unix)]
+    crate::login_env::begin();
     crate::store::backend::require_ordinary(&options.home)?;
     crate::store::backend::reserve_home(&options.home)?;
     let settings =

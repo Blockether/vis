@@ -50,6 +50,9 @@ enum Shell {
 
 /// Start to read the shells of the user beside the gateway.
 pub(crate) fn begin() {
+    if vis_gateway_core::host_helpers::require().is_err() {
+        return;
+    }
     if Var::LoginEnv.os().is_some_and(|value| value == "0") {
         return;
     }
@@ -279,6 +282,7 @@ fn tied(shell: &Path) -> Command {
 }
 
 fn capture(mut command: Command, home: Option<&Path>, limit: Duration) -> io::Result<Values> {
+    vis_gateway_core::host_helpers::require()?;
     let mark = format!("__VIS_LOGIN_ENV_{}__", std::process::id());
     command
         .arg("-c")

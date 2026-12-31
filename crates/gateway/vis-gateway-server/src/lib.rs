@@ -787,9 +787,10 @@ fn serve(
     let _portal = (store == KeyStore::Passphrase).then(|| server::identity::PortalGuard);
     // Auto can unlock an activated local installation too. No shell may
     // compete with the operator for terminal input before the hook returns.
+    // Cache the fork-based namespace probe before startup can unlock keys.
+    #[cfg(all(feature = "identity-bootstrap", target_os = "linux"))]
+    let _ = vis_tools::jail::userns::proxy_available();
     startup(&options.home)?;
-    #[cfg(unix)]
-    login_env::begin();
     let rt = gateway_runtime()?;
     #[cfg(windows)]
     shell_profile::begin(&rt);

@@ -116,6 +116,7 @@ impl Worker {
     }
 
     fn spawn(mut command: Command) -> io::Result<Self> {
+        vis_gateway_core::host_helpers::require()?;
         // Only our endpoint is nonblocking. A full input buffer must not defeat cancellation.
         let (socket, peer) = UnixStream::pair()?;
         socket.set_nonblocking(true)?;
@@ -265,6 +266,29 @@ mod tests {
         let mut command = Command::new("/bin/sh");
         command.args(["-c", script]);
         Worker::spawn(command).unwrap()
+    }
+
+    #[test]
+    fn identity_blocks_mlx_before_opening_a_channel() {
+        const CHILD: &str = "VIS_TEST_MLX_HELPER_CHILD";
+        if std::env::var_os(CHILD).is_none() {
+            let output = Command::new(std::env::current_exe().unwrap())
+                .arg("--exact")
+                .arg(std::thread::current().name().unwrap())
+                .env_clear()
+                .env(CHILD, "1")
+                .output()
+                .unwrap();
+            let report = String::from_utf8_lossy(&output.stdout);
+            assert!(
+                output.status.success() && report.contains("1 passed"),
+                "{report}"
+            );
+            return;
+        }
+        vis_gateway_core::host_helpers::disable();
+        let error = Worker::spawn(Command::new("/usr/bin/true")).unwrap_err();
+        assert_eq!(error.kind(), io::ErrorKind::PermissionDenied);
     }
 
     fn input() -> LocalGeneration {

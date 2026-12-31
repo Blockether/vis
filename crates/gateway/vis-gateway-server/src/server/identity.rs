@@ -50,6 +50,14 @@ pub(crate) fn install(portal: Box<dyn Portal>) {
     PORTAL.set(Some(portal));
 }
 
+/// Run before reading configuration or starting the login shell. Closing
+/// the portal later must not let outstanding work start host processes.
+pub(super) fn restrict_helpers() {
+    if PORTAL.lock().is_some() {
+        vis_gateway_core::host_helpers::disable();
+    }
+}
+
 /// Release the unlocked portal even when startup fails before the runtime exists.
 pub(crate) struct PortalGuard;
 
@@ -929,6 +937,25 @@ mod tests {
             3,
             "it stops after a success"
         );
+    }
+
+    #[test]
+    fn identity_blocks_helpers_through_shutdown() {
+        if !crate::login_env::tests::is_own_process(std::thread::current().name().unwrap()) {
+            return;
+        }
+        restrict_helpers();
+        vis_gateway_core::host_helpers::require().unwrap();
+        install(Box::new(Slow(Arc::default())));
+        restrict_helpers();
+        crate::login_env::begin();
+        assert!(!vis_contract::env::login::is_read());
+        close();
+        let denied = std::thread::spawn(vis_gateway_core::host_helpers::require)
+            .join()
+            .unwrap()
+            .unwrap_err();
+        assert_eq!(denied.kind(), io::ErrorKind::PermissionDenied);
     }
 
     struct Slow(Arc<AtomicBool>);

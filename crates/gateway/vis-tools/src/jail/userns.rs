@@ -36,13 +36,21 @@ pub fn diagnose(state: &Namespaces, landlock: bool) -> Option<Diagnosis> {
 /// Test whether this process can make the namespaces that the jail needs.
 #[cfg(target_os = "linux")]
 pub fn probe() -> Namespaces {
+    // Never fork the unlocked gateway, even for an async-signal-safe diagnostic.
+    if vis_gateway_core::host_helpers::require().is_err() {
+        return NAMESPACES.get().cloned().unwrap_or_else(|| {
+            Namespaces::Unavailable("namespace probe not prepared before unlock".into())
+        });
+    }
     linux::child().map_or_else(Namespaces::Unavailable, |()| Namespaces::Available)
 }
+
+#[cfg(unix)]
+static NAMESPACES: std::sync::OnceLock<Namespaces> = std::sync::OnceLock::new();
 
 /// Whether the selected jail can bridge network traffic through a proxy.
 #[cfg(unix)]
 pub fn proxy_available() -> bool {
-    static NAMESPACES: std::sync::OnceLock<Namespaces> = std::sync::OnceLock::new();
     matches!(NAMESPACES.get_or_init(probe), Namespaces::Available)
 }
 

@@ -186,6 +186,7 @@ pub(in crate::host) fn worker_identity(package: &Package) -> Option<WorkerIdenti
 /// Bind the interpreter to a package, leaving its archive identity alone.
 pub(in crate::host) fn bind(package: Package, raw: &Value) -> io::Result<Package> {
     if let Some(spec) = &package.descriptor().interpreter {
+        vis_gateway_core::host_helpers::require()?;
         let descriptor = package.descriptor();
         let exe = env::current_exe().ok();
         let resources = Var::GatewayResources.path();
@@ -372,7 +373,13 @@ pub(super) async fn bind_session(
     home: &Path,
     portable: Option<Arc<Package>>,
 ) -> io::Result<Arc<Package>> {
-    if package.descriptor().interpreter.is_none() || package.interpreter().is_some() {
+    if package.descriptor().interpreter.is_none() {
+        return Ok(package);
+    }
+    // Reject even a prebound host package. A denial is not an unavailable
+    // interpreter and must not trigger automatic fallback.
+    vis_gateway_core::host_helpers::require()?;
+    if package.interpreter().is_some() {
         return Ok(package);
     }
     // A blocking worker cannot be cancelled while it waits for the login PATH.
@@ -757,7 +764,19 @@ fn real_path(path: &Path, valid: impl FnOnce(&Path) -> bool) -> io::Result<PathB
     )))
 }
 
+#[cfg(all(test, unix))]
+#[test]
+fn identity_blocks_interpreter_probes() {
+    if !crate::login_env::tests::is_own_process(std::thread::current().name().unwrap()) {
+        return;
+    }
+    vis_gateway_core::host_helpers::disable();
+    let error = probe_output(&mut Command::new("/usr/bin/true")).unwrap_err();
+    assert_eq!(error.kind(), io::ErrorKind::PermissionDenied);
+}
+
 fn probe_output(command: &mut Command) -> io::Result<String> {
+    vis_gateway_core::host_helpers::require()?;
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt as _;

@@ -32,6 +32,33 @@ pub mod history;
     expect(dead_code, reason = "the private picker gate has no live caller yet")
 )]
 mod host_authority;
+
+/// One native gateway per process. Identity startup closes this door before
+/// any login shell, provider cache or background task can run. Never reopen
+/// it: even shutdown can leave blocking work in flight. Jailed session and
+/// leaf launches use their own authority, not this legacy permission.
+pub mod host_helpers {
+    use std::{
+        io,
+        sync::atomic::{AtomicBool, Ordering},
+    };
+
+    static DISABLED: AtomicBool = AtomicBool::new(false);
+
+    pub fn disable() {
+        DISABLED.store(true, Ordering::Release);
+    }
+
+    pub fn require() -> io::Result<()> {
+        if DISABLED.load(Ordering::Acquire) {
+            return Err(io::Error::new(
+                io::ErrorKind::PermissionDenied,
+                "Host helpers are disabled on an identity gateway",
+            ));
+        }
+        Ok(())
+    }
+}
 #[doc(hidden)]
 pub use host_authority::{DirectoryId, HostScope, IdentityChain, PathAction};
 mod http;

@@ -168,6 +168,7 @@ fn spawn(
     spec: &McpStdio,
 ) -> io::Result<Started> {
     let bad = || io::Error::other("Invalid MCP launch configuration.");
+    vis_gateway_core::host_helpers::require()?;
     // The settings of the owner cannot start a program outside the jail for a member.
     #[cfg(feature = "identity-bootstrap")]
     if policy.is_none()

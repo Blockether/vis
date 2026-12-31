@@ -117,6 +117,7 @@ impl Repository {
 
 impl<'a> Git<'a> {
     fn command(self) -> Result<Command, String> {
+        vis_gateway_core::host_helpers::require().map_err(|error| error.to_string())?;
         let path = Var::Path.os().unwrap_or_default();
         let paths = env::split_paths(&path).filter(|dir| {
             dir.is_absolute()

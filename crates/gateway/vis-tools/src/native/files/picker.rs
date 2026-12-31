@@ -17,6 +17,7 @@ impl FileGrant {
                 .detail(|error| error.path = Some(path.display().to_string()))
         };
         // Do not invoke a shell or run a program supplied by a caller.
+        vis_gateway_core::host_helpers::require().map_err(|_| failure())?;
         let mut command = match editor {
             Some(id) => openers::command(id, &path, line).ok_or_else(failure)?,
             None => std::process::Command::new(openers::editor().ok_or_else(failure)?),

@@ -528,6 +528,7 @@ static PRINTED: LazyLock<Lock<BTreeMap<Run, Slot>>> = LazyLock::new(Lock::defaul
 
 /// What the program `argv` prints, without a shell.
 async fn printed(root: Option<PathBuf>, argv: Vec<String>) -> Option<String> {
+    vis_gateway_core::host_helpers::require().ok()?;
     let run = (root, argv);
     let slot = PRINTED.lock().entry(run.clone()).or_default().clone();
     let mut slot = slot.lock().await;
@@ -588,6 +589,20 @@ pub(crate) fn of_user() -> BTreeMap<String, String> {
         values.insert(Var::Path.into(), path.to_string_lossy().into_owned());
     }
     values
+}
+
+#[cfg(all(test, unix))]
+#[tokio::test]
+async fn identity_blocks_environment_programs() {
+    if !crate::login_env::tests::is_own_process(std::thread::current().name().unwrap()) {
+        return;
+    }
+    vis_gateway_core::host_helpers::disable();
+    let argv = vec!["/bin/echo".into(), "printed".into()];
+    assert!(printed(None, argv).await.is_none());
+    let mut command = tokio::process::Command::new("/bin/echo");
+    command.arg("printed");
+    assert!(vis_llm::native::printed_secret(command).await.is_none());
 }
 
 #[cfg(test)]

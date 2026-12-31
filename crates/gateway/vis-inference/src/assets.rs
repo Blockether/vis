@@ -364,6 +364,7 @@ pub(crate) fn install(
 }
 
 fn extract(path: &Path, destination: &Path, mut report: impl FnMut(u64)) -> io::Result<()> {
+    vis_gateway_core::host_helpers::require()?;
     let mut source = File::open(path)?;
     let total = source.metadata()?.len().max(1);
     let mut tar = Command::new("tar")
@@ -519,6 +520,7 @@ fn transfer_file(
     http: Transfer<'_>,
     progress: &mut impl FnMut(u64),
 ) -> io::Result<std::process::ExitStatus> {
+    vis_gateway_core::host_helpers::require()?;
     if let Some(parent) = dest.parent() {
         fs::create_dir_all(parent)?;
     }

@@ -115,6 +115,7 @@ pub(crate) fn group_member(leader: u32) -> io::Result<Option<u32>> {
 
 #[cfg(unix)]
 fn ps(columns: &str) -> Option<(u32, String)> {
+    vis_gateway_core::host_helpers::require().ok()?;
     let deadline = Instant::now().checked_add(Duration::from_millis(750))?;
     let mut child = Command::new("/bin/ps")
         .args(["-axo", columns])

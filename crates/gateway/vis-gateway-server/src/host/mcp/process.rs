@@ -74,6 +74,7 @@ fn spawn(
     spec: &McpStdio,
 ) -> io::Result<(Option<Held>, ProcessPipe)> {
     let bad = || io::Error::other("Invalid MCP launch configuration.");
+    vis_gateway_core::host_helpers::require()?;
     // The settings of the owner cannot start a program outside the jail for a member.
     #[cfg(feature = "identity-bootstrap")]
     if policy.is_none()
@@ -187,6 +188,26 @@ fn command(
         }
     }
     command
+}
+
+#[cfg(all(test, unix))]
+#[test]
+fn identity_blocks_stdio_before_policy_selection() {
+    if !crate::login_env::tests::is_own_process(std::thread::current().name().unwrap()) {
+        return;
+    }
+    vis_gateway_core::host_helpers::disable();
+    let policy = Sandboxes::default();
+    let spec = McpStdio {
+        command: "/usr/bin/true".into(),
+        ..Default::default()
+    };
+    for configured in [None, Some(&policy)] {
+        let error = spawn(Path::new("/"), None, configured, &spec)
+            .err()
+            .unwrap();
+        assert_eq!(error.kind(), io::ErrorKind::PermissionDenied);
+    }
 }
 
 #[cfg(test)]

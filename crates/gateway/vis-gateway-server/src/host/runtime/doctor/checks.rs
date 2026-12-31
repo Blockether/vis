@@ -44,6 +44,9 @@ fn os_line() -> String {
         (_, arch) => arch,
     };
     let command = |program: &str, args: &[&str]| {
+        if vis_gateway_core::host_helpers::require().is_err() {
+            return String::new();
+        }
         std::process::Command::new(program)
             .args(args)
             .output()

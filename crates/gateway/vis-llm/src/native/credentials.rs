@@ -263,6 +263,7 @@ async fn command(argv: &[String]) -> Option<String> {
 /// The trimmed text that `command` prints in 15 seconds. `None` when it fails or prints
 /// nothing. What it writes to stderr is dropped, so no log has it.
 pub async fn printed_secret(mut command: tokio::process::Command) -> Option<String> {
+    vis_gateway_core::host_helpers::require().ok()?;
     let mut child = command
         .stdin(Stdio::null())
         .stderr(Stdio::null())
@@ -636,6 +637,7 @@ impl NativeCredentials {
         rejected: Option<&str>,
     ) -> Result<String> {
         let gate = self.gate("command", id);
+        vis_gateway_core::host_helpers::require().map_err(|_| CredentialError::Missing)?;
         let _gate = gate.lock().await;
         let now = self.time.monotonic_ms();
         if let Some(cached) = self.command_cache.lock().get(id)
