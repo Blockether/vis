@@ -1,8 +1,9 @@
 import { useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { CodeIcon, PaletteIcon, PluginIcon, SidebarIcon } from '@/components/Icons/Icons';
 import { Button } from '@/components/Button/Button';
+import { useMediaMatch } from '@/lib/fit-rows';
 import { iconSize } from '@/lib/ui/classes';
-import { SearchInput } from '@/components/SearchInput/SearchInput';
+import { SearchInput, SearchTrigger } from '@/components/SearchInput/SearchInput';
 import { paintThemePref } from '../lib/theme';
 import { AppearancePickers } from '@/scenes/Settings/AppearancePickers';
 import { manualHref } from './reference';
@@ -36,9 +37,10 @@ type NavigationProps = Pick<ReferencePage, 'section' | 'entries' | 'current' | '
   theme: string;
   close: () => void;
   open: () => void;
+  compact: boolean;
 };
 
-function useNavigation({ section, theme, entries, current, close, sections, sdkEntries, open }: NavigationProps) {
+function useNavigation({ section, theme, entries, current, close, sections, sdkEntries, open, compact }: NavigationProps) {
   const [expandedGroups, setExpandedGroups] = useState<string[]>([]);
   const [query, setQuery] = useState('');
   const [design] = useState(designEntries);
@@ -96,15 +98,17 @@ function useNavigation({ section, theme, entries, current, close, sections, sdkE
     if (term) list.current!.scrollTop = 0;
     else active.current?.scrollIntoView({ block: 'nearest' });
   }, [current, term]);
-  const search = <SearchInput placeholder={offline ? 'Search this page' : 'Search all sections'} aria-label={offline ? 'Search ' + sections : 'Search docs, SDK and design'}
-      value={query} onClear={() => setQuery('')} clearOnEscape onFocus={load}
+  const field = useRef<HTMLInputElement>(null);
+  const search = <SearchInput ref={field} placeholder={offline ? 'Search this page' : 'Search all sections'} aria-label={offline ? 'Search ' + sections : 'Search docs, SDK and design'}
+      value={query} onClear={() => setQuery('')} clearOnEscape={!compact}
+      onFocus={() => { load(); if (term && compact) open(); }}
       onChange={event => { load(); open(); setExpandedGroups([]); setQuery(event.target.value); }}
       onKeyDown={event => {
         if (!term) return;
         const first = list.current?.querySelector('a');
         if (event.key === 'Enter' && !event.nativeEvent.isComposing) first?.click();
         if (event.key === 'ArrowDown') { event.preventDefault(); first?.focus(); }
-        if (event.key === 'Escape') event.stopPropagation();
+        if (event.key === 'Escape' && !compact) event.stopPropagation();
       }} />;
   const links = <nav ref={list} aria-label={sections} className="min-h-0 flex-1 overflow-auto pb-(--layout-hero)">
       {term && errors.length > 0 && <p role="status" className="p-(--layout-md) text-dialog-hint">{errors.join(', ')} unavailable</p>}
@@ -119,7 +123,7 @@ function useNavigation({ section, theme, entries, current, close, sections, sdkE
               color: 'color-mix(in oklab, var(--color-ink), var(--color-fg) 80%)',
             }}>{group}</h2>
         )}
-        <a href={href ?? '#' + id} ref={current === id ? active : undefined} onClick={close}
+        <a href={href ?? '#' + id} ref={current === id ? active : undefined} onClick={() => { if (compact) setQuery(''); close(); }}
           aria-current={current === id ? 'location' : undefined}
           className="flex min-h-(--height-lg) items-center wrap-anywhere px-(--layout-lg) hover:bg-hover aria-[current=location]:bg-accent aria-[current=location]:text-accent-foreground">
           {label}
@@ -130,7 +134,7 @@ function useNavigation({ section, theme, entries, current, close, sections, sdkE
           </Button>}
       </div>)}
     </nav>;
-  return { search, links, clear: () => setQuery('') };
+  return { search, field, links, clear: () => setQuery('') };
 }
 
 export type ReferencePage = {
@@ -157,16 +161,37 @@ export function DesignLayout({ page, initial }: { page: ReferencePage; initial: 
   const [theme, setTheme] = useState(initial);
   const [expanded, setExpanded] = useState(false);
 
-  const { search, links, clear } = useNavigation({
+  const compact = !useMediaMatch('(min-width: 48rem)');
+  const [searchOpen, setSearchOpen] = useState(false);
+  const trigger = useRef<HTMLButtonElement>(null);
+  const close = () => { setExpanded(false); setSearchOpen(false); };
+  if (!compact && (expanded || searchOpen)) close();
+  const { search, field, links, clear } = useNavigation({
     ...page, theme, entries: section === 'design' ? examples : page.entries,
     current: section === 'design' ? visible : page.current,
-    open: () => setExpanded(true), close: () => setExpanded(false),
+    compact, open: () => setExpanded(compact), close,
   });
+
+  useLayoutEffect(() => {
+    if (compact && searchOpen) field.current?.focus();
+  }, [compact, searchOpen, field]);
+  const dismiss = () => {
+    close();
+    if (compact && searchOpen) {
+      clear();
+      trigger.current?.focus();
+    }
+  };
+  const toggleNavigation = () => {
+    clear();
+    setSearchOpen(false);
+    setExpanded(!expanded);
+  };
 
   const [previous, setPrevious] = useState(page);
   if (previous !== page) {
     setPrevious(page);
-    if (page.restore === undefined) { setExpanded(false); clear(); }
+    if (page.restore === undefined) { close(); clear(); }
   }
 
   useLayoutEffect(() => {
@@ -236,16 +261,20 @@ export function DesignLayout({ page, initial }: { page: ReferencePage; initial: 
   }, [theme, section]);
 
   return <div data-reference-layout={section} className="fixed inset-0 flex flex-col bg-ink face-app type-ui text-white"
-    onKeyDown={event => { if (event.key === 'Escape') setExpanded(false); }}>
+    onKeyDown={event => { if (event.key === 'Escape' && !event.nativeEvent.isComposing) dismiss(); }}>
     <header className="grid shrink-0 grid-cols-[1fr_auto] items-center gap-x-(--layout-md) gap-y-(--layout-sm) border-b border-edge edge-start edge-end py-(--layout-md) md:grid-cols-[1fr_min(52vw,44rem)_1fr]">
       <div className="flex min-w-0 items-center gap-(--layout-md)">
         <Button variant="ghost" size="icon" aria-label={navigation} aria-expanded={expanded}
-          className="md:hidden" onClick={() => setExpanded(!expanded)}><SidebarIcon className={iconSize.action} /></Button>
+          className="md:hidden" onClick={toggleNavigation}><SidebarIcon className={iconSize.action} /></Button>
         <img className="hidden size-(--layout-xxl) md:block" src={page.logo ?? (import.meta.env.DEV ? '/vis-logo.png' : '/vis-cut-48.png')} alt="Vis" />
         <h1 className="mr-auto min-w-0 truncate type-title emphasis-heading">{title}</h1>
       </div>
-      <div className="col-span-full row-start-2 w-full min-w-0 justify-self-center [&>[data-slot=search-input]]:m-0 md:col-span-1 md:col-start-2 md:row-start-1">{search}</div>
-      <div className="ml-auto flex min-w-0 items-center justify-end gap-(--layout-xxl) pr-(--layout-xs)">
+      <div id="reference-search" hidden={compact && !searchOpen}
+        className="col-span-full row-start-2 w-full min-w-0 justify-self-center [&>[data-slot=search-input]]:m-0 md:col-span-1 md:col-start-2 md:row-start-1">{search}</div>
+      <div className="ml-auto grid min-w-0 auto-cols-(--layout-touch-target) grid-flow-col place-items-center md:flex md:gap-(--layout-xxl) md:pr-(--layout-xs)">
+        {compact && <SearchTrigger ref={trigger} iconOnly label="Search"
+          aria-controls="reference-search" aria-expanded={searchOpen}
+          onPress={() => searchOpen ? dismiss() : setSearchOpen(true)} />}
         <AppearancePickers theme={theme} onTheme={setTheme} />
       </div>
     </header>

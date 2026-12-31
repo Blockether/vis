@@ -14,9 +14,21 @@ function SearchMark() {
   );
 }
 
-export function SearchTrigger({ onPress, label }: { onPress: (() => void) | null; label: string }) {
+type SearchTriggerProps = Pick<ComponentPropsWithRef<'button'>, 'ref' | 'aria-controls' | 'aria-expanded'> & {
+  onPress: (() => void) | null;
+  label: string;
+  iconOnly?: boolean;
+};
+
+export function SearchTrigger({ onPress, label, iconOnly, ...props }: SearchTriggerProps) {
+  if (iconOnly) return (
+    <Button {...props} nativeClick variant="ghost" size="icon" aria-label={label} disabled={!onPress} onClick={() => onPress?.()}>
+      <SearchIcon />
+    </Button>
+  );
   return (
     <Button
+      {...props}
       variant="plain"
       nativeClick
       type="button"

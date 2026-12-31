@@ -171,6 +171,10 @@ async function check(page) {
   assert.ok(await directory.getByText('1 result', { exact: true }).isVisible());
   await filter.fill('');
   assert.equal(await directory.locator('[data-variable]').count(), sharedCount);
+  assert.equal(await directory.locator('[data-variable^="--vis-"]').count(), 0);
+  await toggleDirectory.click();
+  await filter.waitFor({ state: 'hidden' });
+  assert.equal(await toggleDirectory.getAttribute('aria-expanded'), 'false');
   const icons = page.locator('#icon-sizes');
   const iconRoles = ['--icon-action', '--icon-row', '--icon-mark'];
   assert.equal(await icons.getAttribute('data-roles'), iconRoles.join(' '));
@@ -246,9 +250,6 @@ async function check(page) {
   assert.deepEqual(await spacing.locator('[data-variable]').evaluateAll(nodes => nodes.map(n => n.dataset.variable)),
     sizes.map(size => '--space-' + size.toLowerCase()));
   await spacingVariables.click();
-  assert.equal(await page.locator('#variables [data-variable^="--vis-"]').count(), 0);
-  await toggleDirectory.click();
-  assert.ok(await directory.getByLabel('Filter variables').isHidden());
   assert.deepEqual(await spacing.locator('[data-preview] code').allTextContents(),
     sizes.map(size => '--space-' + size.toLowerCase()));
   assert(await page.locator('nav h2').evaluateAll(nodes =>
@@ -446,7 +447,7 @@ async function check(page) {
   await page.getByRole('dialog').first().waitFor();
   await page.keyboard.press('Escape');
   await page.getByRole('dialog').first().waitFor({ state: 'hidden' });
-  if (await navigation.isVisible()) await navigation.click();
+  if (await navigation.isVisible()) await page.locator('header').first().getByRole('button', { name: 'Search', exact: true }).click();
   await page.getByRole('searchbox', { name: 'Search docs, SDK and design' }).fill('Tooltip');
   await page.locator('nav').getByRole('link', { name: 'Tooltip', exact: true }).click();
   await page.waitForURL('**#tooltip');
@@ -485,6 +486,7 @@ try {
   await map.setViewportSize({ width: 390, height: 844 });
   await map.getByRole('button', { name: 'Plugin API navigation' }).click();
   // The sticky mode selector must stay below the mobile search overlay.
+  await map.locator('header').first().getByRole('button', { name: 'Search', exact: true }).click();
   await map.getByRole('searchbox', { name: 'Search docs, SDK and design' }).click();
   assert.doesNotMatch(await map.locator('nav').innerText(), /\/v1\/|:view-id|SDK methods|Language support/i);
   await map.getByRole('button', { name: 'Plugin API navigation' }).click();

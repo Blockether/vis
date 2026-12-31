@@ -40,12 +40,14 @@ export async function manualPage(url: URL, first: boolean): Promise<ReferencePag
   if (import.meta.env.DEV) request.searchParams.set('article', '');
   const source = first ? document : await fetch(request).then(async response => {
     if (!response.ok) throw Error('Manual unavailable');
-    return new DOMParser().parseFromString(await response.text(), 'text/html');
+    // Keep images inert until the router has switched from the SDK or design URL.
+    const template = document.createElement('template');
+    template.innerHTML = await response.text();
+    return template.content;
   });
   const article = source.querySelector<HTMLElement>('article.content');
   if (!article) throw Error('Missing manual article');
   await articleStyles();
-  if (!first) document.adoptNode(article);
   for (const list of article.querySelectorAll('ul, ol')) {
     const { role, className } = listProps();
     list.setAttribute('role', role);
@@ -66,7 +68,7 @@ export async function manualPage(url: URL, first: boolean): Promise<ReferencePag
   const current = entries.find(entry => entry.id === file + url.hash)?.id
     ?? entries.find(entry => entry.id.split('#')[0] === file)?.id ?? '';
   return {
-    section: 'docs', path: url.pathname, title: source.title, navigation: 'Docs navigation',
+    section: 'docs', path: url.pathname, title: source.querySelector('title')?.textContent, navigation: 'Docs navigation',
     sections: 'Manual sections', entries, current,
     children: createElement(Manual, {
       key: url.pathname, article, examples: examplesOf(article),
