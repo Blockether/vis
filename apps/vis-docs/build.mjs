@@ -1,6 +1,5 @@
-import { cp, mkdir, readdir, readFile, rm, symlink, writeFile } from 'node:fs/promises';
-import { join } from 'node:path';
-import { execFileSync } from 'node:child_process';
+import { cp, readFile, rm, writeFile } from 'node:fs/promises';
+import { renderManual } from './manual.ts';
 import { fileURLToPath } from 'node:url';
 import { security } from './headers.js';
 import { JSDOM } from 'jsdom';
@@ -15,54 +14,9 @@ const stage = new URL('../../target/docs-runtime-packages/', import.meta.url);
 const stagedPackages = fileURLToPath(stage);
 // The renderer's page list is a build input. Do not publish it.
 const sourceFile = fileURLToPath(new URL('../../target/docs-source.json', import.meta.url));
-// Use the runtime packages that `tools/test-env stage` prepared for the runtime lock.
-// Without them, the manual has no runtime pages. Link each package into one flat
-// directory, so that the renderer and the tests read the same packages.
-await rm(stage, { recursive: true, force: true });
-await mkdir(stage, { recursive: true });
-const store = execFileSync(
-  'python3',
-  [
-    '-c',
-    'import sys; sys.path.insert(0, "tools/testenv"); from stage import staged_packages; print(staged_packages() or "")',
-  ],
-  { cwd: repoRoot, encoding: 'utf8' },
-).trim();
-if (store) {
-  // The store also holds files such as the claims lock. Use only the runtime folders.
-  const folders = async (dir) =>
-    (await readdir(dir, { withFileTypes: true }))
-      .filter((entry) => entry.isDirectory() && !entry.name.startsWith('.'))
-      .map((entry) => entry.name);
-  for (const runtime of await folders(store)) {
-    for (const version of await folders(join(store, runtime))) {
-      await symlink(join(store, runtime, version), join(stagedPackages, `${runtime}-${version}`));
-    }
-  }
-} else {
-  console.warn('No staged runtime packages. Run tools/test-env stage to add the runtime manuals.');
-}
-
 const dist = new URL('./dist/', import.meta.url);
 await rm(dist, { recursive: true, force: true });
-// Use the gateway manual renderer (vis-manual), not a second Markdown implementation.
-execFileSync(
-  'cargo',
-  [
-    'run',
-    '-q',
-    '--bin',
-    'vis-manual',
-    '--',
-    fileURLToPath(dist),
-    '--public',
-    '--source-json',
-    sourceFile,
-    '--packages',
-    stagedPackages,
-  ],
-  { cwd: repoRoot, stdio: 'inherit' },
-);
+await renderManual(repoRoot, fileURLToPath(dist), stagedPackages, { sourceFile });
 const { site, pages, aliases } = JSON.parse(await readFile(sourceFile, 'utf8'));
 const attachManual = await buildPortal(dist);
 for (const page of pages) {

@@ -29,8 +29,21 @@
   --line-soft: var(--color-edge);
   --primary: var(--color-accent);
   --link-hover: var(--color-accent-ink);
-  --code-bg: var(--color-panel);
+  --code-bg: var(--palette-code-bg);
+  --code-fg: var(--palette-code-fg);
+  --example-string: var(--palette-code-syntax-string);
+  --example-number: var(--palette-code-syntax-number);
+  --example-special: var(--palette-code-syntax-special);
+  --example-comment: var(--palette-code-syntax-comment);
+  --example-keyword: var(--palette-code-syntax-keyword);
   line-height: var(--reference-leading);
+}
+.manual-content .code-example {
+  --example-pad: var(--layout-md);
+  padding-inline-end: var(--layout-touch);
+}
+.manual-content [data-code-copy] {
+  top: var(--example-pad);
 }
 .manual-content .toc {
   position: static;

@@ -6,7 +6,12 @@ Open [the manual](https://vis.blockether.com/) or [the API reference](https://vi
 ## Reference pages
 
 Install dependencies with `npm ci` in both `apps/vis-companion` and `apps/vis-docs`.
-Run `npm run build` in `apps/vis-docs`. The manual, `/sdk/` and `/design/` share Companion's
+For live edits, use the [Companion dev server](../../docs/dev/DEV.md) on port 15274.
+Its watcher serves [Docs](http://127.0.0.1:15274/docs/), [Vis Plugin SDK](http://127.0.0.1:15274/sdk/)
+and [Vis Design System](http://127.0.0.1:15274/design/). Docs reuse `vis-manual` and rebuild
+the search index on save. Cargo builds the renderer if it is missing or out of date.
+
+Run `npm run build` in `apps/vis-docs` for the public site. The manual, `/sdk/` and `/design/` share Companion's
 `DesignLayout` and the manual fonts. Only the gallery loads the component examples.
 The SDK page reads the same catalog as the offline generator. The public gallery shows source and
 variables for demos that require frames, blob images or inline SVG styles. Use the local gallery for

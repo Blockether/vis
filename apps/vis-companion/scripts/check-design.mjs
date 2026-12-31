@@ -4,6 +4,7 @@ import assert from 'node:assert/strict';
 import { readdirSync } from 'node:fs';
 import { parseArgs } from 'node:util';
 import { chromium } from 'playwright';
+import { checkManual } from './check-manual.mjs';
 import { checkIconPickers } from './check-button-icons.mjs';
 import { checkContrast } from './check-contrast.mjs';
 import { checkTouchAreas } from './check-touch.mjs';
@@ -462,9 +463,11 @@ if (!only.length) {
 }
 const browser = await chromium.launch();
 try {
+  if (!only.length) for (const options of Object.values(devices)) await checkManual(browser, base, options);
   const map = await browser.newPage();
   const sdk = await map.goto(base + 'sdk/');
   assert(sdk?.ok(), 'Open the SDK map on the design origin');
+  assert((await sdk.text()).includes('/@vite/client'), 'The SDK uses the shared Vite watcher');
   assert(!(await sdk.text()).includes('CapacitorStorage.'), 'The SDK map must not seed gateway storage');
   assert.equal(await map.locator('#catalog').count(), 1, 'Expected the SDK catalog');
   await map.getByRole('heading', { name: 'Vis Plugin SDK' }).waitFor();

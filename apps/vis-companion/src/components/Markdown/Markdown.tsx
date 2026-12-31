@@ -1,3 +1,4 @@
+import { listProps } from './list';
 import { documentHtml } from '@/lib/document-html';
 import type { GatewayClient } from '@/lib/gateway';
 import { useSessionFile } from '@/lib/session-file';
@@ -9,7 +10,6 @@ import {
   memo,
   useContext,
   useState,
-  type CSSProperties,
   type ReactNode,
 } from 'react';
 import { defaultUrlTransform } from 'react-markdown';
@@ -480,20 +480,8 @@ const MarkdownPiece = memo(function MarkdownPiece({
         </span>
       ) : null,
     ol: ({ children: list, node, start }) => {
-      // The markers share one column, so the widest number in the list sizes it:
-      // "9." fits three characters, "10." four and "100." five.
       const items = node?.children.filter((child) => child.type === 'element').length ?? 0;
-      const last = (start ?? 1) + Math.max(items - 1, 0);
-      return (
-        <ol
-          start={start}
-          role="list"
-          style={{ '--marker-column': `${String(last).length + 2}ch` } as CSSProperties}
-          className={`${compact ? 'my-(--layout-sm)' : 'my-(--layout-md)'} markdown-list space-y-(--layout-hairline) mouse:pl-(--layout-xs)`}
-        >
-          {list}
-        </ol>
-      );
+      return <ol start={start} {...listProps(compact, start ?? 1, items)}>{list}</ol>;
     },
     p: ({ children: paragraph, node }) => {
       const paragraphClass = `${compact ? 'my-(--layout-sm)' : 'my-(--layout-control)'} ${runningText}`;
@@ -678,14 +666,7 @@ const MarkdownPiece = memo(function MarkdownPiece({
         {cell}
       </th>
     ),
-    ul: ({ children: list }) => (
-      <ul
-        role="list"
-        className={`${compact ? 'my-(--layout-sm)' : 'my-(--layout-md)'} markdown-list space-y-(--layout-hairline) mouse:pl-(--layout-xs)`}
-      >
-        {list}
-      </ul>
-    ),
+    ul: ({ children: list }) => <ul {...listProps(compact)}>{list}</ul>,
   });
 });
 

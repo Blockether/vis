@@ -8,6 +8,7 @@ import { commandId, exportId, heading, jump, methodId, overview, readExample, re
 import { CommandView, Overview, Permissions, ReadExample } from './SdkFlow';
 import { ExportView, MethodView, RouteView } from './SdkReference';
 import { SessionIndex, SessionView } from './SdkSession';
+import '../index.css';
 
 const db: Catalog = JSON.parse(document.getElementById('catalog')!.textContent!);
 const httpIndex = 'http/index';

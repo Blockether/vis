@@ -370,27 +370,44 @@ details[open] > summary::after {
   border-radius: 0;
   border: 1px solid var(--line-soft);
 }
-.content pre {
+.content pre,
+.code-example {
+  --example-pad: 0.875rem;
+  --example-size: var(--text-small);
   font-family: var(--font);
   position: relative;
   background: var(--code-bg);
   border: 1px solid var(--line);
-  border-radius: 0;
-  padding: 1.25rem 1.4rem;
-  overflow: auto;
   margin: 1.4rem 0;
   border-left: 3px solid var(--primary);
 }
+:is(pre, .code-example):has(code.language-python) {
+  --example-size: 0.75rem;
+}
+.content pre {
+  padding: var(--example-pad) 1rem;
+  overflow: auto;
+}
+/* Only the code scrolls. Leave the first line free beside the copy action. */
 .code-example {
-  position: relative;
+  padding-inline-end: 3.5rem;
+  font-size: var(--example-size);
+  line-height: 1.65;
 }
 .content .code-example pre {
-  padding-top: 2.5rem;
+  --example-pad: inherit;
+  border: 0;
+  margin: 0;
+  padding-inline-end: 0;
 }
-.code-example button {
+.code-example:has(> button) {
+  padding-inline-end: 6rem;
+}
+.code-example > button {
   position: absolute;
-  top: 1px;
-  right: 1px;
+  top: var(--example-pad);
+  right: 0.5rem;
+  transform: translateY(calc(0.5lh - 50%));
   background: var(--code-bg);
 }
 .content pre code {
@@ -398,34 +415,30 @@ details[open] > summary::after {
   background: none;
   border: none;
   padding: 0;
-  font-size: var(--text-small);
+  font-size: var(--example-size);
   line-height: 1.65;
   color: var(--code-fg);
-}
-.content pre code.language-python {
-  font-size: 0.75rem;
 }
 .content p img {
   max-width: 100%;
   height: auto;
 }
-/* Wrap shell examples visually; preserve their text for selection and copying. */
-.content pre:has(> code.language-bash) {
+/* Wrap source code visually. Keep plain text diagrams intact. */
+.content pre:has(> code[class*="language-"]:not(.language-text, .language-plaintext)) {
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
 /* Inset lists so Safari's wider outside markers stay inside the text column. */
-.content ul,
-.content ol {
+.content :is(ul, ol):not(.markdown-list) {
   margin-inline: 0.5rem;
   padding-inline-start: 3ch;
   list-style-position: outside;
 }
-.content li {
+.content :is(ul, ol):not(.markdown-list) > li {
   margin: 0.5rem 0;
   padding-inline-start: 0.5ch;
 }
-.content li > p {
+.content :is(ul, ol):not(.markdown-list) > li > p {
   margin: 0.5rem 0;
 }
 .content li::marker {
@@ -433,7 +446,7 @@ details[open] > summary::after {
   font-variant-numeric: tabular-nums;
 }
 /* Keep ordered-marker spacing independent of the browser's native separator. */
-.content ol > li::marker {
+.content ol:not(.markdown-list) > li::marker {
   content: counter(list-item) '. ';
 }
 /* Size shortcuts to their labels and wrap them when space is limited. */
@@ -704,28 +717,28 @@ button.primary:hover {
 .toc a.lvl-3 {
   padding-left: 1.5rem;
 }
-/* Syntax tokens for the light theme. */
+/* Companion provides the syntax palette. The standalone manual follows the system. */
 .token.comment {
-  color: var(--faint);
+  color: var(--example-comment, var(--faint));
   font-style: italic;
 }
 .token.keyword,
 .token.boolean {
-  color: var(--link);
+  color: var(--example-keyword, var(--link));
   font-weight: 600;
 }
 .token.string,
 .token.char {
-  color: light-dark(#904620, #ffc087);
+  color: var(--example-string, light-dark(#904620, #ffc087));
 }
 .token.function,
 .token.class-name {
-  color: light-dark(#814b00, #ffc420);
+  color: var(--example-special, light-dark(#814b00, #ffc420));
   font-weight: 600;
 }
 .token.number,
 .token.symbol {
-  color: light-dark(#7846aa, #d3a9ff);
+  color: var(--example-number, light-dark(#7846aa, #d3a9ff));
 }
 .token.punctuation,
 .token.operator {
@@ -736,11 +749,11 @@ button.primary:hover {
 .token.key,
 .token.property,
 .token.attr-name {
-  color: light-dark(#814b00, #ffc420);
+  color: var(--example-special, light-dark(#814b00, #ffc420));
 }
 .token.table,
 .token.variable {
-  color: light-dark(#7846aa, #d3a9ff);
+  color: var(--example-number, light-dark(#7846aa, #d3a9ff));
 }
 .top .brand .logo {
   height: 2rem;
@@ -1061,9 +1074,6 @@ button.primary:hover {
   }
   .main {
     padding: 1.6rem max(1rem, env(safe-area-inset-right)) 3rem max(1rem, env(safe-area-inset-left));
-  }
-  .content pre {
-    padding: 0.875rem 1rem;
   }
   .content th,
   .content td {

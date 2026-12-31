@@ -1,10 +1,13 @@
 import { AsyncLocalStorage } from 'node:async_hooks';
-import { execFile } from 'node:child_process';
-import { readFile } from 'node:fs/promises';
+import { statSync } from 'node:fs';
+import { mkdtemp, readdir, readFile, rm } from 'node:fs/promises';
 import { createServer, type ServerResponse } from 'node:http';
-import { extname, resolve, sep } from 'node:path';
-import { promisify } from 'node:util';
-import type { Plugin } from 'vite';
+import { tmpdir } from 'node:os';
+import { extname, join, relative, resolve, sep } from 'node:path';
+import type { Plugin, ViteDevServer } from 'vite';
+import { readCatalog } from '../../../plugins/map/catalog.mjs';
+import { renderManual } from '../../vis-docs/manual.ts';
+import references from '../src/design/references.json' with { type: 'json' };
 
 const types: Record<string, string> = {
   '.html': 'text/html', '.css': 'text/css', '.js': 'text/javascript', '.json': 'application/json',
@@ -13,21 +16,123 @@ const types: Record<string, string> = {
   '.jpg': 'image/jpeg', '.webp': 'image/webp', '.woff2': 'font/woff2',
 };
 
-// Serve the same rendered articles and search index as the public site.
-async function manual(root: string, path: string, response: ServerResponse) {
-  const dist = resolve(root, '../vis-docs/dist');
-  const file = resolve(dist, path.endsWith('/') ? path + 'index.html' : path);
-  const type = types[extname(file)];
-  if (!file.startsWith(dist + sep) || !type) {
-    response.writeHead(404).end();
-    return;
-  }
+const sdkPage = `<!doctype html><html lang="en"><head><meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>${references.find(section => section.id === 'sdk')!.title}</title></head><body><div id="root"></div>
+  <script id="catalog" type="application/json"></script>
+  <script type="module" src="/src/design/SdkMap.tsx"></script></body></html>`;
+
+// A save during a build can start a new generation. Never serve a mix of the two.
+async function manualFiles(repo: string, renderer?: string) {
+  const temp = await mkdtemp(join(tmpdir(), 'vis-manual-'));
+  const out = join(temp, 'docs');
   try {
-    const body = await readFile(file);
-    response.writeHead(200, { 'Content-Type': type, 'Cache-Control': 'no-store' }).end(body);
-  } catch {
-    response.writeHead(404).end('Missing manual page. Run npm --prefix apps/vis-docs run build.');
+    await renderManual(repo, out, join(temp, 'packages'), { renderer });
+    const files = new Map<string, Buffer>();
+    for (const entry of await readdir(out, { recursive: true, withFileTypes: true })) {
+      if (!entry.isFile()) continue;
+      const file = join(entry.parentPath, entry.name);
+      files.set(relative(out, file).split(sep).join('/'), await readFile(file));
+    }
+    return files;
+  } finally {
+    await rm(temp, { recursive: true, force: true });
   }
+}
+
+// Coalesce saves. Keep serving the last successful build until its replacement is complete.
+export function referenceSource<T>(build: () => Promise<T>, notify: () => void, report: (error: unknown) => void) {
+  let current: Promise<T> | undefined;
+  let timer: NodeJS.Timeout | undefined;
+  let revision = 0;
+  return {
+    read() {
+      if (!current) {
+        const first = build();
+        current = first;
+        void first.catch(() => { if (current === first) current = undefined; });
+      }
+      return current;
+    },
+    change() {
+      if (!current) return;
+      const save = ++revision;
+      clearTimeout(timer);
+      timer = setTimeout(() => {
+        const next = build();
+        void next.then(() => {
+          if (revision !== save) return;
+          current = next;
+          notify();
+        }, report);
+      }, 100);
+    },
+  };
+}
+
+function referencePages(server: ViteDevServer) {
+  const repo = resolve(server.config.root, '../..');
+  const rust = join(repo, 'crates/tools/vis-dev/src');
+  const docs = [join(repo, 'resources/vis-docs'), join(repo, 'contract/schema'), rust];
+  const binary = resolve(repo, process.env.CARGO_TARGET_DIR ?? 'target', 'debug',
+    process.platform === 'win32' ? 'vis-manual.exe' : 'vis-manual');
+  const report = (error: unknown) => server.config.logger.error('Reference page: ' + String(error));
+  const manual = referenceSource(async () => {
+    // Reuse a current renderer without waiting for unrelated Cargo jobs.
+    const built = statSync(binary, { throwIfNoEntry: false })?.mtimeMs;
+    const current = built && (await readdir(rust, { recursive: true }))
+      .filter(file => file.endsWith('.rs'))
+      .every(file => statSync(join(rust, file)).mtimeMs <= built);
+    return manualFiles(repo, current ? binary : undefined);
+  }, () => server.ws.send('vis:reference', 'docs'), report);
+  let inputs = new Set<string>();
+  const catalog = referenceSource(async () => {
+    const next = new Set<string>();
+    const { catalogJson } = readCatalog(file => next.add(file));
+    server.watcher.add([...next].filter(file => !inputs.has(file)));
+    inputs = next;
+    return catalogJson;
+  }, () => server.ws.send('vis:reference', 'sdk'), report);
+  server.watcher.add(docs);
+  server.watcher.on('all', (_, file) => {
+    if (docs.some(dir => file.startsWith(dir + sep))) manual.change();
+    if (inputs.has(file)) catalog.change();
+  });
+
+  return async (url: string, response: ServerResponse) => {
+    const path = url.split('?')[0];
+    response.setHeader('Cache-Control', 'no-store');
+    if (path === '/docs' || path === '/sdk') {
+      response.writeHead(302, { Location: path + '/' + url.slice(path.length) }).end();
+      return;
+    }
+    response.setHeader('Content-Type', 'text/html; charset=utf-8');
+    if (path === '/sdk/') {
+      const snapshot = await catalog.read();
+      const html = await server.transformIndexHtml('/sdk/index.html', sdkPage);
+      response.end(html.replace('type="application/json">', match => match + snapshot));
+      return;
+    }
+
+    const name = path.slice('/docs/'.length) || 'index.html';
+    const type = types[extname(name)];
+    if (!type) return response.writeHead(404).end();
+    const files = await manual.read();
+    const body = files.get(name);
+    if (!body) return response.writeHead(404).end();
+    if (type !== 'text/html') {
+      response.setHeader('Content-Type', type);
+      response.end(body);
+      return;
+    }
+    const page = body.toString()
+      // Rust emits these modules alongside the article, outside Vite's root.
+      .replaceAll('<script type="module" src="assets/', '<script vite-ignore type="module" src="assets/')
+      .replaceAll('href="/openapi.json"', 'href="openapi.json"')
+      .replace('</head>', '<link rel="stylesheet" href="assets/article.css"></head>')
+      .replace('</body>', '<script data-reference-entry type="module" src="/src/design/Manual.tsx"></script></body>');
+    response.end(await server.transformIndexHtml('/docs/' + name, page));
+  };
 }
 
 // Include SPA fallback requests when suppressing the web origin's gateway bootstrap.
@@ -42,34 +147,18 @@ export function designServer(): Plugin {
       const web = server.httpServer;
       // Layout checks and other programmatic Vite callers use ephemeral ports.
       if (!web || ![5273, 15273].includes(server.config.server.port)) return;
-      const generator = resolve(server.config.root, '../../plugins/map/build.mjs');
-      let building: Promise<{ stdout: string }> | undefined;
+      const reference = referencePages(server);
       const design = createServer((request, response) => {
         if (!['GET', 'HEAD'].includes(request.method ?? '')) {
           response.writeHead(405).end();
           return;
         }
         const path = request.url?.split('?')[0];
-        if (path === '/sdk' || path === '/sdk/') {
-          // Read the current generated bindings on every refresh. Share concurrent builds.
-          building ??= promisify(execFile)(process.execPath, [generator, '--stdout'], {
-            encoding: 'utf8', maxBuffer: 4 * 1024 * 1024, timeout: 10_000,
-          }).finally(() => { building = undefined; });
-          response.setHeader('Cache-Control', 'no-store');
-          void building.then(({ stdout }) => {
-            response.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' }).end(stdout);
-          }, error => {
-            server.config.logger.error('SDK map: ' + error.message);
-            response.writeHead(500).end('Could not generate the SDK map. Check the dev server log.');
+        if (path === '/sdk' || path === '/sdk/' || path === '/docs' || path?.startsWith('/docs/')) {
+          void designRequest.run(true, () => reference(request.url!, response)).catch(error => {
+            server.config.logger.error('Reference page: ' + error.message);
+            response.writeHead(500).end('Could not render the reference page. Check the dev server log.');
           });
-          return;
-        }
-        if (path === '/docs') {
-          response.writeHead(302, { Location: '/docs/' + request.url!.slice(path.length) }).end();
-          return;
-        }
-        if (path?.startsWith('/docs/')) {
-          void manual(server.config.root, path.slice('/docs/'.length) || 'index.html', response);
           return;
         }
         if (path === '/' || path === '/design/' || path === '/design') request.url = '/design.html' + request.url!.slice(path.length);

@@ -25,6 +25,10 @@ for (const code of document.querySelectorAll('.content pre > code')) {
   const pre = code.parentElement;
   const block = document.createElement('div');
   block.className = 'code-example';
+  pre.replaceWith(block);
+  block.append(pre);
+  // The reference layout mounts Companion's copy action. The gateway runs without React.
+  if (document.querySelector('[data-reference-entry]')) continue;
   const copy = document.createElement('button');
   copy.type = 'button';
   copy.textContent = 'Copy';
@@ -38,8 +42,7 @@ for (const code of document.querySelectorAll('.content pre > code')) {
     }
   };
   copy.onblur = copy.onpointerleave = () => { copy.textContent = 'Copy'; };
-  pre.replaceWith(block);
-  block.append(pre, copy);
+  block.append(copy);
 }
 
 /* Scrolling and full-size image links still work without JavaScript. */

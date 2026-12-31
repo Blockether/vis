@@ -1,5 +1,5 @@
-import { execFileSync } from 'node:child_process';
-import { mkdir, readFile, writeFile } from 'node:fs/promises';
+import { readCatalog } from '../../plugins/map/catalog.mjs';
+import { mkdir, writeFile } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 import { JSDOM } from 'jsdom';
 import { buildReferences } from '../vis-companion/scripts/reference-build.mjs';
@@ -7,12 +7,6 @@ import references from '../vis-companion/src/design/references.json' with { type
 
 export async function buildPortal(dist) {
   const assets = await buildReferences(fileURLToPath(new URL('reference/', dist)));
-  // Keep the gateway's manual CSS intact for the no-JS page. Scope the article
-  // styles in the enhanced page so they cannot repaint the shared controls.
-  const css = await readFile(new URL('assets/theme.css', dist), 'utf8');
-  await writeFile(new URL('assets/article.css', dist),
-    '@scope (.manual-content) {\n' + css.replaceAll(':root', ':scope') + '\n}');
-
   function attach(document, section) {
     document.documentElement.dataset.reference = section;
     const prefix = section === 'docs' ? '' : '../';
@@ -57,9 +51,7 @@ export async function buildPortal(dist) {
       const catalog = doc.createElement('script');
       catalog.id = 'catalog';
       catalog.type = 'application/json';
-      catalog.textContent = execFileSync(process.execPath, [
-        fileURLToPath(new URL('../../plugins/map/build.mjs', import.meta.url)), '--catalog',
-      ], { encoding: 'utf8', maxBuffer: 4 * 1024 * 1024 });
+      catalog.textContent = readCatalog().catalogJson;
       doc.body.append(catalog);
     }
     attach(doc, id);

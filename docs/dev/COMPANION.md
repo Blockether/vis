@@ -100,12 +100,14 @@ Plugins link the checkout root as `vis-sdk-ts`. Import source by name with `vis-
 See the [plugin guide](../../plugins/README.md) for setup. Run `npm test` in `plugins/`
 to rebuild the public example and test the SDK. Keep personal plugins in `~/.vis/plugins/<id>/`.
 [Vis Docs](http://127.0.0.1:15274/docs/), [Vis Plugin SDK](http://127.0.0.1:15274/sdk/) and the design system share
-`DesignLayout`, the manual fonts and the appearance controls. Run `npm --prefix apps/vis-docs run build` from
-the repository root to refresh the manual and its full-text search index.
+`DesignLayout`, the manual fonts and the appearance controls. One Vite process watches all three.
+Saving a manual page refreshes Docs and its search index. Saving a contract or binding refreshes
+the SDK catalog that reads it. Shared components update through Vite. Run
+`npm --prefix apps/vis-docs run build` to generate the public site.
 Plugin API opens first. Edit the notice to compare session calls and a React panel dispatch. Search by language
 for shared calls from `vis_lang::CALLS`, or enter a plugin method. Switch to [HTTP](http://127.0.0.1:15274/sdk/#http/index)
 to search gateway routes and wire types separately. Both modes support browser history.
-Each refresh reads the contracts and generated bindings. With Companion dependencies installed, run
+With Companion dependencies installed, run
 `npm run sdk:map -- --open` at the repository root for an offline copy. Use `--out /tmp/vis-sdk.html` to choose a file.
 
 ## Theme typography
