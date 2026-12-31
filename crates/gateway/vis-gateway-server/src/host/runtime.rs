@@ -10,6 +10,25 @@ pub(crate) mod doctor;
 mod egress;
 mod extension_scope;
 pub(in crate::host) mod interpreter;
+
+/// Use the built-in SDK's project interpreter for the native HTTP integration test.
+#[cfg(all(
+    test,
+    debug_assertions,
+    feature = "identity-bootstrap",
+    any(target_os = "macos", target_os = "linux")
+))]
+pub(crate) fn sdk_fixture() -> (PathBuf, PathBuf) {
+    let cwd = std::env::current_dir().unwrap();
+    let project = format!("crates/gateway/vis-{}-runtime", interpreter::SYSTEM);
+    let dir = cwd
+        .ancestors()
+        .map(|dir| dir.join(&project))
+        .find(|dir| dir.join("sdk/src/blockether/vis").is_dir())
+        .unwrap();
+    (interpreter::virtualenv::interpreter(&dir), dir)
+}
+
 pub(crate) mod managed;
 #[cfg(feature = "identity-bootstrap")]
 pub(crate) mod member;

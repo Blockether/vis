@@ -1,4 +1,4 @@
-//! Trusted test host for the real Python SDK. Only public pins, challenges and
+//! Trusted test host for the real SDK. Only public pins, challenges and
 //! settings cross the pipes. Rust owns the synthetic device and HTTP tickets.
 use super::*;
 use crate::client_proof::enrollment::Target;
@@ -63,13 +63,8 @@ async fn settings(address: SocketAddr, ticket: &str, expected: StatusCode) -> Ve
 }
 
 pub(super) async fn exercise(address: SocketAddr, device: &Client, target: &Target) {
-    let cwd = std::env::current_dir().unwrap();
-    let runtime = cwd
-        .ancestors()
-        .map(|dir| dir.join("crates/gateway/vis-python-runtime"))
-        .find(|dir| dir.join("pyproject.toml").is_file())
-        .unwrap();
-    let mut child = tokio::process::Command::new(runtime.join(".venv/bin/python"))
+    let (binary, runtime) = crate::host::runtime::sdk_fixture();
+    let mut child = tokio::process::Command::new(binary)
         .env_clear()
         .current_dir(runtime)
         .args(["-I", "-B", "-c", SCRIPT])

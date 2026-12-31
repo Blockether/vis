@@ -98,20 +98,20 @@ fn local_cli_drains_before_session_rotation() {
 }
 
 #[cfg(debug_assertions)]
-mod python;
+mod sdk;
 
 #[cfg(debug_assertions)]
 #[test]
-#[ignore = "requires the workspace Python SDK virtual environment"]
-fn local_python_native_over_http() {
-    gateway_commands(Scenario::Python);
+#[ignore = "requires the workspace SDK virtual environment"]
+fn local_sdk_native_over_http() {
+    gateway_commands(Scenario::Sdk);
 }
 
 #[cfg(debug_assertions)]
 enum Scenario {
     Restart,
     Rotation,
-    Python,
+    Sdk,
 }
 
 #[cfg(debug_assertions)]
@@ -173,7 +173,7 @@ fn gateway_commands(scenario: Scenario) {
             .output()
             .unwrap()
     };
-    let sdk = matches!(scenario, Scenario::Python).then(|| {
+    let sdk = matches!(scenario, Scenario::Sdk).then(|| {
         let device = Client::new(97);
         let target = super::native::enroll(&host, &device);
         (device, target)
@@ -325,7 +325,7 @@ fn gateway_commands(scenario: Scenario) {
                     }
                 }
                 if let Some((device, target)) = &sdk {
-                    python::exercise(address, device, target).await;
+                    sdk::exercise(address, device, target).await;
                 }
                 let health = hyper::Request::get("/healthz")
                     .body(http_body_util::Full::new(hyper::body::Bytes::new()))
