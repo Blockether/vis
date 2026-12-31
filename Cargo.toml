@@ -217,6 +217,9 @@ trim-paths = "object"
 
 [profile.dev]
 debug = "line-tables-only"
+# Cargo runs a small LTO inside each optimized crate, also in this profile. Without it, a build
+# after a new contract field takes 34 seconds, not 76. The gateway uses 2 % more CPU time.
+lto = "off"
 
 # The installer tests unpack large debug binaries. Optimize the inflate and CRC code,
 # so that each unpack takes a second, not ten.
