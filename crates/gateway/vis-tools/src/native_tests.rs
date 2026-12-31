@@ -778,6 +778,29 @@ fn the_index_follows_new_files_and_tool_writes() {
     }
 }
 
+/// Bug: `\s` missed a tab, because the content index has no pairs with a tab.
+#[test]
+fn a_regex_search_finds_a_tab() {
+    let root = Scratch::new();
+    let repo = root.0.join("repo");
+    fs::create_dir_all(repo.join(".git")).unwrap();
+    for n in 0..40 {
+        fs::write(repo.join(format!("space{n}.txt")), "alpha beta\n").unwrap();
+        fs::write(repo.join(format!("other{n}.txt")), "unrelated\n").unwrap();
+    }
+    fs::write(repo.join("tab.txt"), "alpha\tbeta\n").unwrap();
+    let settings = quiet(native::index::Settings::default());
+    let index = native::index::index(&repo, &settings).unwrap();
+    assert!(index.ready(Duration::from_secs(20)));
+    // It waits for the content index.
+    assert!(index.binary("").is_empty());
+    let found = index
+        .grep(&[r"alpha\s+beta".into()], true, "", Duration::from_secs(20))
+        .unwrap();
+    assert_eq!(found.files.len(), 41);
+    assert!(found.files.iter().any(|file| file == "tab.txt"));
+}
+
 #[test]
 fn opened_files_rank_first_in_the_file_index() {
     let state = Scratch::new();
