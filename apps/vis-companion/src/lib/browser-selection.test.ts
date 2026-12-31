@@ -239,7 +239,7 @@ it('limits the label and the path', () => {
   expect(sent().path).toHaveLength(320);
 });
 
-it('describes the highlighted node and sends only bounded geometry and appearance', () => {
+it('describes the highlighted node and sends bounded geometry without styles', () => {
   document.body.innerHTML = '<input id="user" value="secret" placeholder="Username" style="padding-left:12px;width:144px">';
   under = document.querySelector('input')!;
   under.getBoundingClientRect = () => new DOMRect(10, 20, 144, 30);
@@ -252,7 +252,7 @@ it('describes the highlighted node and sends only bounded geometry and appearanc
   press([30, 30]);
   const data = new URL(host.location.href).searchParams;
   expect(JSON.parse(data.get('rect')!)).toEqual({ x: 10, y: 20, width: 144, height: 30 });
-  expect(JSON.parse(data.get('styles')!)).toMatchObject({ paddingLeft: '12px', width: '144px' });
+  expect(data.has('styles')).toBe(false);
   expect(host.location.href).not.toContain('secret');
 });
 
@@ -294,7 +294,7 @@ it('repositions numbered markers after scrolling and reopens the selected one', 
   expectClean(before);
 });
 
-it('previews only safe styles, highlights the reviewed node and restores it on close', () => {
+it('outlines the reviewed node without modifying the page', () => {
   document.body.innerHTML = '<div id="a" style="width: 10px !important">Hello</div>';
   const node = document.querySelector<HTMLElement>('#a')!;
   node.getBoundingClientRect = () => new DOMRect(10, 10, 50, 25);
@@ -303,8 +303,8 @@ it('previews only safe styles, highlights the reviewed node and restores it on c
     width: '50px', fontWeight: '700', paddingTop: 'url(disallowed)', position: 'fixed', color: 'var(--unknown)',
   } }] };
   new Function('window', 'options', 'emit', `(${script})(options,emit)`)(host, options, emit);
-  expect(node.style.width).toBe('50px');
-  expect(node.style.fontWeight).toBe('700');
+  expect(node.style.width).toBe('10px');
+  expect(node.style.fontWeight).toBe('');
   expect(node.style.position).toBe('');
   expect(node.style.color).toBe('');
   expect(node.style.paddingTop).toBe('');
@@ -348,15 +348,15 @@ it('picks the image itself inside a link and shows its HTML tag', () => {
   expect(sent()).toMatchObject({ label: 'Cover', path: 'a#news > img:nth-child(1)' });
 });
 
-it('outlines both targets of a shared pin and accepts another pick during review', () => {
+it('keeps independent markers while picking the next element', () => {
   document.body.innerHTML = '<button id="a">One</button><button id="b">Two</button><input id="c">';
   document.querySelector('#a')!.getBoundingClientRect = () => new DOMRect(30, 12, 80, 22);
   document.querySelector('#b')!.getBoundingClientRect = () => new DOMRect(30, 70, 90, 22);
   const emit = vi.fn();
-  const options = { review: true, multiple: true, pins: [{ index: 3, path: '#a' }, { index: 3, path: '#b' }] };
+  const options = { review: true, multiple: true, pins: [{ index: 3, path: '#a' }, { index: 4, path: '#b' }] };
   new Function('window', 'options', 'emit', `(${script})(options,emit)`)(host, options, emit);
   const pins = [...overlay()!.querySelectorAll<HTMLElement>('vis-pick-pin')];
-  expect(pins.map(el => el.textContent)).toEqual(['3', '3']);
+  expect(pins.map(el => el.textContent)).toEqual(['3', '4']);
   expect(pins[0]!.style.backgroundColor).toBe(pins[0]!.style.borderColor);
   expect(parseInt(pins[0]!.style.height)).toBeGreaterThan(20);
   expect([...overlay()!.querySelectorAll<HTMLElement>('vis-pick-outline')].map(el => el.style.width))
@@ -365,7 +365,7 @@ it('outlines both targets of a shared pin and accepts another pick during review
   expect(emit).toHaveBeenCalledWith(expect.objectContaining({ kind: 'selection', path: 'input#c' }));
 });
 
-it('supports Escape while adding targets to an open comment', () => {
+it('supports Escape while picking another element', () => {
   const emit = vi.fn();
   new Function('window', 'emit', `(${script})({ review: true, multiple: true }, emit)`)(host, emit);
   document.body.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));

@@ -1,14 +1,8 @@
 import { optionalNumber, optionalText, record } from './unchecked';
 
-export const styleFields = [
-  'width', 'height', 'paddingTop', 'paddingRight', 'paddingBottom', 'paddingLeft',
-  'borderWidth', 'borderColor', 'borderRadius',
-  'color', 'backgroundColor', 'fontSize', 'fontWeight',
-] as const;
-type Styles = Record<typeof styleFields[number], string>;
 type Bounds = { x: number; y: number; width: number; height: number };
-export type Selection = { label: string; path: string; rect?: Bounds; styles?: Styles; pin?: number };
-export type PagePin = { index: number; path: string; rect?: Bounds; changes?: Partial<Styles> };
+export type Selection = { label: string; path: string; rect?: Bounds; pin?: number };
+export type PagePin = { index: number; path: string; rect?: Bounds };
 export type Picker = {
   active: boolean;
   review?: boolean;
@@ -42,10 +36,6 @@ export function readSelection(input: unknown): Selection | undefined {
   const height = optionalNumber(box?.height);
   if (x != null && y != null && width != null && height != null && width >= 0 && height >= 0) {
     result.rect = { x, y, width, height };
-  }
-  const styles = record<Styles>(data?.styles);
-  if (styles && styleFields.every(key => typeof styles[key] === 'string' && styles[key].length <= 128)) {
-    result.styles = Object.fromEntries(styleFields.map(key => [key, styles[key]])) as Styles;
   }
   return result;
 }

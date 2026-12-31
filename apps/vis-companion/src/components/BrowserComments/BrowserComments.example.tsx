@@ -1,7 +1,6 @@
 import { useState } from 'react';
 import { Button } from '@/components/Button/Button';
 import { Example, Row } from '@/design/Example';
-import { readSelection } from '@/lib/browser-annotations';
 import { VisualizationPrompt } from '@/lib/visualization-prompt';
 import { BrowserComments, type BrowserComment } from './BrowserComments';
 
@@ -17,21 +16,17 @@ const saved: BrowserComment[] = [
 function Panel({ notes: first, height }: { notes: BrowserComment[]; height: string }) {
   const [notes, setNotes] = useState(first);
   const [edit, setEdit] = useState<BrowserComment | null>(null);
-  const [compact, setCompact] = useState(first.length > 0);
+  const [expanded, expand] = useState(false);
   const [hidden, hide] = useState(false);
   const [isOpen, setOpen] = useState(true);
   return (
     <div className={'flex w-full flex-col overflow-hidden border border-edge ' + height}>
       <div className="flex flex-1 items-center justify-center type-ui text-dialog-hint">
-        {!isOpen ? <Button variant="outline" onClick={() => setOpen(true)}>Show comments</Button>
-          : compact ? <Button onClick={event => {
-            const note = notes.find(note => note.id === 'start') ?? { ...saved[1], comment: '' };
-            const selected = readSelection({ ...note, styles: getComputedStyle(event.currentTarget) });
-            if (selected) setEdit({ ...note, ...selected });
-          }}>Start button</Button> : 'Page'}
+        {!isOpen ? <Button variant="outline" onClick={() => setOpen(true)}>Annotate</Button>
+          : <Button onClick={() => setEdit(notes.find(note => note.id === 'start') ?? { ...saved[1], comment: '' })}>Start button</Button>}
       </div>
       {isOpen && <BrowserComments key={edit ? 'edit' : 'list'} notes={notes} edit={edit} onEdit={setEdit} onChange={setNotes}
-        compact={compact} onResume={() => setCompact(true)} onReview={() => setCompact(false)}
+        expanded={expanded} onReview={() => expand(!expanded)}
         markersHidden={hidden} onToggleMarkers={() => hide(!hidden)}
         onClose={() => { setEdit(null); setOpen(false); }} />}
     </div>

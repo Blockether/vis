@@ -216,8 +216,8 @@ export async function checkSidebars(browser, base) {
         if (width === 320) {
           await panel.getByRole('button', { name: 'Page tools' }).click();
           assert.ok(await page.getByRole('menuitem', { name: 'Annotate' }).isDisabled());
-          await page.getByRole('menuitem', { name: 'Comments', exact: true }).click();
-          await panel.getByRole('button', { name: 'Close comments' }).click();
+          assert.equal(await page.getByRole('menuitem', { name: 'Comments', exact: true }).count(), 0);
+          await page.keyboard.press('Escape');
           await panel.getByRole('button', { name: 'Browser options' }).click();
           await page.getByRole('menuitem', { name: 'Device toolbar' }).waitFor();
           await page.keyboard.press('Escape');
@@ -299,7 +299,7 @@ async function checkAnnotations(page, panel, base, touch) {
     if (touch) await page.touchscreen.tap(x, y);
     else await page.mouse.click(x, y);
     await comment.waitFor();
-    await panel.getByRole('button', { name: 'Edit styles' }).waitFor();
+    assert.equal(await panel.getByRole('button', { name: 'Edit styles' }).count(), 0);
   };
   await frame.locator('#save').waitFor();
   if (await panel.getByRole('button', { name: 'Annotate', exact: true }).isVisible()) await click('Annotate');
@@ -311,21 +311,21 @@ async function checkAnnotations(page, panel, base, touch) {
   await comment.fill('Update button');
   await pick('h2');
   await frame.locator('vis-pick-pin').nth(1).waitFor();
-  assert.equal(await comment.inputValue(), 'Update button');
+  assert.equal(await comment.inputValue(), '');
   if (!touch) assert.ok(await comment.evaluate(node => node === document.activeElement));
-  await click('Edit styles');
-  await panel.getByLabel('Width', { exact: true }).fill('170');
-  await frame.locator('#save[style*="170px"]').waitFor();
+  await comment.fill('Update title');
   await click('Save comment');
   await pick('input');
   await comment.fill('Change hint');
   await click('Save comment');
   await frame.locator('vis-pick-pin').nth(2).waitFor();
-  assert.deepEqual(await frame.locator('vis-pick-pin').allTextContents(), ['1', '1', '2']);
+  assert.deepEqual(await frame.locator('vis-pick-pin').allTextContents(), ['1', '2', '3']);
   await pick('vis-pick-pin:first-of-type');
   assert.equal(await comment.inputValue(), 'Update button');
   await click('Cancel comment');
-  await click('Review 2 comments');
+  await click('Review 3 annotations');
+  await panel.getByText('2. News · Update title').waitFor();
+  await click('Stop annotating');
   await frame.locator('vis-pick').waitFor({ state: 'detached' });
   assert.equal(await frame.locator('#save').evaluate(node => node.style.width), '');
 }

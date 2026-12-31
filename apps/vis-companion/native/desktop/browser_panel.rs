@@ -93,34 +93,12 @@ impl Bounds {
     }
 }
 
-#[derive(serde::Deserialize, serde::Serialize, PartialEq, Eq, PartialOrd, Ord)]
-#[serde(rename_all = "camelCase")]
-pub enum StyleKey {
-    Width,
-    Height,
-    PaddingTop,
-    PaddingRight,
-    PaddingBottom,
-    PaddingLeft,
-    BorderRadius,
-    BorderWidth,
-    BorderColor,
-    Color,
-    BackgroundColor,
-    FontSize,
-    FontWeight,
-}
-
-type Styles = std::collections::BTreeMap<StyleKey, String>;
-
 #[derive(serde::Deserialize, serde::Serialize)]
 #[serde(deny_unknown_fields)]
 struct Pin {
     index: std::num::NonZeroU16,
     path: String,
     rect: Option<Bounds>,
-    #[serde(default)]
-    changes: Styles,
 }
 
 #[derive(serde::Deserialize, serde::Serialize)]
@@ -146,24 +124,13 @@ pub struct Picker {
 
 impl Picker {
     fn script(self) -> Result<String, String> {
-        if self.pins.len() > 256
-            || self
-                .pins
-                .iter()
-                .any(|pin| pin.path.chars().count() > 320 || !valid_styles(&pin.changes))
-        {
+        if self.pins.len() > 256 || self.pins.iter().any(|pin| pin.path.chars().count() > 320) {
             return Err("Invalid annotation.".into());
         }
         let options = serde_json::to_string(&self).map_err(|error| error.to_string())?;
         let install = include_str!("browser_selection.js");
         Ok(format!("({install})({options});"))
     }
-}
-
-fn valid_styles(styles: &Styles) -> bool {
-    styles
-        .values()
-        .all(|value| value.len() <= 128 && !value.chars().any(char::is_control))
 }
 
 #[derive(serde::Serialize)]
@@ -183,8 +150,6 @@ pub enum Page {
         url: String,
         #[serde(skip_serializing_if = "Option::is_none")]
         rect: Option<Bounds>,
-        #[serde(skip_serializing_if = "Option::is_none")]
-        styles: Option<Styles>,
         #[serde(skip_serializing_if = "Option::is_none")]
         pin: Option<std::num::NonZeroU16>,
     },
@@ -498,8 +463,6 @@ struct SelectionQuery {
     #[serde(default)]
     rect: String,
     #[serde(default)]
-    styles: String,
-    #[serde(default)]
     pin: String,
 }
 
@@ -533,18 +496,11 @@ fn selection(url: &Url, page: &Url) -> Option<Page> {
                 .then(|| serde_json::from_str(&query.rect))
                 .transpose()
                 .ok()?;
-            let styles = (!query.styles.is_empty())
-                .then(|| serde_json::from_str(&query.styles))
-                .transpose()
-                .ok()?;
             let pin = (!query.pin.is_empty())
                 .then(|| query.pin.parse())
                 .transpose()
                 .ok()?;
-            if label.trim().is_empty()
-                || path.trim().is_empty()
-                || !styles.as_ref().is_none_or(valid_styles)
-            {
+            if label.trim().is_empty() || path.trim().is_empty() {
                 return None;
             }
             Some(Page::Selection {
@@ -552,7 +508,6 @@ fn selection(url: &Url, page: &Url) -> Option<Page> {
                 label,
                 path,
                 rect,
-                styles,
                 pin,
             })
         }
@@ -1287,15 +1242,13 @@ mod tests {
 
     #[test]
     fn annotation_script_passes_only_typed_display_data() {
-        let options = r##"{"kind":"annotate","active":true,"review":true,"multiple":true,"pins":[{"index":1,"path":"button#save","changes":{"color":"#fff"}}]}"##;
+        let options = r##"{"kind":"annotate","active":true,"review":true,"multiple":true,"pins":[{"index":1,"path":"button#save"}]}"##;
         let Action::Annotate { picker, .. } = serde_json::from_str(options).unwrap() else {
             panic!("missing picker")
         };
         assert!(picker.multiple);
         assert!(picker.script().unwrap().contains(r#""path":"button#save""#));
-        assert!(
-            serde_json::from_str::<Action>(&options.replace("color", "backgroundImage")).is_err()
-        );
+        assert!(serde_json::from_str::<Action>(&options.replace("path", "changes")).is_err());
         assert!(serde_json::from_str::<Action>(r#"{"kind":"annotate","active":false}"#).is_ok());
     }
 
@@ -1304,12 +1257,11 @@ mod tests {
         let page = address("https://site.test/").unwrap();
         let mut pick = Url::parse("vis-pick://selection/?label=Save&path=button&pin=2").unwrap();
         pick.query_pairs_mut()
-            .append_pair("rect", r#"{"x":5,"y":1,"width":46,"height":22}"#)
-            .append_pair("styles", r#"{"paddingLeft":"12px"}"#);
+            .append_pair("rect", r#"{"x":5,"y":1,"width":46,"height":22}"#);
         let selected = selection(&pick, &page).unwrap();
         let data = serde_json::to_string(&selected).unwrap();
         assert!(data.contains(r#""pin":2"#));
-        assert!(data.contains(r#""paddingLeft":"12px""#));
+        assert!(!data.contains("styles"));
         assert!(data.contains(r#""width":46"#));
         for invalid in [
             "pin=0",

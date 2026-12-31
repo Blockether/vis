@@ -29,9 +29,9 @@ export function requestBrowserReview(base: string, sid: string, spaces: readonly
     const notes = heldCell<BrowserComment[]>(key + ':comments', []).read();
     return notes.length ? [{ key, slot: tab.id, notes }] : [];
   });
-  const matches = targets.filter(tab => describe(tab.notes) === paste.content);
+  const matches = targets.filter(tab => tab.notes.some(note => describe(note) === paste.content));
   const candidates = matches.length ? matches : targets.filter(tab =>
-    designLabel(paste.token) === 'Browser · ' + tab.notes.map(note => note.label).join(', '));
+    tab.notes.some(note => designLabel(paste.token) === 'Browser · ' + note.label));
   const target = candidates.length === 1 ? candidates[0] : undefined;
   if (!target) return false;
   heldCell<string | null>(storage + ':review-slot', null).write(target.slot);

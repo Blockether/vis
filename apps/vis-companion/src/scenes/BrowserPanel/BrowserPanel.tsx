@@ -21,13 +21,14 @@ import { proxied, proxyVisit, type PageLayout } from '@/lib/browser-proxy';
 import { useVisitState } from '@/lib/review-memory';
 import { useBrowserHistory } from '@/lib/browser-history';
 import { BrowserHistory } from '@/components/BrowserHistory/BrowserHistory';
+import { saveNote } from '@/components/BrowserComments/feedback';
 import { BrowserComments, type BrowserComment } from '@/components/BrowserComments/BrowserComments';
 import { PageSurface, type Viewport } from '@/components/PageSurface/PageSurface';
 import { BrowserRegion } from '@/components/BrowserRegion/BrowserRegion';
 import { DesktopPage, type PageEvent, type PageHandle, type Selection } from '@/components/DesktopPage/DesktopPage';
 import {
   AgentIcon, AppIcon, ArrowOutIcon, CodeIcon, CopyIcon, DeviceIcon, KeyArrowIcon, PlusIcon, RefreshIcon,
-  SelectIcon, ThinkingIcon, WebLinkIcon,
+  SelectIcon, WebLinkIcon,
 } from '@/components/Icons/Icons';
 import { Button } from '@/components/Button/Button';
 import { iconSize } from '@/lib/ui/classes';
@@ -104,14 +105,14 @@ export function BrowserPanel({ slot, active, session, scope, focused = true }: {
   const [draft, setDraft] = useState<string | null>(null);
   const [loading, setLoading] = useState(!!last);
   const [error, setError] = useState('');
-  const [picking, setPicking] = useState(false);
+  const [enabled, setPicking] = useState(false);
   const [barHidden, hideBar] = useState(false);
   const [reviewRequested, setReviewRequested] = useVisitState(session + ':review-comments', false);
   const [markersHidden, hideMarkers] = useState(false);
   const [listOpen, setListOpen] = useState(false);
-  const comments = listOpen || reviewRequested;
+  const expanded = listOpen || reviewRequested;
+  const picking = enabled || reviewRequested;
   const [edit, setEdit] = useState<BrowserComment | null>(null);
-  const [preview, setPreview] = useState<BrowserComment['changes']>();
   const [notes, setNotes] = useVisitState<BrowserComment[]>(session + ':comments', []);
   const [device, setDevice] = useVisitState<Viewport>(session + ':viewport', null);
   const [devices, showDevices] = useVisitState(session + ':devices', false);
@@ -149,6 +150,9 @@ export function BrowserPanel({ slot, active, session, scope, focused = true }: {
     function shortcut(event: KeyboardEvent) {
       if (event.key === 'Escape' && picking && !event.defaultPrevented) {
         setPicking(false);
+        setReviewRequested(false);
+        setListOpen(false);
+        setEdit(null);
         hideMarkers(false);
         return;
       }
@@ -159,9 +163,9 @@ export function BrowserPanel({ slot, active, session, scope, focused = true }: {
     }
     window.addEventListener('keydown', shortcut);
     return () => window.removeEventListener('keydown', shortcut);
-  }, [active, focused, clearing, picking]);
+  }, [active, focused, clearing, picking, setReviewRequested]);
 
-  function setComments(open: boolean) {
+  function expandNotes(open: boolean) {
     setReviewRequested(false);
     setListOpen(open);
   }
@@ -169,44 +173,43 @@ export function BrowserPanel({ slot, active, session, scope, focused = true }: {
   function annotate(enabled: boolean) {
     hideBar(false);
     setPicking(enabled);
-    setPreview(undefined);
     setShowHistory(false);
-    setComments(false);
+    expandNotes(false);
     setEdit(null);
     if (!enabled) hideMarkers(false);
   }
 
-  function selected({ label, path, rect, styles, pin, url: page = url }: Selection & { url?: string }) {
-    if (!active || !focused || (!picking && !edit && !reviewRequested) || privatePage) return;
+  function selected({ label, path, rect, pin, url: page = url }: Selection & { url?: string }) {
+    if (!active || !focused || !picking || privatePage) return;
     // The native page may have changed its route through pushState since its last load.
     if (page !== url) {
       if (!invoke || !URL.canParse(page) || new URL(page).origin !== new URL(url).origin) return;
       setHistory(previous => visit(previous, page));
     }
-    if (edit && edit.url === page) {
-      // Keep draft text and style edits while the page picker re-arms.
-      const extra = edit.extra ?? [];
-      const duplicate = pin !== undefined || [edit, ...extra].some(item => item.path === path);
-      setEdit({ ...edit, extra: duplicate ? extra : [...extra, { label, path, rect, styles }] });
+    const next = edit ? saveNote(notes, edit) : notes;
+    const saved = pin === undefined
+      ? next.find(note => note.url === page && note.path === path)
+      : next[pin - 1];
+    if (pin !== undefined && (!saved || saved.url !== page || markersHidden)) {
+      if (edit?.path === path) setEdit({ ...edit, rect });
       return;
     }
-    const saved = pin === undefined ? undefined : notes[pin - 1];
-    if (pin !== undefined && (!saved || saved.url !== page || markersHidden)) return;
+    if (next !== notes) setNotes(next);
     hideBar(false);
-    setPicking(false);
-    setEdit(saved ?? { id: randomUuid(), label, path, rect, styles, url: page, comment: '' });
-    setComments(true);
+    setPicking(true);
+    expandNotes(false);
+    setEdit(saved ? { ...saved, rect: rect ?? saved.rect } : { id: randomUuid(), label, path, rect, url: page, comment: '' });
   }
 
   const { control, frame, searchFrame, inspect, disconnect, javascript, allowJavascript, reply } = useBrowserPage(slot, native, {
     inspecting: tools || finding,
     focused: active && focused, back: history.pages[history.index - 1], forward: history.pages[history.index + 1],
-    url, proxy, loading, error, desktop: !!invoke, obstructed: picking || showHistory || comments || !!sheet || privatePage, go,
+    url, proxy, loading, error, desktop: !!invoke, obstructed: picking || showHistory || !!sheet || privatePage, go,
   });
 
-  const annotating = active && focused && ready && !sheet && !privatePage && (picking || reviewRequested || edit?.url === url);
+  const annotating = active && focused && ready && !sheet && !privatePage && picking;
   const { pins, connected } = useAnnotations({
-    enabled: annotating, native, frame, url, proxy, notes, edit, preview, hidden: markersHidden,
+    enabled: annotating, native, frame, url, proxy, notes, edit, hidden: markersHidden,
     select: selected, cancel: () => annotate(false),
   });
 
@@ -287,7 +290,7 @@ export function BrowserPanel({ slot, active, session, scope, focused = true }: {
 
   function go(destination: string, delta = 0, navigate = false) {
     if (clearing) setSheet(null);
-    if (picking || comments) annotate(false);
+    if (picking) annotate(false);
     find(false);
     notify('');
     reportInspector('');
@@ -332,18 +335,11 @@ export function BrowserPanel({ slot, active, session, scope, focused = true }: {
   }
 
   const canFill = !!invoke && ready && active && focused && url.startsWith('https://') && !error
-    && !control?.enabled && !javascript && !tools && !finding && !picking && !comments;
+    && !control?.enabled && !javascript && !tools && !finding && !picking;
 
   function menu(id: string) {
     reportInspector('');
     if (id === 'annotate') annotate(!picking);
-    if (id === 'comments') {
-      if (picking) annotate(false);
-      setShowHistory(false);
-      setEdit(null);
-      setPreview(undefined);
-      setComments(!comments);
-    }
     if (id === 'autofill' && canFill) {
       // Protect the native page before asking for a login.
       protect(true);
@@ -358,17 +354,17 @@ export function BrowserPanel({ slot, active, session, scope, focused = true }: {
       });
     }
     if (id === 'diagnostics') {
-      if (picking || comments) annotate(false);
+      if (picking) annotate(false);
       setShowHistory(false);
       showTools(!tools);
     }
     if (id === 'find') {
-      if (picking || comments) annotate(false);
+      if (picking) annotate(false);
       find(true);
     }
     if (id === 'clear') {
       find(false);
-      if (picking || comments) annotate(false);
+      if (picking) annotate(false);
       showTools(false);
     }
     if (id === 'downloads' || id === 'clear' || id === 'import') setSheet(id);
@@ -396,7 +392,7 @@ export function BrowserPanel({ slot, active, session, scope, focused = true }: {
     if (id === 'agent-control') control?.toggle();
     if (id === 'history') {
       find(false);
-      if (picking || comments) annotate(false);
+      if (picking) annotate(false);
       setShowHistory(true);
     }
     if (id === 'open') openExternalUrl(url);
@@ -425,12 +421,15 @@ export function BrowserPanel({ slot, active, session, scope, focused = true }: {
   }
 
   if (!active && !url) return null;
-  const floating = !invoke && !!url && !privateLink && (picking || !!edit);
-  const annotationUI = (comments || (picking && !barHidden)) && (
-    <BrowserComments key={edit?.id ?? (picking ? 'pick' : 'list')} notes={notes} edit={edit} onEdit={setEdit} onPreview={setPreview}
-          floating={floating} compact={picking && !comments} markersHidden={markersHidden} onToggleMarkers={() => hideMarkers(!markersHidden)}
-          onReview={() => menu('comments')} onResume={ready && !privatePage ? () => annotate(true) : undefined}
-          onChange={setNotes} onClose={() => annotate(false)} />
+  const floating = !invoke && !!url && !privateLink;
+  const annotationUI = picking && (!barHidden || edit) && (
+    <BrowserComments key={edit?.id ?? 'toolbar'} notes={notes} edit={edit} onEdit={note => {
+      setPicking(true);
+      expandNotes(false);
+      setEdit(note);
+    }} floating={floating} expanded={expanded} markersHidden={markersHidden} onToggleMarkers={() => hideMarkers(!markersHidden)}
+      onReview={() => { setPicking(true); expandNotes(!expanded); }}
+      onChange={setNotes} onClose={() => annotate(false)} />
   );
   return (
     <section data-browser-panel aria-label="Browser" hidden={!active} className="@container flex min-h-0 flex-1 flex-col hidden:hidden">
@@ -477,11 +476,7 @@ export function BrowserPanel({ slot, active, session, scope, focused = true }: {
         <Button size="icon" variant="ghost" aria-label="Annotate" title="Annotate an element or area"
           aria-pressed={picking} className="@max-sm:hidden aria-pressed:text-accent-ink" disabled={!url || privatePage} onClick={() => menu('annotate')}>
           <SelectIcon />
-        </Button>
-        <Button size="icon" variant="ghost" aria-label="Comments" title="Comments" aria-expanded={comments}
-          className="@max-sm:hidden aria-expanded:text-accent-ink" onClick={() => menu('comments')}>
-          <ThinkingIcon />
-          {notes.length > 0 && !comments && !picking && (
+          {notes.length > 0 && !picking && (
             <span className="absolute -end-(--layout-sm) -top-(--layout-xs) bg-panel-2 type-control-caption text-accent-ink">{notes.length}</span>
           )}
         </Button>
@@ -493,14 +488,13 @@ export function BrowserPanel({ slot, active, session, scope, focused = true }: {
         <DropdownMenu label="Page tools" icon={<CodeIcon />} align="end" onSelect={menu} items={[
           { id: 'new', icon: <PlusIcon />, label: 'New page' },
           { id: 'annotate', label: picking ? 'Stop annotating' : 'Annotate', icon: <SelectIcon />, disabled: !url || privatePage },
-          { id: 'comments', label: comments ? 'Hide comments' : notes.length ? `Comments (${notes.length})` : 'Comments', icon: <ThinkingIcon /> },
           ...(invoke ? [{ id: 'devtools', icon: <CodeIcon />, label: 'Open DevTools', disabled: !url || !focused || showHistory || privatePage }] : []),
           { id: 'diagnostics', icon: <AppIcon name="activity" />, label: tools ? 'Close page diagnostics' : 'Page diagnostics', disabled: !url || privatePage },
           ...(control ? [{ id: 'agent-control', icon: <AgentIcon />, label: control.enabled ? 'Stop agent control' : 'Allow agent control', disabled: privatePage && !control.enabled }] : []),
           { id: 'open', label: 'Open in browser', icon: <ArrowOutIcon />, disabled: !url },
           { id: 'copy', label: 'Copy URL', icon: <CopyIcon />, disabled: !url },
         ]} />
-        <BrowserOptions annotationBar={picking && !comments ? { hidden: barHidden, toggle: () => hideBar(value => !value) } : undefined}
+        <BrowserOptions annotationBar={picking && !edit ? { hidden: barHidden, toggle: () => hideBar(value => !value) } : undefined}
           host={host} autofill={canFill} ready={ready} zoom={zoom} changeZoom={setZoom} devices={devices} device={device}
           choose={(next, enabled) => { chooseDevice(next); showDevices(enabled); }} onSelect={menu} />
       </form>
@@ -584,7 +578,7 @@ export function BrowserPanel({ slot, active, session, scope, focused = true }: {
       </PageSurface>
       </div>
       {!floating && annotationUI}
-      {tools && url && active && focused && !showHistory && !comments && !picking && !loading &&
+      {tools && url && active && focused && !showHistory && !picking && !loading &&
         <BrowserTools key={url} inspect={inspect} onClose={() => showTools(false)} />}
       </div>
     </section>

@@ -10,8 +10,6 @@
   let timer;
   let stopped = false;
 
-  const styles = ['width', 'height', 'paddingTop', 'paddingRight', 'paddingBottom', 'paddingLeft',
-    'borderRadius', 'borderWidth', 'borderColor', 'color', 'backgroundColor', 'fontSize', 'fontWeight'];
   const { accent = 'Highlight', surface = 'Canvas', ink = 'CanvasText', font = 'monospace' } = theme;
   const overlay = document.createElement('vis-pick');
   overlay.setAttribute('aria-hidden', 'true');
@@ -53,31 +51,6 @@
     label.style.top = Math.max(4, below + label.offsetHeight <= innerHeight - 4
       ? below : box.top - label.offsetHeight - 4) + 'px';
   }
-  // Restrict previews to literal appearance values. Never set URLs or arbitrary page CSS.
-  function valid(key, value) {
-    if (typeof value !== 'string' || value.length > 128) return false;
-    if (key === 'fontWeight') return /^\d{1,4}$/.test(value) && +value > 0 && +value <= 1000;
-    if (/color$/i.test(key)) return /^(?:#[a-f\d]{3,8}|rgba?\([\d.,% /]+\)|transparent)$/i.test(value);
-    return /^(?:0|(?:\d{1,5}|\d{0,5}\.\d+)px)$/.test(value);
-  }
-  const restore = [];
-  function preview(node, changes) {
-    if (!node.hasAttribute('style')) restore.push(() => {
-      if (!node.style.length) node.removeAttribute('style');
-    });
-    for (const key of styles) {
-      const value = changes?.[key];
-      if (!valid(key, value)) continue;
-      const prop = key.replace(/[A-Z]/g, c => '-' + c.toLowerCase());
-      const saved = node.style.getPropertyValue(prop);
-      const priority = node.style.getPropertyPriority(prop);
-      node.style.setProperty(prop, value, 'important');
-      const applied = node.style.getPropertyValue(prop);
-      restore.push(() => {
-        if (node.style.getPropertyValue(prop) === applied) node.style.setProperty(prop, saved, priority);
-      });
-    }
-  }
   function lookup(path) {
     if (path.startsWith('viewport(')) return null;
     try { return document.querySelector(path); } catch { return null; }
@@ -93,7 +66,6 @@
     el.style.outline = `1px solid ${surface}`;
     el.textContent = String(pin.index);
     const node = lookup(pin.path);
-    if (node?.style && pin.changes) preview(node, pin.changes);
     return { el, outline, node, pin };
   });
   function place() {
@@ -128,7 +100,6 @@
     clearTimeout(timer);
     resize?.disconnect();
     for (const type of events) window.removeEventListener(type, handle, true);
-    for (const reset of restore.reverse()) reset();
     overlay.remove();
     if (window.__visCancelPick === stop) delete window.__visCancelPick;
   }
@@ -140,7 +111,6 @@
       return;
     }
     const query = new URLSearchParams({label: data.label, path: data.path, rect: JSON.stringify(data.rect)});
-    if (data.styles) query.set('styles', JSON.stringify(data.styles));
     if (data.pin) query.set('pin', String(data.pin));
     window.location.href = 'vis-pick://selection/?' + query;
   }
@@ -149,10 +119,6 @@
       `viewport(x=${box.left}, y=${box.top}, width=${box.width}, height=${box.height}) of ${innerWidth} × ${innerHeight}`];
     const rect = { x: Math.round(box.left), y: Math.round(box.top), width: Math.round(box.width), height: Math.round(box.height) };
     const data = { kind: 'selection', label: label.slice(0, 80), path: path.slice(-320), rect };
-    if (node) {
-      const computed = getComputedStyle(node);
-      data.styles = Object.fromEntries(styles.map(key => [key, (computed[key] || '').slice(0, 128)]));
-    }
     if (pin) data.pin = pin.index;
     send(data);
   }

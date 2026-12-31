@@ -12,30 +12,25 @@ type Options = {
   frame: RefObject<HTMLIFrameElement | null>;
   notes: BrowserComment[];
   edit: BrowserComment | null;
-  preview?: BrowserComment['changes'];
   hidden: boolean;
   select: (area: Selection) => void;
   cancel: () => void;
 };
 
-function markers(note: BrowserComment, index: number, changes = note.changes): PagePin[] {
-  return [{ index, path: note.path, rect: note.rect, changes },
-    ...(note.extra ?? []).map(({ path, rect }) => ({ index, path, rect }))];
-}
-
-export function useAnnotations({ enabled, native, frame, url, proxy, notes, edit, preview, hidden, select, cancel }: Options) {
+export function useAnnotations({ enabled, native, frame, url, proxy, notes, edit, hidden, select, cancel }: Options) {
   const [connected, setConnected] = useState(false);
   const channel = useRef<MessagePort | null>(null);
   const review = !!edit;
+  const { id, url: page, path, rect } = edit ?? {};
   const pins = useMemo(() => {
-    const saved = hidden ? [] : notes.flatMap((note, i) =>
-      note.url === url && note.id !== edit?.id ? markers(note, i + 1) : []);
-    if (edit?.url === url) {
-      const index = notes.findIndex(note => note.id === edit.id);
-      saved.push(...markers(edit, (index < 0 ? notes.length : index) + 1, preview));
+    const saved: PagePin[] = hidden ? [] : notes.flatMap((note, i) =>
+      note.url === url && note.id !== id ? [{ index: i + 1, path: note.path, rect: note.rect }] : []);
+    if (page === url && path) {
+      const index = notes.findIndex(note => note.id === id);
+      saved.push({ index: (index < 0 ? notes.length : index) + 1, path, rect });
     }
     return saved;
-  }, [notes, url, edit, preview, hidden]);
+  }, [notes, url, id, page, path, rect, hidden]);
   const options = useMemo(() => ({ active: true, review, multiple: review, pins }), [review, pins]);
   const receive = useEffectEvent((data: unknown) => {
     if (!enabled) return;

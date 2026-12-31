@@ -99,17 +99,20 @@ it('uses the active gateway route in the desktop view and hides it on tab change
   const pick = { kind: 'selection', url: 'https://site.test/updated?draft=private', label: 'Save', path: 'button#save' } as const;
   act(() => notify(pick));
   expect(screen.queryByRole('textbox', { name: 'Comment' })).toBeNull();
+  expect(screen.queryByRole('button', { name: 'Comments' })).toBeNull();
   click('Annotate');
   await waitFor(() => expect(invoke).toHaveBeenCalledWith('browser_panel_update', { panel: expect.any(Array), action: expect.objectContaining({ kind: 'annotate', active: true, pins: [] }) }));
   act(() => notify(pick));
   fireEvent.change(screen.getByRole('textbox', { name: 'Comment' }), { target: { value: 'Change the label' } });
   act(() => notify({ ...pick, path: 'img#icon', label: 'Logo' }));
-  expect(screen.getByRole('textbox', { name: 'Comment' })).toHaveValue('Change the label');
+  expect(screen.getByRole('textbox', { name: 'Comment' })).toHaveValue('');
+  expect(screen.queryByRole('button', { name: 'Edit styles' })).toBeNull();
+  fireEvent.change(screen.getByRole('textbox', { name: 'Comment' }), { target: { value: 'Resize logo' } });
   click('Save comment');
   expect(prepare).not.toHaveBeenCalled();
   await waitFor(() => expect(invoke).toHaveBeenCalledWith('browser_panel_update', {
     panel: expect.any(Array), action: expect.objectContaining({
-      kind: 'annotate', active: true, pins: [{ index: 1, path: 'button#save' }, { index: 1, path: 'img#icon' }],
+      kind: 'annotate', active: true, pins: [{ index: 1, path: 'button#save' }, { index: 2, path: 'img#icon' }],
     }),
   }));
   act(() => notify({ ...pick, path: 'button#send', label: 'Send' }));
@@ -121,9 +124,12 @@ it('uses the active gateway route in the desktop view and hides it on tab change
   click('Save comment');
   click('Add to chat');
   expect(prepare).toHaveBeenCalledWith(expect.stringContaining('button#save'), expect.stringContaining('Save'), 'Browser');
-  expect(prepare.mock.calls[0][0]).toContain('img#icon');
+  expect(prepare).toHaveBeenCalledTimes(3);
+  expect(prepare.mock.calls[0][0]).not.toContain('img#icon');
+  expect(prepare.mock.calls[1][0]).toContain('img#icon');
+  expect(prepare.mock.calls[1][0]).toContain('Resize logo');
   expect(prepare.mock.calls[0][0]).toContain('Rename it');
-  expect(prepare.mock.calls[0][0]).toContain('Move this');
+  expect(prepare.mock.calls[2][0]).toContain('Move this');
   expect(prepare.mock.calls[0][0]).not.toContain('Change the label');
   expect(prepare.mock.calls[0][0]).toContain('https://site.test/updated');
   expect(prepare.mock.calls[0][0]).not.toContain('draft=private');
