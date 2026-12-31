@@ -28,20 +28,42 @@ try {
 }
 ```
 
+Live text from the microphone, here with `useAudioStream` of `expo-audio`:
+
+```ts
+const dictation = await Speech.dictate({
+  language: 'pl',
+  onUpdate: ({ text, preview, ended }) => {
+    show(text, preview);
+    if (ended) stop();
+  },
+});
+// For each buffer of the microphone: mono, 16 kHz, float32.
+dictation.feed(buffer.data);
+// In stop(), after the microphone:
+const { text, words } = await dictation.finish();
+```
+
 | Call | Effect |
 | --- | --- |
 | `status()` | `ready` when all model files are on the device, else `missing`. |
 | `download({ onProgress, signal })` | Downloads the models from Hugging Face and checks them. Finished files stay for the next try. |
 | `transcribe(uri, { language, mode, onProgress })` | Reads a 16 kHz WAV file, PCM16 or float32. The first call also loads the models. |
+| `dictate({ language, mode, silence, onUpdate })` | Opens a dictation with `feed(audio)`, `finish()` and `cancel()`. The first call also loads the models. |
 | `cancel()` | Stops `transcribe`. The current part of up to 20 s can finish first. |
 | `unload()` | Releases the memory. Call it when the app goes to the background or gets a memory warning. |
 | `remove()` | Deletes the models. |
 
-One transcription runs at a time. A second call throws `busy`.
+One transcription or dictation runs at a time. A second call throws `busy`.
 `language` is `auto` by default. Set it when you know it, above all for short replies.
 `mode` is `verbatim` by default. `clean` removes fillers and corrects technical terms.
 
-`expo-audio` records the correct format. See [the example](example/App.tsx).
+In a dictation, `preview` is the phrase that is spoken now, and it can change. A pause ends the phrase: the engine
+reads it again as a whole and moves it to `text`, which stays. After `silence` seconds without speech, 1.5 by default,
+`ended` is true. That never happens before the first words. `silence: 0` listens until you call `finish()`.
+An error of the engine also sets `ended`, and `finish()` throws it.
+
+`expo-audio` gives the correct format. See [the example](example/App.tsx).
 
 Show `LICENSE` and `THIRD_PARTY_NOTICES.txt` in your app. The package adds both to the app resources.
 

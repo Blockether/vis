@@ -4,6 +4,7 @@ import VisTranscribe
 import os
 
 private let progressEvent = "onProgress"
+private let dictationEvent = "onDictation"
 
 /// Each function that returns a string returns one JSON reply of the engine. `src/engine.ts` has its type.
 public final class VisSpeechModule: Module {
@@ -11,10 +12,12 @@ public final class VisSpeechModule: Module {
   private let queue = DispatchQueue(label: "com.blockether.vis.speech", qos: .userInitiated)
   private var engine: OpaquePointer?
   private let cancelled = OSAllocatedUnfairLock(initialState: false)
+  /// Audio of the microphone that the engine does not have yet. A busy engine then takes all of it at once.
+  private let waiting = OSAllocatedUnfairLock(initialState: Data())
 
   public func definition() -> ModuleDefinition {
     Name("VisSpeech")
-    Events(progressEvent)
+    Events(progressEvent, dictationEvent)
 
     AsyncFunction("status") { () -> String in
       take(vis_transcribe_status(try self.models().path))
@@ -44,10 +47,7 @@ public final class VisSpeechModule: Module {
     AsyncFunction("transcribe") { (recording: URL, language: String, mode: String) -> String in
       // JavaScript sends a cancel only during a call, so the flag always belongs to this one.
       defer { self.cancelled.withLock { $0 = false } }
-      if self.engine == nil {
-        let reply = take(vis_transcribe_open(try self.models().path, &self.engine))
-        if self.engine == nil { return reply }
-      }
+      if let failure = try self.open() { return failure }
       let context = Unmanaged.passUnretained(self).toOpaque()
       return take(vis_transcribe_wav(self.engine, recording.path, language, mode, { context, percent in
         guard let context else { return }
@@ -59,6 +59,30 @@ public final class VisSpeechModule: Module {
       self.cancelled.withLock { $0 = true }
     }
 
+    AsyncFunction("startDictation") { (language: String, mode: String, silence: UInt32) -> String in
+      if let failure = try self.open() { return failure }
+      self.waiting.withLock { $0.removeAll() }
+      return take(vis_transcribe_live_start(self.engine, language, mode, silence))
+    }.runOnQueue(queue)
+
+    Function("feedDictation") { (audio: ArrayBuffer) in
+      let audio = audio.withUnsafeBytes { Data($0) }
+      self.waiting.withLock { $0.append(audio) }
+      self.queue.async {
+        if let reply = self.feed() { self.sendEvent(dictationEvent, ["reply": reply]) }
+      }
+    }
+
+    AsyncFunction("finishDictation") { () -> String in
+      _ = self.feed()
+      return take(vis_transcribe_live_finish(self.engine))
+    }.runOnQueue(queue)
+
+    AsyncFunction("cancelDictation") {
+      self.waiting.withLock { $0.removeAll() }
+      vis_transcribe_live_cancel(self.engine)
+    }.runOnQueue(queue)
+
     AsyncFunction("unload") {
       self.close()
     }.runOnQueue(queue)
@@ -67,6 +91,25 @@ public final class VisSpeechModule: Module {
       self.cancelled.withLock { $0 = true }
       self.queue.async { self.close() }
     }
+  }
+
+  /// Opens the models when they are closed. Returns the reply of a failure.
+  private func open() throws -> String? {
+    if engine != nil { return nil }
+    let reply = take(vis_transcribe_open(try models().path, &engine))
+    return engine == nil ? reply : nil
+  }
+
+  /// Gives the engine the audio that waits. Returns nil when there is none.
+  private func feed() -> String? {
+    let audio = waiting.withLock { waiting in
+      defer { waiting = Data() }
+      return waiting
+    }
+    let samples = [Float](unsafeUninitializedCapacity: audio.count / MemoryLayout<Float>.stride) { buffer, count in
+      count = audio.copyBytes(to: buffer) / MemoryLayout<Float>.stride
+    }
+    return samples.isEmpty ? nil : take(vis_transcribe_live_feed(engine, samples, samples.count))
   }
 
   /// Runs on the queue, between the parts of a recording.
