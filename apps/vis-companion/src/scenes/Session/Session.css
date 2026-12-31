@@ -21,6 +21,11 @@
   }
 }
 
+/* The attachment and voice buttons share a row. Leave a full target between centres. */
+@utility voice-actions {
+  --layout-icon-gap: max(var(--layout-xl), calc(var(--layout-touch-target) - var(--icon-action)));
+}
+
 @utility pb-layout-bottom-extra { padding-bottom: calc(var(--safe-bottom, env(safe-area-inset-bottom)) + var(--layout-sm)); }
 
 /* On a phone a band of the footer reaches both edges, and its text keeps the line of the transcript. */

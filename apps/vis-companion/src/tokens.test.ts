@@ -174,7 +174,9 @@ it('gives the icon controls of every bar one size and one gap', () => {
   expect(css).toContain('--layout-icon-gap: var(--action-gap);');
   // User report: the left icons of the preview bar stood further apart than the right ones.
   const ownGap = css.split('@utility ').slice(1).filter((rule) => rule.includes('--layout-icon-gap:')).map((rule) => rule.split(' ')[0]);
-  expect(ownGap).toEqual(['crop-tools']);
+  expect(ownGap).toEqual(['crop-tools', 'voice-actions']);
+  const voice = css.split('@utility voice-actions {')[1].split('}')[0];
+  expect(voice).toContain('max(var(--layout-xl), calc(var(--layout-touch-target) - var(--icon-action)))');
 });
 
 // Wrappers keep the slot of the control they render. Check the marker used by their own rule.

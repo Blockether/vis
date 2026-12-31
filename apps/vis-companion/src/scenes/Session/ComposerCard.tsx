@@ -71,8 +71,7 @@ function ComposerActions({ model }: { model: SessionViewModel }) {
     <>
       {/* No control carries a box of its own: one gap spaces both groups. */}
       <ConversationComposerActions>
-        {/* +, microphone and live voice carry no box of their own: the gap spaces them. */}
-        <div className="flex items-center icon-row">
+        <div className={`flex items-center icon-row ${inVoice ? 'voice-actions' : ''}`}>
           <ComposerAttachmentPicker
             key={model.conversation.draftMessageId}
             accept={attachmentIntake.accept}
