@@ -61,6 +61,11 @@ mod image_fit;
     feature = "identity-bootstrap",
     any(target_os = "macos", target_os = "linux")
 ))]
+mod local_agent;
+#[cfg(all(
+    feature = "identity-bootstrap",
+    any(target_os = "macos", target_os = "linux")
+))]
 mod local_operator;
 mod log_retention;
 #[cfg(unix)]

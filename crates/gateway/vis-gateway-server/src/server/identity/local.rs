@@ -280,6 +280,7 @@ pub(crate) fn verified(options: &Options) -> io::Result<Option<Verified>> {
 
 pub(crate) fn run(
     site: Owner<'_>,
+    device: Option<crate::local_agent::Device>,
     verified: Verified,
     options: Options,
     pairing: bool,
@@ -302,9 +303,20 @@ pub(crate) fn run(
         .to_owned();
     scoped(site, root, verified, authority(address), pairing, |lease| {
         let _guard = PortalGuard;
+        let _entered = runtime.enter();
+        let native =
+            device.and_then(
+                |device| match crate::local_agent::Listener::bind(&lease.root) {
+                    Ok(socket) => Some((socket, device)),
+                    Err(_) => {
+                        eprintln!("LOCAL CLI endpoint unavailable.");
+                        None
+                    }
+                },
+            );
         super::install(Box::new(lease));
         runtime
-            .block_on(crate::server::serve(options))
+            .block_on(crate::server::serve_with_agent(options, native))
             .map_err(|_| "LOCAL gateway failed")
     })
 }

@@ -1,5 +1,5 @@
 //! Commands that manage an MCP server through the selected gateway.
-use super::{Endpoint, SLOW, attached, escaped, wire};
+use super::{Endpoint, SLOW, attached, escaped, legacy_attached, require_legacy, wire};
 use crate::argument;
 use hyper::{Method, body::Bytes};
 use serde::{
@@ -76,8 +76,22 @@ impl std::fmt::Display for Scope {
 
 pub(super) fn execute(globals: &Globals, command: Mcp, args: &Arguments) -> io::Result<Output> {
     let action_name = match command {
-        Mcp::Serve => return serve::run(globals, args),
-        Mcp::AddFromClaudeDesktop => return desktop::run(globals, args),
+        Mcp::Serve => {
+            require_legacy(
+                globals,
+                args,
+                "MCP stdio serving is unavailable for LOCAL CLI.",
+            )?;
+            return serve::run(globals, args);
+        }
+        Mcp::AddFromClaudeDesktop => {
+            require_legacy(
+                globals,
+                args,
+                "MCP desktop import is unavailable for LOCAL CLI.",
+            )?;
+            return desktop::run(globals, args);
+        }
         Mcp::Manage(op) => return manage(globals, op, args),
         Mcp::Act(action_name) => action_name,
     };
@@ -137,7 +151,13 @@ fn manage(globals: &Globals, op: McpServers, args: &Arguments) -> io::Result<Out
     if let Some(db) = parsed.get(Name::Db) {
         resolved.give(Name::Db, Some(db.into()));
     }
+    let local = Endpoint::local(globals, &resolved)?;
     let (scope, target) = target(&parsed, op)?;
+    if local.is_some() && matches!(scope, Scope::Local | Scope::Project) {
+        return Err(argument(
+            "Use --scope user or session for MCP over LOCAL CLI.",
+        ));
+    }
     let query = target.map_or_else(String::new, |id| {
         format!("?scope={}&target_id={}", scope.owner().wire(), escaped(id))
     });
@@ -161,15 +181,17 @@ fn manage(globals: &Globals, op: McpServers, args: &Arguments) -> io::Result<Out
         McpServers::Add | McpServers::AddJson | McpServers::Remove
     ) {
         let explicit = parsed.get(Name::Scope).is_some();
-        if let Some(output) = file_scope(
-            globals,
-            &resolved,
-            op,
-            scope,
-            explicit,
-            name,
-            server.as_ref(),
-        )? {
+        if local.is_none()
+            && let Some(output) = file_scope(
+                globals,
+                &resolved,
+                op,
+                scope,
+                explicit,
+                name,
+                server.as_ref(),
+            )?
+        {
             return Ok(output);
         }
     } else if matches!(scope, Scope::Local | Scope::Project) {
@@ -177,7 +199,10 @@ fn manage(globals: &Globals, op: McpServers, args: &Arguments) -> io::Result<Out
             "List and get show the servers of the gateway. Select --scope user or session.",
         ));
     }
-    let endpoint = attached(globals, &resolved)?;
+    let endpoint = match local {
+        Some(endpoint) => endpoint,
+        None => legacy_attached(globals, &resolved)?,
+    };
     let inventory = || -> io::Result<Vec<McpServerRow>> {
         let Inventory { servers } = endpoint.get(&list_path)?;
         Ok(servers)

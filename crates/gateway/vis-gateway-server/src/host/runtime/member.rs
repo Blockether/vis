@@ -868,6 +868,40 @@ mod tests {
         assert_eq!(out, "inside\nnative\nno\nno\nno\nno\nno\nno\ndone\n");
     }
 
+    #[cfg(target_os = "macos")]
+    #[test]
+    #[ignore = "needs the pinned jail release resources"]
+    fn member_shell_cannot_connect_to_local_agent() {
+        use std::os::unix::net::UnixListener;
+        let area = Area::new("member-agent");
+        let dir = Area(PathBuf::from(format!(
+            "/tmp/vis-agent-probe-{}",
+            std::process::id()
+        )));
+        fs::create_dir(&dir.0).unwrap();
+        let path = dir.at("cli.sock");
+        let socket = UnixListener::bind(&path).unwrap();
+        socket.set_nonblocking(true).unwrap();
+        let command = format!("/usr/bin/nc -w 1 -U {} </dev/null", path.display());
+        assert!(
+            std::process::Command::new("/bin/sh")
+                .args(["-c", &command])
+                .status()
+                .unwrap()
+                .success()
+        );
+        socket.accept().unwrap();
+        let script = format!("if {command}; then echo connected; else echo refused; fi");
+        assert_eq!(
+            jailed(&area, &area.policy().unwrap(), &script).trim(),
+            "refused"
+        );
+        assert_eq!(
+            socket.accept().unwrap_err().kind(),
+            io::ErrorKind::WouldBlock
+        );
+    }
+
     #[test]
     #[cfg(any(target_os = "macos", target_os = "linux"))]
     #[ignore = "needs the pinned jail release resources"]

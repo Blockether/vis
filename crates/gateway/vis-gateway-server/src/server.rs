@@ -829,7 +829,26 @@ fn release_recovery_memory() {
     unsafe { malloc_zone_pressure_relief(std::ptr::null_mut(), 0) };
 }
 
-pub(crate) async fn serve(mut options: Options) -> io::Result<()> {
+pub(crate) async fn serve(options: Options) -> io::Result<()> {
+    serve_with_agent(
+        options,
+        #[cfg(all(
+            feature = "identity-bootstrap",
+            any(target_os = "macos", target_os = "linux")
+        ))]
+        None,
+    )
+    .await
+}
+
+pub(crate) async fn serve_with_agent(
+    mut options: Options,
+    #[cfg(all(
+        feature = "identity-bootstrap",
+        any(target_os = "macos", target_os = "linux")
+    ))]
+    mut native: Option<(crate::local_agent::Listener, crate::local_agent::Device)>,
+) -> io::Result<()> {
     #[cfg(all(
         feature = "identity-bootstrap",
         any(target_os = "macos", target_os = "linux")
@@ -1055,6 +1074,11 @@ pub(crate) async fn serve(mut options: Options) -> io::Result<()> {
     }
     let mut tasks = JoinSet::new();
     let (stop, _) = watch::channel(false);
+    #[cfg(all(
+        feature = "identity-bootstrap",
+        any(target_os = "macos", target_os = "linux")
+    ))]
+    let mut agent_tasks = JoinSet::new();
     let mut event_tasks = JoinSet::new();
     event_tasks.spawn(watch_stalls());
     #[cfg(debug_assertions)]
@@ -1081,6 +1105,9 @@ pub(crate) async fn serve(mut options: Options) -> io::Result<()> {
                         ))]
                         if let (Some(opening), Some(ingress)) = (opening.take(), &identity_ingress) {
                             identity::attach(opening, &startup_store, vec![ingress.origin()], &gateway).await?;
+                            if let Some((listener, device)) = native.take() {
+                                agent_tasks.spawn(agent::serve(listener, device, address, gateway.clone(), requested.clone(), voice.clone()));
+                            }
                             let _ = writeln!(io::stdout().lock(), "vis-agent gateway (VIS-FED development) listening on {}", ingress.origin());
                         }
                         let abandoned = startup_store.recover_turns(false).await.map_err(|error| io::Error::other(format!("Cannot reconcile abandoned turns: {error:?}")))?;
@@ -1196,6 +1223,11 @@ pub(crate) async fn serve(mut options: Options) -> io::Result<()> {
         }
     }
     drop(listeners);
+    #[cfg(all(
+        feature = "identity-bootstrap",
+        any(target_os = "macos", target_os = "linux")
+    ))]
+    agent_tasks.shutdown().await;
     // A request that waits for the login shell must not hold the exit until its limit. The
     // turns close first: none may start without the values of the shell.
     gateway.services().turns.close();
@@ -1329,6 +1361,7 @@ fn identity_policy(address: SocketAddr) -> io::Result<ingress::Policy> {
 ))]
 struct IdentityConnection {
     policy: ingress::Policy,
+    native: Option<identity::Login>,
     finish: std::sync::atomic::AtomicBool,
 }
 
@@ -1346,6 +1379,7 @@ impl IdentityConnection {
     fn open(socket: &TcpStream) -> io::Result<Self> {
         Ok(Self {
             policy: identity_policy(socket.local_addr()?)?,
+            native: None,
             finish: std::sync::atomic::AtomicBool::new(false),
         })
     }
@@ -1453,6 +1487,11 @@ fn ambiguous_credentials(headers: &hyper::HeaderMap) -> bool {
     })
 }
 
+#[cfg(all(
+    feature = "identity-bootstrap",
+    any(target_os = "macos", target_os = "linux")
+))]
+mod agent;
 #[cfg(all(
     feature = "identity-bootstrap",
     any(target_os = "macos", target_os = "linux")
@@ -1574,10 +1613,16 @@ async fn admit(
             .await
             .map_or_else(identity_login_required, into_http));
         }
-        ingress::Entry::Unauthorized => return Err(identity_login_required()),
+        ingress::Entry::Unauthorized if http.native.is_none() => {
+            return Err(identity_login_required());
+        }
         ingress::Entry::Health => None,
-        ingress::Entry::Data => {
-            let Some(sent) = identity::Login::read(raw.headers()) else {
+        ingress::Entry::Data | ingress::Entry::Unauthorized => {
+            let Some(sent) = http
+                .native
+                .clone()
+                .or_else(|| identity::Login::read(raw.headers()))
+            else {
                 return Err(identity_login_required());
             };
             let Some(entrant) = sent.checked().await else {

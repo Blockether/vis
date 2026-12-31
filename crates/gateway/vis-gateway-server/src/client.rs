@@ -32,6 +32,11 @@ use vis_contract::{
 };
 use vis_tools::worker::host::exit;
 
+#[cfg(all(
+    feature = "identity-bootstrap",
+    any(target_os = "macos", target_os = "linux")
+))]
+mod local;
 mod media;
 mod peer;
 
@@ -155,7 +160,17 @@ pub(crate) struct Client {
     pub(crate) temp: Option<PathBuf>,
 }
 
+enum Transport {
+    Tcp,
+    #[cfg(all(
+        feature = "identity-bootstrap",
+        any(target_os = "macos", target_os = "linux")
+    ))]
+    Local(PathBuf),
+}
+
 struct Endpoint {
+    transport: Transport,
     authority: String,
     prefix: String,
     token: Option<String>,
@@ -173,6 +188,39 @@ struct NewClient {
 }
 
 impl Endpoint {
+    fn local(globals: &Globals, args: &Arguments) -> io::Result<Option<Self>> {
+        #[cfg(all(
+            feature = "identity-bootstrap",
+            any(target_os = "macos", target_os = "linux")
+        ))]
+        if let Some(root) = local::root()? {
+            local::validate(globals, args)?;
+            return Ok(Some(Self::local_agent(root)));
+        }
+        let _ = (globals, args);
+        Ok(None)
+    }
+
+    #[cfg(all(
+        feature = "identity-bootstrap",
+        any(target_os = "macos", target_os = "linux")
+    ))]
+    fn local_agent(root: &Path) -> Self {
+        Self {
+            transport: Transport::Local(root.to_owned()),
+            authority: "localhost".into(),
+            prefix: String::new(),
+            token: None,
+            local_pid: None,
+            lifecycle_min: None,
+            lease: None,
+        }
+    }
+
+    fn is_local_agent(&self) -> bool {
+        !matches!(self.transport, Transport::Tcp)
+    }
+
     /// The error of a gateway that does not accept the connection, as Vis words it.
     fn unanswered(&self, error: &io::Error) -> io::Error {
         io::Error::new(
@@ -230,6 +278,7 @@ impl Endpoint {
             format!("{}:{}", authority.host(), vis_gateway_core::DEFAULT_PORT)
         };
         Ok(Some(Self {
+            transport: Transport::Tcp,
             authority,
             prefix: uri.path().trim_end_matches('/').into(),
             token: globals
@@ -390,13 +439,44 @@ impl Endpoint {
         hyper::Response<hyper::body::Incoming>,
         tokio::task::JoinHandle<Result<(), hyper::Error>>,
     )> {
-        let socket = tokio::net::TcpStream::connect(&self.authority)
-            .await
-            .map_err(|error| self.unanswered(&error))?;
-        let (mut client, connection) = hyper::client::conn::http1::handshake(TokioIo::new(socket))
-            .await
-            .map_err(io::Error::other)?;
-        let driver = tokio::spawn(connection);
+        let request = self.http_request(method, path, body, accept)?;
+        match &self.transport {
+            Transport::Tcp => {
+                let socket = tokio::net::TcpStream::connect(&self.authority)
+                    .await
+                    .map_err(|error| self.unanswered(&error))?;
+                send_http(socket, request).await
+            }
+            #[cfg(all(
+                feature = "identity-bootstrap",
+                any(target_os = "macos", target_os = "linux")
+            ))]
+            Transport::Local(root) => {
+                let socket = crate::local_agent::connect(root).await.map_err(|error| {
+                    io::Error::new(error.kind(), "Cannot connect to a verified LOCAL gateway. Check that it is running and unlocked.")
+                })?;
+                send_http(socket, request).await
+            }
+        }
+    }
+
+    fn http_request(
+        &self,
+        method: Method,
+        path: &str,
+        body: Option<(&str, Bytes)>,
+        accept: &str,
+    ) -> io::Result<Request<Full<Bytes>>> {
+        if self.is_local_agent() {
+            let route = path.split('?').next().unwrap_or_default();
+            if !route.starts_with("/v1/")
+                || matches!(route, "/v1/clients" | "/v1/identity")
+                || route.starts_with("/v1/clients/")
+                || route.starts_with("/v1/identity/")
+            {
+                return Err(argument("This route is unavailable through LOCAL CLI."));
+            }
+        }
         let target = format!("{}{path}", self.prefix);
         let min = if matches!(
             (&method, path),
@@ -417,16 +497,18 @@ impl Endpoint {
             .header(Header::MinGateway.name(), min)
             .header(Header::ClientName.name(), "vis")
             .header(Header::ClientVersion.name(), release_version());
-        if let Some(pid) = self.local_pid.map(|_| process::id()) {
-            builder = builder.header(Header::ClientPid.name(), pid);
-        }
-        if let Some(id) = self.lease.as_ref() {
-            builder = builder.header(Header::ClientId.name(), id);
-        }
-        if let Some(token) = self.token.as_ref() {
-            builder = builder
-                .header(Header::Authorization.name(), format!("Bearer {token}"))
-                .header(Header::GatewaySecret.name(), token);
+        if !self.is_local_agent() {
+            if let Some(pid) = self.local_pid.map(|_| process::id()) {
+                builder = builder.header(Header::ClientPid.name(), pid);
+            }
+            if let Some(id) = self.lease.as_ref() {
+                builder = builder.header(Header::ClientId.name(), id);
+            }
+            if let Some(token) = self.token.as_ref() {
+                builder = builder
+                    .header(Header::Authorization.name(), format!("Bearer {token}"))
+                    .header(Header::GatewaySecret.name(), token);
+            }
         }
         let bytes = if let Some((media, bytes)) = body {
             builder = builder.header(Header::ContentType.name(), media);
@@ -434,15 +516,31 @@ impl Endpoint {
         } else {
             Bytes::new()
         };
-        let request = builder
+        builder
             .body(Full::new(bytes))
-            .map_err(|_| argument("Invalid gateway request"))?;
-        let response = client
-            .send_request(request)
-            .await
-            .map_err(io::Error::other)?;
-        Ok((response, driver))
+            .map_err(|_| argument("Invalid gateway request"))
     }
+}
+
+async fn send_http<S>(
+    socket: S,
+    request: Request<Full<Bytes>>,
+) -> io::Result<(
+    hyper::Response<hyper::body::Incoming>,
+    tokio::task::JoinHandle<Result<(), hyper::Error>>,
+)>
+where
+    S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Send + Unpin + 'static,
+{
+    let (mut client, connection) = hyper::client::conn::http1::handshake(TokioIo::new(socket))
+        .await
+        .map_err(io::Error::other)?;
+    let driver = tokio::spawn(connection);
+    let response = client
+        .send_request(request)
+        .await
+        .map_err(io::Error::other)?;
+    Ok((response, driver))
 }
 
 struct Target<'a> {
@@ -497,6 +595,7 @@ impl<'a> Target<'a> {
             "127.0.0.1"
         };
         let mut endpoint = Endpoint {
+            transport: Transport::Tcp,
             authority: format!("{host}:{port}"),
             prefix: String::new(),
             token: Some(secret),
@@ -798,14 +897,7 @@ fn with_child(
 
 impl GatewayClient for Client {
     fn execute(&mut self, globals: &Globals, command: GatewayCommand, args: Arguments) -> Output {
-        let result = execute(globals, command, &args, self.temp.as_deref());
-        match result {
-            Ok(out) => out,
-            Err(err) if command == GatewayCommand::Stop && args.flag(Name::IfIdle) => {
-                Output::stdout(format!("gateway status is unknown - left alone: {err}\n"))
-            }
-            Err(err) => Output::user_error(err),
-        }
+        execute(globals, command, &args, self.temp.as_deref()).unwrap_or_else(Output::user_error)
     }
 }
 
@@ -823,6 +915,13 @@ mod table;
 const STORE_WAIT: Duration = Duration::from_secs(60);
 
 fn attached(globals: &Globals, args: &Arguments) -> io::Result<Endpoint> {
+    if let Some(endpoint) = Endpoint::local(globals, args)? {
+        return Ok(endpoint);
+    }
+    legacy_attached(globals, args)
+}
+
+fn legacy_attached(globals: &Globals, args: &Arguments) -> io::Result<Endpoint> {
     if let Some(endpoint) = Endpoint::remote(globals)? {
         endpoint.health()?;
         endpoint.await_ready(STORE_WAIT)?;
@@ -838,8 +937,17 @@ pub(crate) fn session_ids() -> io::Result<Vec<(String, String)>> {
     history::session_ids()
 }
 
+fn require_legacy(globals: &Globals, args: &Arguments, message: &str) -> io::Result<()> {
+    if Endpoint::local(globals, args)?.is_some() {
+        return Err(argument(message));
+    }
+    Ok(())
+}
+
 pub(crate) fn doctor_command(globals: &Globals, args: &Arguments) -> Output {
-    launch::doctor(globals, args).unwrap_or_else(Output::user_error)
+    require_legacy(globals, args, "Doctor is unavailable for LOCAL CLI.")
+        .and_then(|()| launch::doctor(globals, args))
+        .unwrap_or_else(Output::user_error)
 }
 
 pub(crate) fn print_command(globals: &Globals, args: &Arguments) -> Output {
@@ -859,6 +967,9 @@ pub(crate) fn projects_command(globals: &Globals, command: Projects, args: &Argu
 }
 
 fn inference_endpoint(globals: &Globals, args: &Arguments) -> io::Result<Endpoint> {
+    if let Some(endpoint) = Endpoint::local(globals, args)? {
+        return Ok(endpoint);
+    }
     match Endpoint::remote(globals)? {
         Some(remote) => Ok(remote),
         None => Ok(Target::new(&Options::new(globals, args)?)?
@@ -869,6 +980,9 @@ fn inference_endpoint(globals: &Globals, args: &Arguments) -> io::Result<Endpoin
 
 /// The remote gateway, or the local one after a start.
 fn live_endpoint(globals: &Globals, args: &Arguments) -> io::Result<Endpoint> {
+    if let Some(endpoint) = Endpoint::local(globals, args)? {
+        return Ok(endpoint);
+    }
     if let Some(remote) = Endpoint::remote(globals)? {
         remote.health()?;
         return Ok(remote);
@@ -905,10 +1019,15 @@ fn execute(
                 feature = "identity-bootstrap",
                 any(target_os = "macos", target_os = "linux")
             ))]
-            if let Some(output) =
-                crate::local_operator::dispatch(crate::local_operator::Action::Pair, globals, args)
-            {
-                return Ok(output);
+            if let Some(root) = local::root()? {
+                local::reject_remote(globals)?;
+                return crate::local_operator::run(
+                    Some(root),
+                    crate::local_operator::Action::Pair,
+                    globals,
+                    args,
+                )
+                .ok_or_else(|| io::Error::other("The protected LOCAL grant is unavailable."));
             }
             if args.flag(Name::Exchange) {
                 return Err(argument(
@@ -917,11 +1036,35 @@ fn execute(
             }
             launch::pair(globals, args)
         }
-        GatewayCommand::Web => launch::web(globals, args),
+        GatewayCommand::Web => {
+            require_legacy(
+                globals,
+                args,
+                "Use the paired browser to open the LOCAL gateway.",
+            )?;
+            launch::web(globals, args)
+        }
         GatewayCommand::Status => status_command(globals, args),
         GatewayCommand::Stop => stop_command(globals, args),
         GatewayCommand::Desktop => desktop(globals, args, temp),
     }
+}
+
+#[cfg(all(
+    test,
+    debug_assertions,
+    feature = "identity-bootstrap",
+    any(target_os = "macos", target_os = "linux")
+))]
+#[test]
+fn local_agent_status_process() {
+    if std::env::var_os("VIS_TEST_LOCAL_STATUS_PROCESS").is_none() {
+        return;
+    }
+    let root = std::env::current_dir().unwrap().into_boxed_path();
+    local::FIXTURE.with(|slot| slot.set(Some(Box::leak(root))));
+    assert!(local::root().unwrap().is_some());
+    crate::main_with(["gateway", "status"].map(str::to_owned).into()).unwrap();
 }
 
 fn status_command(globals: &Globals, args: &Arguments) -> io::Result<Output> {
@@ -935,6 +1078,9 @@ fn status_command(globals: &Globals, args: &Arguments) -> io::Result<Output> {
                 .map_err(|_| io::Error::other("Native status refused."));
         }
         return Err(io::Error::other("Native status unavailable."));
+    }
+    if let Some(endpoint) = Endpoint::local(globals, args)? {
+        return Ok(Output::stdout(endpoint.status()?.report_local_identity()));
     }
     if let Some(endpoint) = Endpoint::remote(globals)? {
         endpoint.health()?;
@@ -953,6 +1099,26 @@ fn status_command(globals: &Globals, args: &Arguments) -> io::Result<Output> {
 
 fn stop_command(globals: &Globals, args: &Arguments) -> io::Result<Output> {
     let if_idle = args.flag(Name::IfIdle);
+    if Endpoint::local(globals, args)?.is_some() {
+        return if if_idle {
+            Ok(Output::stdout(
+                "The LOCAL gateway is user-owned - left alone.\n",
+            ))
+        } else {
+            Err(argument(
+                "Stop the LOCAL gateway from its foreground terminal.",
+            ))
+        };
+    }
+    match stop_legacy(globals, args, if_idle) {
+        Err(error) if if_idle => Ok(Output::stdout(format!(
+            "gateway status is unknown - left alone: {error}\n"
+        ))),
+        result => result,
+    }
+}
+
+fn stop_legacy(globals: &Globals, args: &Arguments, if_idle: bool) -> io::Result<Output> {
     if globals.gateway.is_some() || Var::GatewayUrl.text().is_some() {
         return Ok(if if_idle {
             Output::stdout("gateway is a --gateway target on another machine - left alone\n")
@@ -975,6 +1141,11 @@ fn stop_command(globals: &Globals, args: &Arguments) -> io::Result<Output> {
 
 /// Run the desktop app with a gateway.
 fn desktop(globals: &Globals, args: &Arguments, temp: Option<&Path>) -> io::Result<Output> {
+    require_legacy(
+        globals,
+        args,
+        "Desktop launching is unavailable for LOCAL CLI.",
+    )?;
     let remote = Endpoint::remote(globals)?;
     let argv = args.raw.trim_ascii_separator();
     if argv.is_empty() {
@@ -1022,6 +1193,86 @@ mod tests {
         assert_eq!(handshake["min_gateway"]["const"], PROTOCOL);
     }
 
+    #[cfg(all(
+        feature = "identity-bootstrap",
+        any(target_os = "macos", target_os = "linux")
+    ))]
+    #[test]
+    fn local_requests_keep_origin_form_and_carry_no_legacy_credentials() {
+        let endpoint = Endpoint::local_agent(Path::new("/protected"));
+        let request = endpoint
+            .http_request(
+                Method::GET,
+                "/v1/sessions?limit=1",
+                None,
+                "application/json",
+            )
+            .unwrap();
+        assert_eq!(
+            request.uri().path_and_query().unwrap().as_str(),
+            "/v1/sessions?limit=1"
+        );
+        assert_eq!(request.headers()[Header::Host.name()], "localhost");
+        for header in [Header::Protocol, Header::MinGateway] {
+            assert_eq!(
+                request.headers()[header.name()].to_str().unwrap(),
+                PROTOCOL.to_string()
+            );
+        }
+        for header in [
+            Header::Authorization,
+            Header::GatewaySecret,
+            Header::ClientId,
+            Header::ClientPid,
+        ] {
+            assert!(!request.headers().contains_key(header.name()));
+        }
+        for path in ["/healthz", "http://localhost/v1/sessions", "/v1/clients"] {
+            assert!(
+                endpoint
+                    .http_request(Method::GET, path, None, "application/json")
+                    .is_err()
+            );
+        }
+    }
+
+    #[cfg(all(
+        feature = "identity-bootstrap",
+        any(target_os = "macos", target_os = "linux")
+    ))]
+    #[tokio::test]
+    async fn unix_http_returns_a_redirect_without_following_it() {
+        let (client, server) = tokio::net::UnixStream::pair().unwrap();
+        let endpoint = Endpoint::local_agent(Path::new("/protected"));
+        let request = endpoint
+            .http_request(Method::GET, "/v1/admin/status", None, "application/json")
+            .unwrap();
+        let service =
+            hyper::service::service_fn(|request: Request<hyper::body::Incoming>| async move {
+                assert_eq!(request.uri().path(), "/v1/admin/status");
+                assert_eq!(request.headers()[Header::Host.name()], "localhost");
+                Ok::<_, std::convert::Infallible>(
+                    hyper::Response::builder()
+                        .status(hyper::StatusCode::FOUND)
+                        .header(Header::Location.name(), "http://localhost/v1/sessions")
+                        .body(Full::new(Bytes::new()))
+                        .unwrap(),
+                )
+            });
+        let server = tokio::spawn(async move {
+            hyper::server::conn::http1::Builder::new()
+                .serve_connection(TokioIo::new(server), service)
+                .await
+        });
+        let (answer, driver) = tokio::time::timeout(SLOW, send_http(client, request))
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(answer.status(), hyper::StatusCode::FOUND);
+        driver.abort();
+        server.abort();
+    }
+
     const STARTING: &str =
         r#"{"error":{"type":"gateway-starting","message":"The gateway is starting."}}"#;
 
@@ -1040,6 +1291,7 @@ mod tests {
 
     fn endpoint(listener: &std::net::TcpListener) -> Endpoint {
         Endpoint {
+            transport: Transport::Tcp,
             authority: listener.local_addr().unwrap().to_string(),
             prefix: String::new(),
             token: None,

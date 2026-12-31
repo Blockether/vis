@@ -117,16 +117,11 @@ impl Peer {
             .is_some_and(|(ours, peer)| ours != peer)
     }
 
-    fn line(&self) -> String {
+    fn line(&self, auth: &str) -> String {
         let host = if self.host.contains(':') {
             Cow::Owned(format!("[{}]", crate::server::host_name(&self.host)))
         } else {
             Cow::Borrowed(self.host.as_str())
-        };
-        let auth = if self.require_token {
-            "token"
-        } else {
-            "loopback-disabled"
         };
         let pid = self.pid.map_or_else(String::new, |pid| pid.to_string());
         let build = self.protocol.build.as_ref();
@@ -162,12 +157,25 @@ impl Peer {
 
     /// The text of `gateway status`.
     pub(super) fn report(&self, is_local: bool) -> String {
+        let auth = if self.require_token {
+            "token"
+        } else {
+            "loopback-disabled"
+        };
+        self.report_as(is_local, auth)
+    }
+
+    pub(super) fn report_local_identity(&self) -> String {
+        self.report_as(true, "local-identity")
+    }
+
+    fn report_as(&self, is_local: bool, auth: &str) -> String {
         if self.status != GatewayState::Running {
             let db = self.db.as_ref();
             let db = db.map_or_else(String::new, |db| format!(" db={db}"));
             return format!("gateway stopped{db}\n");
         }
-        let mut report = self.line();
+        let mut report = self.line(auth);
         let ours = build_label();
         let is_newer = release(&self.protocol.version)
             .zip(release(release_version()))
@@ -203,7 +211,7 @@ mod tests {
         let peer = read(&status);
         assert!(peer.secret_match.is_none() && !peer.is_idle() && !peer.is_compatible());
         assert_eq!(
-            peer.line(),
+            peer.report(false),
             "gateway running pid=7 url=http://[::1]:7890 db=/v.mdb clients=1 running-turns=2 auth=loopback-disabled version=0.0.1\n"
         );
         status["status"] = "stopped".into();

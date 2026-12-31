@@ -278,6 +278,35 @@ fn same_origin(headers: &hyper::HeaderMap) -> bool {
 #[derive(Clone)]
 pub(crate) struct Login(std::sync::Arc<Bearer>);
 
+impl From<Bearer> for Login {
+    fn from(value: Bearer) -> Self {
+        Self(std::sync::Arc::new(value))
+    }
+}
+
+pub(super) struct LocalChannel;
+impl crate::client_proof::native::Pinned for LocalChannel {
+    fn post(
+        &mut self,
+        path: &'static str,
+        authorization: Option<&str>,
+        body: &[u8],
+    ) -> Result<Vec<u8>, vis_crypto::jws::Invalid> {
+        use vis_crypto::jws::Invalid;
+        let operation = path.strip_prefix(PREFIX).ok_or(Invalid)?;
+        let bearer = authorization
+            .map(|h| Bearer::parse(h).ok_or(Invalid))
+            .transpose()?;
+        let mut guard = PORTAL.lock();
+        let portal = guard.as_mut().ok_or(Invalid)?;
+        portal.local_binding().ok_or(Invalid)?;
+        let Reply::Ready(answer) = portal.call(operation, bearer, body)? else {
+            return Err(Invalid);
+        };
+        vis_codec::json::to_vec(&answer).map_err(|_| Invalid)
+    }
+}
+
 /// How long an open answer can outlive its login.
 const CHECK: std::time::Duration = std::time::Duration::from_secs(if cfg!(test) { 1 } else { 5 });
 

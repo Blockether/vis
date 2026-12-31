@@ -17,16 +17,6 @@ pub(crate) enum Action {
     Start,
 }
 
-/// The slot is a build input. Public command arguments never select a grant.
-pub(crate) fn dispatch(action: Action, globals: &Globals, args: &Arguments) -> Option<Output> {
-    run(
-        option_env!("VIS_BUILD_IDENTITY_ROOT").map(Path::new),
-        action,
-        globals,
-        args,
-    )
-}
-
 /// None means this is an ordinary start or legacy pairing request. Once a local
 /// grant is selected, all errors are terminal, including missing activation pins.
 pub(crate) fn run(

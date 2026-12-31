@@ -35,6 +35,20 @@ workers under the operator account. Use a separate, provisioned passphrase
 installation. Keep its directories and SQLite sidecars private and stable.
 This exception does not authenticate a terminal or enable automatic CLI IPC.
 
+The LOCAL CLI agent is staged in test builds only pending FED-ISO-06. It uses
+`cli.sock` in the private, build-pinned installation root. Both peers verify
+kernel credentials and the executable. macOS also checks the audit token,
+code signature and sandbox state. Linux requires `SO_PEERPIDFD`, matching
+namespaces and a trusted procfs. These checks do not prove worker isolation.
+A missing or rejected agent is not permission to use a legacy gateway.
+
+Only authenticated data requests cross the agent. The Native key and tickets
+stay inside the gateway. The agent drains each batch before rotating access.
+An expired refresh window, failed rotation or revoked device closes the agent.
+Unlock again after resolving the cause. Stop the gateway to end CLI access.
+Direct database commands, legacy Web launches and managed stop are not IPC
+operations. REMOTE never starts the LOCAL agent.
+
 Both modes use the same gateway, signed login and data routes. Choose a numeric
 loopback address and a stable nonzero port. No public bind, advertisement,
 legacy token or registry. REMOTE describes key custody, not network exposure.

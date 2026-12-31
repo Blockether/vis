@@ -175,6 +175,10 @@ impl<'a, T: Pinned> NativeClient<'a, T> {
         generation.checked_add(1).ok_or(Invalid)
     }
 
+    pub(crate) fn bearer(&self) -> Result<super::portal::Bearer, Invalid> {
+        super::portal::Bearer::parse(&self.access.as_ref().ok_or(Invalid)?.header).ok_or(Invalid)
+    }
+
     pub fn logout(&mut self) -> Result<(), Invalid> {
         #[derive(Deserialize)]
         struct Closed {

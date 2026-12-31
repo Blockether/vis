@@ -150,7 +150,9 @@ pub(super) fn execute(globals: &Globals, args: &Arguments) -> io::Result<Output>
         schema,
         toggles: toggle_pairs(args.value(Name::Toggles))?,
     };
-    if Endpoint::remote(globals)?.is_none()
+    let local = Endpoint::local(globals, args)?;
+    if local.is_none()
+        && Endpoint::remote(globals)?.is_none()
         && let Some(refusal) = crate::config::refusal(
             &Options::new(globals, args)?.home,
             Some(&env::current_dir()?),
@@ -162,7 +164,10 @@ pub(super) fn execute(globals: &Globals, args: &Arguments) -> io::Result<Output>
     {
         return Ok(refusal);
     }
-    let mut endpoint = attached(globals, args)?;
+    if let Some(endpoint) = local {
+        return execute_session(&endpoint, globals, args, &plan);
+    }
+    let mut endpoint = legacy_attached(globals, args)?;
     let client = endpoint.register()?;
     endpoint.lease = Some(client.clone());
     let result = execute_session(&endpoint, globals, args, &plan);
@@ -1081,6 +1086,7 @@ mod tests {
         use std::io::{Read as _, Write as _};
         let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
         let endpoint = Endpoint {
+            transport: Transport::Tcp,
             authority: listener.local_addr().unwrap().to_string(),
             prefix: String::new(),
             token: None,

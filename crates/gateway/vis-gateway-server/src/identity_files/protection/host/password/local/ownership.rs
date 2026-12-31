@@ -322,7 +322,12 @@ impl LocalPassphrase<'_> {
         pair_browser: bool,
     ) -> Result<Result<(), &'static str>, StoreError> {
         let db = options.db.clone();
-        self.local_store(Path::new(&db), None, Access::Normal, |store| {
+        let access = if crate::local_agent::ENABLED {
+            Access::Cli
+        } else {
+            Access::Normal
+        };
+        self.local_store(Path::new(&db), None, access, |store| {
             store
                 .startup
                 .with_local_site(self.root, &store, |site, active| {
@@ -335,8 +340,21 @@ impl LocalPassphrase<'_> {
                         binding: pin.binding,
                         file: pin.file,
                     };
+                    let device = if crate::local_agent::ENABLED {
+                        store
+                            .cli
+                            .unlock(store.startup.gateway.files, active.installation, &site)
+                            .ok()
+                            .map(|key| crate::local_agent::Device {
+                                target: key.target,
+                                keys: key.keys,
+                            })
+                    } else {
+                        None
+                    };
                     Ok(crate::server::identity::local::run(
                         site,
+                        device,
                         verified,
                         options,
                         pair_browser,

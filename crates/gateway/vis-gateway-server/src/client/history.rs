@@ -26,6 +26,11 @@ pub(super) fn sessions(
     command: Sessions,
     args: &Arguments,
 ) -> io::Result<Output> {
+    require_legacy(
+        globals,
+        args,
+        "Direct session history is unavailable for LOCAL CLI.",
+    )?;
     match command {
         Sessions::Import => import(globals, args),
         Sessions::List => list(&*opened(globals, args)?, args.value(Name::Channel)),
@@ -39,6 +44,11 @@ pub(super) fn projects(
     command: Projects,
     args: &Arguments,
 ) -> io::Result<Output> {
+    require_legacy(
+        globals,
+        args,
+        "Direct project history is unavailable for LOCAL CLI.",
+    )?;
     let store = opened(globals, args)?;
     match command {
         Projects::List => list_projects(&*store),
@@ -49,6 +59,13 @@ pub(super) fn projects(
 /// Session IDs and titles for shell completion, most recent first. It opens
 /// the store only when the store file exists.
 pub(super) fn session_ids() -> io::Result<Vec<(String, String)>> {
+    #[cfg(all(
+        feature = "identity-bootstrap",
+        any(target_os = "macos", target_os = "linux")
+    ))]
+    if local::root()?.is_some() {
+        return Ok(Vec::new());
+    }
     let opt = Options::new(&Globals::default(), &Arguments::default())?;
     if !Path::new(&opt.db).exists() {
         return Ok(Vec::new());
