@@ -1,0 +1,10 @@
+#!/usr/bin/env bash
+# Refuse to pack without the engine of both platforms or with changed license files.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+for file in ios/VisTranscribe.xcframework/Info.plist \
+    android/src/main/jniLibs/{arm64-v8a,x86_64}/libvis_transcribe.so \
+    android/src/main/java/dev/vis/transcribe/VisTranscribe.java android/consumer-rules.pro; do
+    [[ -f "$file" ]] || { echo "Missing $file. Run scripts/build-native all." >&2; exit 1; }
+done
+python3 ../../crates/gateway/vis-inference-ffi/package_notices.py --check resources

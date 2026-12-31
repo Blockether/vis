@@ -1,0 +1,12 @@
+{
+  "extends": "expo/tsconfig.base",
+  "compilerOptions": {
+    "strict": true,
+    "noUncheckedIndexedAccess": true,
+    "noEmit": false,
+    "declaration": true,
+    "rootDir": ".",
+    "outDir": "build"
+  },
+  "include": ["src"]
+}

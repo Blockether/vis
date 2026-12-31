@@ -1,0 +1,25 @@
+#!/usr/bin/env bash
+# Build the Vis engine and copy it into this package. Usage: build-native [ios|android|all]
+set -euo pipefail
+package="$(cd "$(dirname "$0")/.." && pwd)"
+ffi="$package/../../crates/gateway/vis-inference-ffi"
+out="$package/../../target/vis-transcribe"
+platform="${1:-all}"
+
+"$ffi/build-package" "$platform"
+
+mkdir -p "$package/resources"
+cp "$out"/{models.json,LICENSE,THIRD_PARTY_NOTICES.txt} "$package/resources/"
+
+if [[ "$platform" != android ]]; then
+    rm -rf "$package/ios/VisTranscribe.xcframework"
+    cp -R "$out/VisTranscribe.xcframework" "$package/ios/"
+fi
+if [[ "$platform" != ios ]]; then
+    main="$package/android/src/main"
+    mkdir -p "$main/java/dev/vis/transcribe"
+    rm -rf "$main/jniLibs"
+    cp -R "$out/jniLibs" "$main/"
+    cp "$ffi/android/VisTranscribe.java" "$main/java/dev/vis/transcribe/"
+    cp "$ffi/android/consumer-rules.pro" "$package/android/"
+fi

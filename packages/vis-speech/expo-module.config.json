@@ -1,0 +1,10 @@
+{
+  "platforms": ["apple", "android"],
+  "apple": {
+    "modules": ["VisSpeechModule"],
+    "podspecPath": "VisSpeech.podspec"
+  },
+  "android": {
+    "modules": ["com.blockether.vis.speech.VisSpeechModule"]
+  }
+}
