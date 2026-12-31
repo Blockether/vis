@@ -68,6 +68,17 @@ pub(crate) struct Writing<'a> {
     pub(crate) software: bool,
 }
 
+impl<'a> Writing<'a> {
+    /// What people say to Vis.
+    pub(crate) fn to_vis(lexicon: &'a Lexicon) -> Self {
+        Self {
+            mode: TranscriptMode::Clean,
+            lexicon,
+            software: true,
+        }
+    }
+}
+
 /// Reuse one recognizer and speech detector across recordings.
 pub struct Transcriber {
     pub(crate) assets: Arc<Assets>,
@@ -234,9 +245,9 @@ impl Transcriber {
         live: Option<&str>,
         session: &SpeechSession,
         language: &SpeechLanguage,
-        lexicon: &Lexicon,
+        writing: Writing<'_>,
     ) -> Result<AsrResult, String> {
-        let reading = self.read_final(audio, live, session, language, lexicon)?;
+        let reading = self.read_final(audio, live, session, language, writing)?;
         if *language == SpeechLanguage::Learned {
             self.languages.learn(session, &reading);
         }
@@ -250,17 +261,13 @@ impl Transcriber {
         live: Option<&str>,
         session: &SpeechSession,
         language: &SpeechLanguage,
-        lexicon: &Lexicon,
+        writing: Writing<'_>,
     ) -> Result<AsrResult, String> {
         let read = |pcm: &[f32], language: Option<asr::Language<'_>>| {
             self.transcribe_with(
                 asr::Recording::pcm(pcm),
                 true,
-                Writing {
-                    mode: TranscriptMode::Clean,
-                    lexicon,
-                    software: true,
-                },
+                writing,
                 language,
                 &mut |_| {},
             )
@@ -274,7 +281,8 @@ impl Transcriber {
             && asr::has_room_for_lead(lead, pcm)
         {
             let reading = asr::without_lead(read(&[lead, pcm].concat(), expected)?, lead, pcm);
-            if asr::covers(&reading.text, live) && !asr::loses_edge(live, &reading, lexicon) {
+            if asr::covers(&reading.text, live) && !asr::loses_edge(live, &reading, writing.lexicon)
+            {
                 return Ok(reading);
             }
         }
@@ -290,7 +298,7 @@ impl Transcriber {
         }
         // No reading may take back words that the speaker saw.
         Ok(match live {
-            Some(live) => asr::keep_seen(live, reading, lexicon),
+            Some(live) => asr::keep_seen(live, reading, writing.lexicon),
             None => reading,
         })
     }
@@ -317,6 +325,12 @@ impl Transcriber {
             stream: vad::SpeechDetector::new(&weights.0.model)?,
             _weights: weights,
         })
+    }
+
+    /// Speech probabilities of audio at the rate of the models.
+    pub(crate) fn vad_stream(&self) -> Result<vis_inference_c::VadStream, String> {
+        let weights = self.vad_model()?;
+        weights.0.model.stream().map_err(|err| err.to_string())
     }
 
     fn vad_model(&self) -> Result<VadUse, String> {

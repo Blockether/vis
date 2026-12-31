@@ -15,19 +15,21 @@ use std::{
     path::Path,
     ptr, slice,
     sync::{
-        Mutex,
+        Arc, Mutex, MutexGuard,
         atomic::{AtomicBool, Ordering},
     },
+    time::Duration,
 };
-use vis_inference::Transcriber;
 use vis_inference::transcription::{
     self, ErrorCode, Event, Failure, Recording, Transcript, error, line,
 };
+use vis_inference::{Dictation, Transcriber};
 use vis_inference_c::Wav;
 
 struct Handle {
-    model: Transcriber,
-    running: Mutex<()>,
+    model: Arc<Transcriber>,
+    /// Locked during a call. It has the open dictation.
+    running: Mutex<Option<Dictation>>,
     cancelled: AtomicBool,
 }
 
@@ -59,6 +61,30 @@ unsafe fn string<'a>(s: *const c_char) -> Result<&'a str, Failure> {
     ))
 }
 
+/// # Safety
+/// A `samples` that is not null has `count` initialized floats for the lifetime of the returned borrow.
+unsafe fn floats<'a>(samples: *const f32, count: usize) -> Result<&'a [f32], Failure> {
+    if samples.is_null()
+        || !samples.is_aligned()
+        || !(1..=vis_inference_c::MAX_SAMPLES).contains(&count)
+    {
+        return Err(error(
+            ErrorCode::InvalidPcm,
+            "Expected up to one hour of mono float32 PCM",
+        ));
+    }
+    // SAFETY: the pointer is aligned and not null, and the caller keeps count floats alive.
+    let pcm = unsafe { slice::from_raw_parts(samples, count) };
+    if !pcm.iter().all(|v| v.is_finite()) {
+        return Err(error(ErrorCode::InvalidPcm, "Non-finite PCM sample"));
+    }
+    Ok(pcm)
+}
+
+fn no_dictation() -> Failure {
+    error(ErrorCode::InvalidArguments, "No dictation is open")
+}
+
 #[unsafe(no_mangle)]
 unsafe extern "C" fn vis_transcribe_status(dir: *const c_char) -> *mut c_char {
     // SAFETY: the caller keeps `dir` valid until this call returns.
@@ -78,14 +104,29 @@ unsafe extern "C" fn vis_transcribe_open(dir: *const c_char, out: *mut *mut Hand
         transcription::verify(dir)?;
         let model = Transcriber::open(dir).map_err(|e| error(ErrorCode::ModelLoadFailed, e))?;
         let handle = Box::new(Handle {
-            model,
-            running: Mutex::new(()),
+            model: Arc::new(model),
+            running: Mutex::default(),
             cancelled: AtomicBool::new(false),
         });
         // SAFETY: as above. The caller now owns the handle.
         unsafe { out.write(Box::into_raw(handle)) };
         Ok(Event::Ready)
     })
+}
+
+/// # Safety
+/// `handle` is null or comes from `vis_transcribe_open` and stays open for the lifetime of the returned borrow.
+unsafe fn enter<'a>(
+    handle: *const Handle,
+) -> Result<(&'a Handle, MutexGuard<'a, Option<Dictation>>), Failure> {
+    // SAFETY: the caller gives null or an open handle.
+    let handle = unsafe { handle.as_ref() }
+        .ok_or_else(|| error(ErrorCode::InvalidArguments, "Missing transcriber"))?;
+    let running = handle
+        .running
+        .try_lock()
+        .map_err(|_| error(ErrorCode::Busy, "Transcriber is busy"))?;
+    Ok((handle, running))
 }
 
 /// # Safety
@@ -99,13 +140,11 @@ unsafe fn run(
     progress: Progress,
     context: *mut c_void,
 ) -> Reply {
-    // SAFETY: the caller gives null or an open handle.
-    let handle = unsafe { handle.as_ref() }
-        .ok_or_else(|| error(ErrorCode::InvalidArguments, "Missing transcriber"))?;
-    let _guard = handle
-        .running
-        .try_lock()
-        .map_err(|_| error(ErrorCode::Busy, "Transcriber is busy"))?;
+    // SAFETY: the caller keeps the handle open during the call.
+    let (handle, dictation) = unsafe { enter(handle)? };
+    if dictation.is_some() {
+        return Err(error(ErrorCode::Busy, "A dictation is open"));
+    }
     // SAFETY: the caller keeps both strings valid during the call.
     let language = transcription::language(unsafe { string(language)? })?;
     // SAFETY: as above.
@@ -180,20 +219,8 @@ unsafe extern "C" fn vis_transcribe_pcm(
     context: *mut c_void,
 ) -> *mut c_char {
     reply(|| {
-        if samples.is_null()
-            || !samples.is_aligned()
-            || !(1..=vis_inference_c::MAX_SAMPLES).contains(&count)
-        {
-            return Err(error(
-                ErrorCode::InvalidPcm,
-                "Expected up to one hour of mono float32 PCM",
-            ));
-        }
         // SAFETY: the caller keeps count initialized floats alive until return.
-        let pcm = unsafe { slice::from_raw_parts(samples, count) };
-        if !pcm.iter().all(|v| v.is_finite()) {
-            return Err(error(ErrorCode::InvalidPcm, "Non-finite PCM sample"));
-        }
+        let pcm = unsafe { floats(samples, count)? };
         // SAFETY: this function has the same contract as `run`.
         unsafe {
             run(
@@ -206,6 +233,69 @@ unsafe extern "C" fn vis_transcribe_pcm(
             )
         }
     })
+}
+
+#[unsafe(no_mangle)]
+unsafe extern "C" fn vis_transcribe_live_start(
+    handle: *const Handle,
+    language: *const c_char,
+    mode: *const c_char,
+    silence_ms: u32,
+) -> *mut c_char {
+    reply(|| {
+        // SAFETY: the caller keeps the handle open during the call.
+        let (handle, mut dictation) = unsafe { enter(handle)? };
+        // SAFETY: the caller keeps both strings valid during the call.
+        let language = transcription::language(unsafe { string(language)? })?;
+        // SAFETY: as above.
+        let mode = transcription::mode(unsafe { string(mode)? })?;
+        let silence = (silence_ms > 0).then(|| Duration::from_millis(silence_ms.into()));
+        // An abandoned dictation ends here.
+        *dictation = None;
+        *dictation = Some(
+            Dictation::open(Arc::clone(&handle.model), language, mode, silence)
+                .map_err(|e| error(ErrorCode::TranscriptionFailed, e))?,
+        );
+        Ok(Event::Ready)
+    })
+}
+
+#[unsafe(no_mangle)]
+unsafe extern "C" fn vis_transcribe_live_feed(
+    handle: *const Handle,
+    samples: *const f32,
+    count: usize,
+) -> *mut c_char {
+    reply(|| {
+        // SAFETY: the caller keeps the handle open during the call.
+        let (_, mut dictation) = unsafe { enter(handle)? };
+        let dictation = dictation.as_mut().ok_or_else(no_dictation)?;
+        // SAFETY: the caller keeps count initialized floats alive until return.
+        let pcm = unsafe { floats(samples, count)? };
+        dictation
+            .push(pcm)
+            .map_err(|e| error(ErrorCode::TranscriptionFailed, e))
+    })
+}
+
+#[unsafe(no_mangle)]
+unsafe extern "C" fn vis_transcribe_live_finish(handle: *const Handle) -> *mut c_char {
+    reply(|| {
+        // SAFETY: the caller keeps the handle open during the call.
+        let (_, mut dictation) = unsafe { enter(handle)? };
+        let dictation = dictation.take().ok_or_else(no_dictation)?;
+        dictation
+            .finish()
+            .map_err(|e| error(ErrorCode::TranscriptionFailed, e))
+    })
+}
+
+#[unsafe(no_mangle)]
+unsafe extern "C" fn vis_transcribe_live_cancel(handle: *const Handle) {
+    // SAFETY: the caller keeps the handle open during the call.
+    if let Ok((_, mut dictation)) = unsafe { enter(handle) } {
+        *dictation = None;
+    }
 }
 
 #[unsafe(no_mangle)]

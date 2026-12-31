@@ -24,6 +24,8 @@ pub use injection::install as install_injection;
 pub fn injection_pin() -> &'static str {
     &catalog::injection().sha256
 }
+mod dictation;
+pub use dictation::Dictation;
 mod edge;
 mod edge_prompt;
 mod fillers;
@@ -49,6 +51,7 @@ mod speech;
 mod speech_cores;
 pub use speech::Transcribed;
 mod transcriber;
+use transcriber::Writing;
 mod transcript;
 pub mod transcription;
 mod tts;
@@ -207,7 +210,7 @@ impl NativeInference {
                 live.as_deref(),
                 &session,
                 &SpeechLanguage::Learned,
-                &worker.lexicon,
+                Writing::to_vis(&worker.lexicon),
             )?;
             Ok(Draft {
                 samples,
@@ -254,7 +257,7 @@ impl NativeInference {
                 live.as_deref(),
                 &session,
                 &language,
-                &worker.lexicon,
+                Writing::to_vis(&worker.lexicon),
             )?;
             Ok(reading.into())
         })
@@ -304,9 +307,13 @@ impl NativeInference {
                 } = utterance;
                 let reading = blocking(move || {
                     let pcm = asr::resample(samples, LIVE_RATE);
-                    worker
-                        .asr
-                        .finish((&[], &pcm), None, &session, &language, &worker.lexicon)
+                    worker.asr.finish(
+                        (&[], &pcm),
+                        None,
+                        &session,
+                        &language,
+                        Writing::to_vis(&worker.lexicon),
+                    )
                 })
                 .await?;
                 Ok(reading.text)

@@ -108,6 +108,19 @@ export interface TranscriptionResult {
   text?: string;
 }
 
+/** Speech that is still going on, after one more piece of audio. */
+export interface TranscriptionDictation {
+  event: 'dictation';
+  /** The finished phrases. */
+  text: string;
+  /** The phrase that is spoken now. */
+  preview: string;
+  /** The detector hears speech. */
+  speaking: boolean;
+  /** The speaker was silent for the requested time. */
+  ended: boolean;
+}
+
 /** Why there is no result. */
 export interface TranscriptionFailure {
   event: 'error';
@@ -124,4 +137,5 @@ export type TranscriptionEvent =
   | TranscriptionInstallProgress
   | TranscriptionProgress
   | TranscriptionResult
+  | TranscriptionDictation
   | TranscriptionFailure;

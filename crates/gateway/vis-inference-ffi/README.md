@@ -1,6 +1,6 @@
 # Vis transcription C API
 
-Use one `VisTranscriber` per app. Run it on a serial worker and pass the path of a finished recording. The app supplies the model files. The library calls the same `vis_inference::Transcriber` as the desktop CLI. It needs no network, external process, Vis profile or gateway.
+Use one `VisTranscriber` per app. Run it on a serial worker. Pass the path of a finished recording, or the audio of a microphone as it arrives. The app supplies the model files. The library calls the same `vis_inference::Transcriber` as the desktop CLI. It needs no network, external process, Vis profile or gateway.
 
 ## Build
 
@@ -24,7 +24,7 @@ Run these commands at the Vis workspace root. Use the repository Rust toolchain,
 
 The [package script](build-package) runs `tools/build` with the workspace lockfile and the `ffi` profile. The profile keeps panic unwinding so the C boundary can catch Rust panics. The script creates the XCFramework, links JNI and generates `models.json` from the Vis pins.
 
-Use the packaged artifacts below. A raw Cargo archive includes unrelated native objects. For every iOS and Android target, [the native build](../vis-inference-c/build.rs) omits Cohere, Supertonic and TDT from the shared speech loader. On iOS the package script links a static archive rooted at the seven C calls. On Android the linker drops unused sections. The package needs no ONNX Runtime, llama.cpp or gateway process.
+Use the packaged artifacts below. A raw Cargo archive includes unrelated native objects. For every iOS and Android target, [the native build](../vis-inference-c/build.rs) omits Cohere, Supertonic and TDT from the shared speech loader. On iOS the package script links a static archive rooted at the C calls. On Android the linker drops unused sections. The package needs no ONNX Runtime, llama.cpp or gateway process.
 
 | Output under `target/vis-transcribe/` | Integration |
 | --- | --- |
@@ -68,6 +68,10 @@ Every operation is synchronous. Run opening, decoding and closing off the UI thr
 | `vis_transcribe_open(dir, &handle)` | `engine.open(dir)` | Verifies hashes, loads both models and warms the decoder. Returns `{"event":"ready"}` or an error with a null output handle. |
 | `vis_transcribe_wav(handle, path, language, mode, progress, context)` | `engine.wav(path, language, mode, progress)` | Decodes one WAV by reading ranges. |
 | `vis_transcribe_pcm(handle, samples, count, language, mode, progress, context)` | `engine.pcm(samples, language, mode, progress)` | Accepts 1 to 57,600,000 finite mono float32 samples at 16 kHz, normalized to ±1. The count is in samples. Java takes a `FloatArray`. |
+| `vis_transcribe_live_start(handle, language, mode, silence_ms)` | `engine.startLive(language, mode, silenceMs)` | Opens a dictation and drops an open one. Returns `{"event":"ready"}`. |
+| `vis_transcribe_live_feed(handle, samples, count)` | `engine.feedLive(samples)` | Takes the next samples, in the format of `pcm`. Returns a `dictation` event. |
+| `vis_transcribe_live_finish(handle)` | `engine.finishLive()` | Reads the open phrase, closes the dictation and returns a `result` for all of it. |
+| `vis_transcribe_live_cancel(handle)` | `engine.cancelLive()` | Closes the dictation without a result. |
 | `vis_transcribe_cancel(handle)` | `engine.cancel()` | Requests cancellation of the current decode. Call on another thread or inside progress. |
 | `vis_transcribe_close(handle)` | `engine.close()` | Releases both models. Wait for decode and cancel to return first. |
 | `vis_transcribe_free(json)` | Automatic | Releases one C response string. |
@@ -77,6 +81,18 @@ C borrows all arguments until return. Keep the samples immutable and the callbac
 Pass a null progress callback to skip updates. Otherwise Vis calls it on the worker with integer percentages in 0 through 100. Start is 0 and success ends at 100. Cancel after the first callback and before completion. Vis checks cancellation between reads and after decoding. A running C window of up to 20 seconds of audio and its retries can finish first. Cancel does not interrupt model loading. Wait for `cancelled` or completion before reuse. A Java callback exception cancels the work and propagates to the caller. Never throw across the C ABI.
 
 Use `auto` or one of `az ba be de en es fr hy it ka kk ky nl pl pt ro ru tg tk tt uz`. Explicit selection applies to every window and retry. Prefer `pl` for short Polish replies. Use `verbatim` to keep recognized words or `clean` for the CLI's spelling and filler rules. Both use the CLI's default geometric confidence.
+
+## Live text
+
+Feed all audio of the microphone, silence too. The detector finds the phrases, so silence costs little.
+
+```json
+{"event":"dictation","text":"Dzień dobry.","preview":"Dzisiaj jest","speaking":true,"ended":false}
+```
+
+`preview` is the open phrase and can change. A phrase ends after a pause of 1.5 s, or after 0.3 s when it has at least 6 s, and at 20 s at the latest. Then the engine reads it as a whole and adds it to `text`, which stays. That one call takes longer. Collect the audio that arrives meanwhile and feed it at once.
+
+`ended` is true after `silence_ms` without speech, but never before the first words. Then stop the microphone and call `finish`. 0 never ends the dictation. While a dictation is open, `wav` and `pcm` reply `busy`, and `feed` or `finish` without one reply `invalid_arguments`.
 
 ## Audio input
 

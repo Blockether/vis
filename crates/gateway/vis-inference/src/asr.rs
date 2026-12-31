@@ -971,7 +971,7 @@ impl Stream {
 }
 
 /// Sample count as seconds; a live stream stays far below `u32::MAX` samples.
-fn seconds(samples: usize, rate: u32) -> f64 {
+pub(crate) fn seconds(samples: usize, rate: u32) -> f64 {
     f64::from(u32::try_from(samples).unwrap_or(u32::MAX)) / f64::from(rate)
 }
 

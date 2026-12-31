@@ -39,7 +39,7 @@ Times are relative to the start of each file. To assemble a conversation, add ea
 
 Expo and React Native apps use [`@blockether/vis-speech`](../../packages/vis-speech/README.md). It wraps the library below and downloads the models.
 
-[`vis-inference-ffi`](../../crates/gateway/vis-inference-ffi/README.md) exposes offline transcription to Swift and Kotlin. The host supplies the pinned files and a worker thread. The adapter verifies the files and calls the same [Transcriber](../../crates/gateway/vis-inference/src/transcriber.rs) as the CLI. Both callers share the [options and result format](../../crates/gateway/vis-inference/src/transcription.rs). A cancellation request stops the next audio read.
+[`vis-inference-ffi`](../../crates/gateway/vis-inference-ffi/README.md) exposes offline transcription and live [dictation](../../crates/gateway/vis-inference/src/dictation.rs) to Swift and Kotlin. The host supplies the pinned files and a worker thread. The adapter verifies the files and calls the same [Transcriber](../../crates/gateway/vis-inference/src/transcriber.rs) as the CLI. Both callers share the [options and result format](../../crates/gateway/vis-inference/src/transcription.rs). A cancellation request stops the next audio read.
 
 The package builds the existing Rust dependencies, including gateway types. No gateway runs on the phone. [`vis-inference-c/build.rs`](../../crates/gateway/vis-inference-c/build.rs) selects speech decoders by target OS. It omits Cohere and TDT on iOS and Android. Desktop builds keep their default engines. The package script links only the native objects needed by the C API.
 

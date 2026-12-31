@@ -83,6 +83,18 @@ pub enum Event {
     },
     #[serde(rename = "result")]
     Result(EventResult),
+    /// Speech that is still going on, after one more piece of audio.
+    #[serde(rename = "dictation")]
+    Dictation {
+        /// The finished phrases. They do not change.
+        text: String,
+        /// The phrase that is spoken now. It can change.
+        preview: String,
+        /// The detector hears speech.
+        speaking: bool,
+        /// The speaker was silent for the requested time. More audio changes nothing.
+        ended: bool,
+    },
     /// Why there is no result.
     #[serde(rename = "error")]
     Error(Failure),
@@ -157,6 +169,8 @@ enum EventWord {
     Progress,
     #[serde(rename = "result")]
     Result,
+    #[serde(rename = "dictation")]
+    Dictation,
     #[serde(rename = "error")]
     Error,
 }
@@ -174,6 +188,9 @@ struct EventFields {
     segments: Option<Vec<Segment>>,
     words: Option<Vec<Word>>,
     text: Option<String>,
+    preview: Option<String>,
+    speaking: Option<bool>,
+    ended: Option<bool>,
     code: Option<ErrorCode>,
     error: Option<String>,
 }
@@ -215,6 +232,15 @@ impl EventFields {
         }))
     }
 
+    fn into_dictation(self) -> Result<Event, String> {
+        Ok(Event::Dictation {
+            text: crate::open::needed(self.text, "text")?,
+            preview: crate::open::needed(self.preview, "preview")?,
+            speaking: crate::open::needed(self.speaking, "speaking")?,
+            ended: crate::open::needed(self.ended, "ended")?,
+        })
+    }
+
     fn into_error(self) -> Result<Event, String> {
         Ok(Event::Error(Failure {
             code: crate::open::needed(self.code, "code")?,
@@ -234,6 +260,7 @@ impl TryFrom<EventFields> for Event {
             EventWord::InstallProgress => fields.into_install_progress(),
             EventWord::Progress => fields.into_progress(),
             EventWord::Result => fields.into_result(),
+            EventWord::Dictation => fields.into_dictation(),
             EventWord::Error => fields.into_error(),
         }
     }

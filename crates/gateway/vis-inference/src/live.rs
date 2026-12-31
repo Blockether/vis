@@ -11,6 +11,7 @@ use crate::{
     lexicon::Lexicon,
     live_text::LiveText,
     speech::{Worker, model_bytes},
+    transcriber::Writing,
 };
 
 const DECODER_PRESSURE_GRACE: Duration = Duration::from_secs(30 * 60);
@@ -225,10 +226,7 @@ impl Transcriber {
         }
         let expected = self.languages.expected(session);
         let language = expected.as_ref().map(|expected| expected.first.as_str());
-        let mut state = self.state.lock().map_err(|_| "The ASR worker failed")?;
-        let stream = state.model(&self.assets)?.dictation(language)?;
-        state.used = Some(Instant::now());
-        drop(state);
+        let stream = self.live_text(language)?;
         previews.0.insert(
             id.to_owned(),
             Phrase {
@@ -241,6 +239,13 @@ impl Transcriber {
             },
         );
         Ok(())
+    }
+
+    /// Opens a stream for one phrase.
+    pub(crate) fn live_text(&self, language: Option<&str>) -> Result<LiveText, String> {
+        let mut state = self.state.lock().map_err(|_| "The ASR worker failed")?;
+        state.used = Some(Instant::now());
+        state.model(&self.assets)?.dictation(language)
     }
 
     // Only the socket owns the recording. The decoder holds a disposable cache.
@@ -359,7 +364,8 @@ impl Transcriber {
                     ..
                 } = utterance;
                 let (pcm, live) = stream.finish();
-                let reading = self.finish((&[], &pcm), Some(&live), &session, &language, lexicon);
+                let writing = Writing::to_vis(lexicon);
+                let reading = self.finish((&[], &pcm), Some(&live), &session, &language, writing);
                 if let Ok(mut state) = self.state.lock() {
                     state.finishing = false;
                 }

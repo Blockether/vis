@@ -80,6 +80,37 @@ JNIEXPORT jbyteArray JNICALL JNI(decode)(JNIEnv *env, jclass cls, jlong id, jbyt
     return json ? result(env, json) : NULL;
 }
 
+JNIEXPORT jbyteArray JNICALL JNI(start)(JNIEnv *env, jclass cls, jlong id, jbyteArray language,
+        jbyteArray mode, jint silence) {
+    jbyte *lang = (*env)->GetByteArrayElements(env, language, NULL);
+    if (!lang) return NULL;
+    char *json = NULL;
+    jbyte *style = (*env)->GetByteArrayElements(env, mode, NULL);
+    if (style) {
+        json = vis_transcribe_live_start((VisTranscriber *)(intptr_t)id, (char *)lang, (char *)style, (uint32_t)silence);
+        (*env)->ReleaseByteArrayElements(env, mode, style, JNI_ABORT);
+    }
+    (*env)->ReleaseByteArrayElements(env, language, lang, JNI_ABORT);
+    return json ? result(env, json) : NULL;
+}
+
+JNIEXPORT jbyteArray JNICALL JNI(feed)(JNIEnv *env, jclass cls, jlong id, jfloatArray pcm) {
+    jsize count = (*env)->GetArrayLength(env, pcm);
+    jfloat *samples = (*env)->GetFloatArrayElements(env, pcm, NULL);
+    if (!samples) return NULL;
+    char *json = vis_transcribe_live_feed((VisTranscriber *)(intptr_t)id, samples, (size_t)count);
+    (*env)->ReleaseFloatArrayElements(env, pcm, samples, JNI_ABORT);
+    return result(env, json);
+}
+
+JNIEXPORT jbyteArray JNICALL JNI(finish)(JNIEnv *env, jclass cls, jlong id) {
+    return result(env, vis_transcribe_live_finish((VisTranscriber *)(intptr_t)id));
+}
+
+JNIEXPORT void JNICALL JNI(drop)(JNIEnv *env, jclass cls, jlong id) {
+    vis_transcribe_live_cancel((VisTranscriber *)(intptr_t)id);
+}
+
 JNIEXPORT void JNICALL JNI(interrupt)(JNIEnv *env, jclass cls, jlong id) {
     vis_transcribe_cancel((VisTranscriber *)(intptr_t)id);
 }

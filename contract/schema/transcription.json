@@ -127,6 +127,22 @@
         }
       }
     },
+    "dictation": {
+      "description": "Speech that is still going on, after one more piece of audio.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["event", "text", "preview", "speaking", "ended"],
+      "properties": {
+        "event": { "const": "dictation" },
+        "text": { "description": "The finished phrases. They do not change.", "type": "string" },
+        "preview": { "description": "The phrase that is spoken now. It can change.", "type": "string" },
+        "speaking": { "description": "The detector hears speech.", "type": "boolean" },
+        "ended": {
+          "description": "The speaker was silent for the requested time. More audio changes nothing.",
+          "type": "boolean"
+        }
+      }
+    },
     "failure": {
       "description": "Why there is no result.",
       "type": "object",
@@ -146,6 +162,7 @@
         { "$ref": "#/$defs/install_progress" },
         { "$ref": "#/$defs/progress" },
         { "$ref": "#/$defs/result" },
+        { "$ref": "#/$defs/dictation" },
         { "$ref": "#/$defs/failure" }
       ]
     }

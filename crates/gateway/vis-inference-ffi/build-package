@@ -15,7 +15,7 @@ ios() {
     local args=() roots=() sdk platform dir
     work=$(mktemp -d)
     trap 'rm -rf "$work"' EXIT
-    for call in status open wav pcm cancel close free; do
+    for call in status open wav pcm live_start live_feed live_finish live_cancel cancel close free; do
         roots+=(-u "_vis_transcribe_$call" -exported_symbol "_vis_transcribe_$call")
     done
     for target in aarch64-apple-ios aarch64-apple-ios-sim; do
