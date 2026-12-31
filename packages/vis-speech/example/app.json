@@ -1,0 +1,31 @@
+{
+  "expo": {
+    "name": "Speech Example",
+    "slug": "vis-speech-example",
+    "scheme": "vis-speech-example",
+    "version": "1.0.0",
+    "orientation": "portrait",
+    "icon": "./assets/icon.png",
+    "userInterfaceStyle": "dark",
+    "ios": {
+      "bundleIdentifier": "com.blockether.vis.speech.example",
+      "supportsTablet": true
+    },
+    "android": {
+      "package": "com.blockether.vis.speech.example",
+      "adaptiveIcon": {
+        "backgroundColor": "#E6F4FE",
+        "foregroundImage": "./assets/android-icon-foreground.png",
+        "backgroundImage": "./assets/android-icon-background.png",
+        "monochromeImage": "./assets/android-icon-monochrome.png"
+      }
+    },
+    "plugins": [
+      "expo-dev-client",
+      ["expo-audio", { "microphonePermission": "Vis Speech turns your voice into text on this device." }]
+    ],
+    "experiments": {
+      "autolinkingModuleResolution": true
+    }
+  }
+}
