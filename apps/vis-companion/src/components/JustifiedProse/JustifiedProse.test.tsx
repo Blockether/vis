@@ -569,6 +569,9 @@ describe('justified prose', () => {
   });
 
   it('checks a window resize at once, and a window drag once where it comes to rest', async () => {
+    // A busy runner can turn a real 16 ms timeout into the end of the drag.
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'performance'] });
+    const advance = (ms: number) => act(() => vi.advanceTimersByTimeAsync(ms));
     render(<Markdown>{coded}</Markdown>);
     await settle();
     const resized = () =>
@@ -579,21 +582,21 @@ describe('justified prose', () => {
     width = 400;
     let before = reads.mock.calls.length;
     resized();
-    await frame();
+    await advance(0);
     expect(reads.mock.calls.length).toBeGreaterThan(before);
-    await frame(100);
+    await advance(100);
     // The drag starts as a single resize, then goes on.
     width -= 10;
     resized();
-    await frame(16);
+    await advance(16);
     before = reads.mock.calls.length;
     for (let step = 0; step < 6; step++) {
       width -= 10;
       resized();
-      await frame(16);
+      await advance(16);
     }
     expect(reads.mock.calls.length).toBe(before);
-    await frame(100);
+    await advance(100);
     expect(reads.mock.calls.length).toBeGreaterThan(before);
   });
 
