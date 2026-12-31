@@ -3,6 +3,7 @@ import { act, fireEvent, render, screen, waitFor, within } from '@testing-librar
 import { afterEach, expect, it, vi } from 'vitest';
 import gatewaySchema from '../../../../../contract/schema/gateway.json';
 import { GatewayClient } from '@/lib/gateway';
+import { signedTab } from '@/test-identity';
 import { PIN, READER, ROLE } from '@/lib/identity-transport';
 import { SessionSubscriptionHub } from '@/lib/subscriptions';
 import type { ModelsCatalog, ModelPref, ProviderModel, SessionModel } from '@/lib/wire.generated';
@@ -44,7 +45,7 @@ function open(catalogAnswer: () => Response | Promise<Response>, sessionId = sid
     transcript: { turns: [], offset: 0, total: 0, has_more: false },
   };
   const saved: SessionModel = { model: { ...gemma, account: 'private-account' }, default: null };
-  const gateway = mockGateway({ session, setSessionModel: saved });
+  const gateway = mockGateway({ ...signedTab(), session, setSessionModel: saved });
   const network = globalThis.fetch;
   const read = vi.fn(catalogAnswer);
   vi.stubGlobal('fetch', (input: RequestInfo | URL, init?: RequestInit) => {

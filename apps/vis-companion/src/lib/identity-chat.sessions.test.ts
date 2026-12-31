@@ -6,6 +6,7 @@ import userEvent from '@testing-library/user-event';
 import { createElement, type ComponentProps } from 'react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { mockGateway, reply } from '../test-gateway';
+import { credential, signedTab } from '../test-identity';
 import { PIN } from './identity-transport';
 import type { SessionShare, SharedSession, SpaceWrite } from './identity-chat';
 
@@ -14,7 +15,6 @@ const signal = new AbortController().signal;
 const room = { space: `space:${'a'.repeat(32)}`, audience: 'b'.repeat(64) };
 const owner = 'c'.repeat(64);
 const human = 'd'.repeat(64);
-const credential = `Vis-Identity ${'ab'.repeat(32)}.${'ef'.repeat(64)}`;
 const session = { session: 'opaque-session', revision: 'opaque-revision' };
 const permission = { human, state: 'granted' } as const;
 const row: SharedSession = {
@@ -33,18 +33,11 @@ beforeEach(async () => {
   vi.resetModules();
   chat = await import('./identity-chat');
   localStorage.setItem(PIN, 'cd'.repeat(32));
-  // Another tab supplies a current login. Exercise the real transport without enrollment keys.
-  vi.stubGlobal('BroadcastChannel', class {
-    onmessage?: (event: { data: unknown }) => void;
-    postMessage(data: object) {
-      if ('dead' in data) queueMicrotask(() => this.onmessage?.({ data: { bearer: credential, since: Date.now(), generation: 0 } }));
-    }
-  });
 });
 afterEach(() => { cleanup(); vi.useRealTimers(); vi.unstubAllGlobals(); localStorage.clear(); });
 
 function gateway() {
-  return mockGateway({ identitySigner: new Response(new Uint8Array([0, 97, 115, 109, 1, 0, 0, 0])) });
+  return mockGateway(signedTab());
 }
 
 it('keeps owner and recipient session rows scoped to their opaque session and revision', async () => {

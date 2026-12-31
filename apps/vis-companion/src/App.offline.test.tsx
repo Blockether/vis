@@ -32,17 +32,16 @@ it('does not open owner token pairing when a saved member is refused during star
   localStorage.setItem(PIN, 'a'.repeat(64));
   localStorage.setItem(READER, 'b'.repeat(64));
   localStorage.setItem(ROLE, 'member');
-  const view = renderApp({ machines: [{ url: location.origin, requireFirstToken: true }] });
-  const fetchGateway = globalThis.fetch;
-  globalThis.fetch = (input, init) =>
-    // The local identity signer is not ready yet.
-    typeof input === 'string' && input.startsWith('/') ? Promise.resolve(reply(503)) : fetchGateway(input, init);
+  const view = renderApp({ machines: [{
+    url: location.origin, requireFirstToken: true, routes: { identitySigner: reply(503) },
+  }] });
   try {
-    await waitFor(() => expect(view.requests).toContainEqual(expect.objectContaining({ route: 'listSessions' })));
+    await waitFor(() => expect(view.requests).toContainEqual(expect.objectContaining({ route: 'identitySigner' })));
     await act(async () => {
       await expect(new GatewayClient(view.conns[0]!).capabilities(undefined, { force: true }))
         .rejects.toMatchObject({ status: 401 });
     });
+    expect(view.requests.some(call => call.route === 'listSessions')).toBe(false);
     expect(screen.queryByRole('dialog', { name: 'Settings' })).toBeNull();
     expect(screen.queryByLabelText('Bearer token')).toBeNull();
   } finally {

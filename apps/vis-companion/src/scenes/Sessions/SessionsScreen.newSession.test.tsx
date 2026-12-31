@@ -7,6 +7,7 @@ import { GatewayClient, GatewayError } from '@/lib/gateway';
 import type { ProjectOverview } from '@/lib/wire.generated';
 import { listSession, renderSessionsScreen } from './sessions-screen-harness';
 import { ROUTES, type GatewayCall } from '@/test-gateway';
+import { credential, signedTab } from '@/test-identity';
 import { projectTally } from '@/test-wire';
 
 let restore = () => {};
@@ -72,7 +73,7 @@ it('starts sessions in the saved project by id as a signed-in owner', async () =
   const conn = { url: location.origin, label: 'alpha' };
   localStorage.setItem('vis.identity.gateway', 'owner-test');
   localStorage.setItem('vis.identity.role', 'owner');
-  const view = renderSessionsScreen({ at: [conn], machines: [{ ...alpha()[0], projects: [
+  const view = renderSessionsScreen({ at: [conn], machines: [{ ...alpha()[0], routes: signedTab(), projects: [
     projectTally({ root: '/Users/dev/project', project_id: 'p1', name: '' }),
   ] }] });
   restore = view.restore;
@@ -82,11 +83,13 @@ it('starts sessions in the saved project by id as a signed-in owner', async () =
     await startSession();
     const writes = view.requests.filter(isCreate);
     expect(writes).toHaveLength(2);
-    for (const { body } of writes) {
+    for (const { body, headers } of writes) {
+      expect(headers.get('authorization')).toBe(credential);
       expect(body).toHaveProperty('project_id', 'p1');
       expect(body).not.toHaveProperty('root');
     }
   } finally {
+    vi.unstubAllGlobals();
     localStorage.removeItem('vis.identity.gateway');
     localStorage.removeItem('vis.identity.role');
   }
