@@ -250,10 +250,22 @@ describe('hands-free live session', () => {
     expect(h.controls().filter((event) => event.type === 'playback.receipt')).toEqual([]);
   });
 
-  it('tells the user that the local speech model is preparing until the gateway is ready', async () => {
+  it('never flashes preparation on a fast connection', async () => {
+    const h = harness();
+    await h.session.start();
+    expect(h.session.current().message).toBeNull();
+    h.ready();
+    await vi.advanceTimersByTimeAsync(2000);
+    expect(h.session.current().message).toBeNull();
+  });
+
+  it('shows preparation only after 1.5 seconds and clears it on ready', async () => {
     const h = harness();
     await h.session.start();
     expect(h.session.current()).toMatchObject({ phase: 'starting' });
+    await vi.advanceTimersByTimeAsync(1499);
+    expect(h.session.current().message).toBeNull();
+    await vi.advanceTimersByTimeAsync(1);
     expect(h.session.current().message).toMatch(/Preparing the local speech model/);
     h.ready();
     expect(h.session.current()).toMatchObject({ phase: 'live', message: null });

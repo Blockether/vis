@@ -19,6 +19,7 @@ import type {
 /** Input quieter than this RMS is not echo worth checking. */
 const ECHO_FLOOR = 0.015;
 /** The gateway loads the local speech models after the socket opens and before it is ready. */
+const PREPARING_DELAY_MS = 1500;
 const PREPARING_MESSAGE = 'Preparing the local speech model. The first start can take a few seconds.';
 
 export interface LiveVoiceGateway {
@@ -232,9 +233,11 @@ export class LiveVoiceSession {
   private connected(): void {
     if (this.stopped || this.heartbeat) return;
     if (this.connectTimer) clearTimeout(this.connectTimer);
-    this.connectTimer = null;
     this.lastServerMessage = Date.now();
-    if (!this.ready) this.update({ message: PREPARING_MESSAGE });
+    // The ready event and stop both cancel the connection timer.
+    this.connectTimer = this.ready ? null : setTimeout(() => {
+      if (!this.view.message) this.update({ message: PREPARING_MESSAGE });
+    }, PREPARING_DELAY_MS);
     this.heartbeat = setInterval(() => {
       if (Date.now() - this.lastServerMessage >= L.lease_ms) {
         void this.stop('Voice lease expired. Start again to reconnect.', true);

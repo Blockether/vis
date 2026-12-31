@@ -806,6 +806,10 @@ it('replaces live speech in the dictation preview and clears it on end', async (
     await waitFor(() => expect(editor().value).toBe('One'));
     expect(await screen.findByRole('button', { name: 'Mute microphone' })).toHaveClass('text-ok-ink');
     expect(screen.queryByRole('region', { name: 'Hands-free voice' })).toBeNull();
+    change({ message: 'Preparing the local speech model.' });
+    const notice = screen.getByText('Preparing the local speech model.');
+    expect(notice.closest('[class*="sm:mb-"]')).toBeNull();
+    expect(notice.closest('[class*="max-sm:py-"]')).toBeNull();
     change({ transcript: 'One two', final: true });
     expect(editor().value).toBe('One two');
     // Voice sends by itself, so the place of Send ends the voice.

@@ -169,7 +169,7 @@ function SessionComposer({ model, hidden }: { model: SessionViewModel; hidden?: 
       {/* Keep the draft mounted while the footer replaces the input controls. */}
       <div className={isArchived || hidden ? 'hidden' : 'contents'} hidden={isArchived || hidden}>
         {isVoicePanelShown && (
-          <div className="empty:hidden max-sm:border-b max-sm:border-edge max-sm:bg-ink max-sm:edge-inner max-sm:py-(--layout-compact) sm:mb-(--layout-compact)">
+          <div className={voiceToolbar ? 'contents' : 'empty:hidden max-sm:border-b max-sm:border-edge max-sm:bg-ink max-sm:edge-inner max-sm:py-(--layout-compact) sm:mb-(--layout-compact)'}>
             <LiveVoicePanel
               key={`${client.base}:${sid}`}
               client={client}
