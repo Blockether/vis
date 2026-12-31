@@ -434,7 +434,17 @@ async function checkModels(page, width, touch) {
   const initial = await read();
   const row = touch ? 32 : 28;
   const slider = touch ? 32 : 28;
-  assert.deepEqual(initial, [row + 'px', '12px', '12px', row, slider + 1, slider]);
+  if (width >= 640) {
+    const insets = await page.locator('.picker-provider').evaluateAll(rows => rows.map(button => {
+      const row = button.getBoundingClientRect();
+      const name = button.querySelector('.emphasis-label').getBoundingClientRect();
+      const count = button.querySelector('.type-caption').getBoundingClientRect();
+      return [name.top - row.top, row.bottom - count.bottom];
+    }));
+    assert.ok(insets.length && insets.every(([top, bottom]) => top === 8 && bottom === 8),
+      'Each two-line provider needs space above and below its text');
+  }
+  assert.deepEqual(initial, [row + 'px', '12px', '12px', width >= 640 ? row + 16 : row, slider + 1, slider]);
   await scoped(page, `
     :root { --height-md: 45px; --height-lg: 51px; }
     .picker-model { padding-inline: 8px; gap: 9px; }

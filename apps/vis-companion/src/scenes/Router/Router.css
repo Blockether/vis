@@ -146,6 +146,11 @@
   padding-inline: var(--layout-gutter);
   text-align: left;
 
+  /* Only the two-line rows need space beyond the minimum control height. */
+  @variant sm {
+    padding-block: var(--layout-sm);
+  }
+
   &:hover {
     background: var(--color-hover);
   }

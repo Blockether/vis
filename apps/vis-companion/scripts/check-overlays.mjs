@@ -68,7 +68,7 @@ async function checkPicker(page, base, touch) {
     assert.ok(sizes.readable && sizes.marks === 5, label);
     assert.ok(sizes.visible >= sizes.targets[0] * 2, label);
     const md = touch ? 32 : 28;
-    assert.deepEqual(sizes.targets, [touch ? 32 : 28, touch ? 32 : 28, md + 1, md], label);
+    assert.deepEqual(sizes.targets, [md, width >= 640 ? md + 16 : md, md + 1, md], label);
     await search.press('ArrowDown');
     assert.ok(await panel.locator('.picker-model').first().evaluate((el) => el === document.activeElement), label);
     await page.keyboard.press('ArrowUp');
