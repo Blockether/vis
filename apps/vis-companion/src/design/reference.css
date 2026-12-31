@@ -9,6 +9,7 @@
 [data-reference-layout="sdk"] :is(code, pre, kbd) {
   font-family: var(--reference-mono);
 }
+[data-reference-layout="docs"] .content :is(p, li),
 [data-reference-layout="design"] [data-example] > p,
 [data-reference-layout="sdk"] main :is(p, li) {
   font-family: var(--reference-prose);
@@ -18,7 +19,8 @@
 
 [data-reference-layout="docs"] .manual-content {
   color-scheme: inherit;
-  --reference-leading: 1.6;
+  --font: var(--reference-mono);
+  --prose: var(--reference-prose);
   --bg: var(--color-ink);
   --panel: var(--color-panel);
   --bg-soft: var(--color-hover);
@@ -36,7 +38,21 @@
   --example-special: var(--palette-code-syntax-special);
   --example-comment: var(--palette-code-syntax-comment);
   --example-keyword: var(--palette-code-syntax-keyword);
-  line-height: var(--reference-leading);
+  line-height: var(--leading-message);
+}
+.manual-content .content :is(h1, h2, h3) {
+  font-size: var(--text-subhead);
+  line-height: var(--leading-subhead);
+  font-weight: var(--weight-heading);
+}
+.manual-content .content :is(h2, h3) {
+  font-size: var(--text-message);
+  margin-block: var(--layout-xxl) var(--layout-md);
+}
+.manual-content .content h1 {
+  margin-bottom: var(--layout-lg);
+  padding: 0;
+  border: 0;
 }
 .manual-content .code-example {
   --example-pad: var(--layout-md);

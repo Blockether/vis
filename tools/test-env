@@ -5,6 +5,7 @@ ROOT=$(CDPATH='' cd -- "$(dirname -- "$0")/.." && pwd)
 cd "$ROOT"
 interpreter=python3
 run() { PYTHONDONTWRITEBYTECODE=1 exec "$interpreter" "$@"; }
+staged_packages() { run -c 'import sys; sys.path.insert(0, "tools/testenv"); from stage import staged_packages; print(staged_packages() or "")'; }
 command=${1:-}
 [ "$#" -gt 0 ] && shift
 case "$command" in
@@ -14,11 +15,12 @@ case "$command" in
     stage-models) run tools/testenv/local_assets.py "$@" ;;
     older-lock) run tools/testenv/older_lock.py "$@" ;;
     provider) run tools/testenv/provider.py "$@" ;;
+    staged-packages) staged_packages ;;
     stage-docs)
         # Render the manual into target/manual/<manual ID>. Add the staged runtime pages when they exist.
         id=$(tools/release/manual-id)
         out="target/manual/$id"
-        packages=$(run -c 'import sys; sys.path.insert(0, "tools/testenv"); from stage import staged_packages; print(staged_packages() or "")')
+        packages=$(staged_packages)
         if [ -n "$packages" ]; then
             set -- --packages "$packages" "$@"
         else
@@ -30,5 +32,5 @@ case "$command" in
         mv "$out.part" "$out"
         echo "$out"
         ;;
-    *) echo "Usage: tools/test-env stage|stage-docs|stage-models|older-lock|provider|trial|test-fold-replay [ARGS]" >&2; exit 2 ;;
+    *) echo "Usage: tools/test-env stage|staged-packages|stage-docs|stage-models|older-lock|provider|trial|test-fold-replay [ARGS]" >&2; exit 2 ;;
 esac

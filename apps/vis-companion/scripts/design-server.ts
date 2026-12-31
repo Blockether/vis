@@ -1,12 +1,10 @@
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { statSync } from 'node:fs';
-import { mkdtemp, readdir, readFile, rm } from 'node:fs/promises';
 import { createServer, type ServerResponse } from 'node:http';
-import { tmpdir } from 'node:os';
-import { extname, join, relative, resolve, sep } from 'node:path';
+import { extname, join, resolve, sep } from 'node:path';
 import type { Plugin, ViteDevServer } from 'vite';
 import { readCatalog } from '../../../plugins/map/catalog.mjs';
-import { renderManual } from '../../vis-docs/manual.ts';
+import { manualFiles, manualWatcher, updateManual } from './manual-preview.ts';
 import references from '../src/design/references.json' with { type: 'json' };
 
 const types: Record<string, string> = {
@@ -20,71 +18,87 @@ const sdkPage = `<!doctype html><html lang="en"><head><meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <title>${references.find(section => section.id === 'sdk')!.title}</title></head><body><div id="root"></div>
   <script id="catalog" type="application/json"></script>
-  <script type="module" src="/src/design/SdkMap.tsx"></script></body></html>`;
-
-// A save during a build can start a new generation. Never serve a mix of the two.
-async function manualFiles(repo: string, renderer?: string) {
-  const temp = await mkdtemp(join(tmpdir(), 'vis-manual-'));
-  const out = join(temp, 'docs');
-  try {
-    await renderManual(repo, out, join(temp, 'packages'), { renderer });
-    const files = new Map<string, Buffer>();
-    for (const entry of await readdir(out, { recursive: true, withFileTypes: true })) {
-      if (!entry.isFile()) continue;
-      const file = join(entry.parentPath, entry.name);
-      files.set(relative(out, file).split(sep).join('/'), await readFile(file));
-    }
-    return files;
-  } finally {
-    await rm(temp, { recursive: true, force: true });
-  }
-}
+  <script type="module" src="/src/design/main.tsx"></script></body></html>`;
 
 // Coalesce saves. Keep serving the last successful build until its replacement is complete.
-export function referenceSource<T>(build: () => Promise<T>, notify: () => void, report: (error: unknown) => void) {
+export function referenceSource<T>(
+  build: (previous: T | undefined, changes: string[]) => Promise<T>,
+  notify: (value: T) => void, report: (error: unknown) => void,
+) {
+  const dirty = new Set<string>();
   let current: Promise<T> | undefined;
   let timer: NodeJS.Timeout | undefined;
   let revision = 0;
+  let running = false;
+
+  async function rebuild() {
+    if (!current || running) return;
+    running = true;
+    const save = revision;
+    try {
+      const value = await build(await current, [...dirty]);
+      if (revision !== save) return;
+      current = Promise.resolve(value);
+      dirty.clear();
+      notify(value);
+    } catch (error) {
+      if (revision === save) report(error);
+    } finally {
+      running = false;
+      if (revision !== save) schedule();
+    }
+  }
+
+  function schedule() {
+    clearTimeout(timer);
+    timer = setTimeout(() => { void rebuild(); }, 12);
+  }
+
   return {
     read() {
       if (!current) {
-        const first = build();
+        dirty.clear();
+        const first = build(undefined, []);
         current = first;
         void first.catch(() => { if (current === first) current = undefined; });
       }
       return current;
     },
-    change() {
+    change(file = '') {
       if (!current) return;
-      const save = ++revision;
-      clearTimeout(timer);
-      timer = setTimeout(() => {
-        const next = build();
-        void next.then(() => {
-          if (revision !== save) return;
-          current = next;
-          notify();
-        }, report);
-      }, 100);
+      dirty.add(file);
+      revision++;
+      if (!running) schedule();
     },
   };
 }
 
 function referencePages(server: ViteDevServer) {
   const repo = resolve(server.config.root, '../..');
+  const ws = server.ws;
   const rust = join(repo, 'crates/tools/vis-dev/src');
-  const docs = [join(repo, 'resources/vis-docs'), join(repo, 'contract/schema'), rust];
+  const root = join(repo, 'resources/vis-docs');
+  const schema = join(repo, 'contract/schema');
+  const sources = ['manual.rs', 'manual_md.rs', 'openapi.rs', 'lib.rs'].map(name => join(rust, name));
   const binary = resolve(repo, process.env.CARGO_TARGET_DIR ?? 'target', 'debug',
     process.platform === 'win32' ? 'vis-manual.exe' : 'vis-manual');
   const report = (error: unknown) => server.config.logger.error('Reference page: ' + String(error));
-  const manual = referenceSource(async () => {
+  const manual = referenceSource<Awaited<ReturnType<typeof manualFiles>>>(async (previous, changes) => {
+    if (previous && changes.length && !changes.includes('')) {
+      const updated = await updateManual(repo, binary, previous, changes);
+      if (updated) return updated;
+    }
     // Reuse a current renderer without waiting for unrelated Cargo jobs.
     const built = statSync(binary, { throwIfNoEntry: false })?.mtimeMs;
-    const current = built && (await readdir(rust, { recursive: true }))
-      .filter(file => file.endsWith('.rs'))
-      .every(file => statSync(join(rust, file)).mtimeMs <= built);
+    const current = built && sources.every(file => statSync(file).mtimeMs <= built);
     return manualFiles(repo, current ? binary : undefined);
-  }, () => server.ws.send('vis:reference', 'docs'), report);
+  }, ({ updates }) => {
+    for (const name of updates) {
+      ws.send(name.startsWith('assets/') ? 'vis:asset' : 'vis:reference', name);
+    }
+  }, report);
+  const watcher = manualWatcher(root, manual.change, report);
+  server.httpServer?.once('close', watcher.close);
   let inputs = new Set<string>();
   const catalog = referenceSource(async () => {
     const next = new Set<string>();
@@ -92,10 +106,11 @@ function referencePages(server: ViteDevServer) {
     server.watcher.add([...next].filter(file => !inputs.has(file)));
     inputs = next;
     return catalogJson;
-  }, () => server.ws.send('vis:reference', 'sdk'), report);
-  server.watcher.add(docs);
+  }, () => ws.send('vis:reference', 'sdk'), report);
+  server.watcher.add([root, schema, ...sources]);
   server.watcher.on('all', (_, file) => {
-    if (docs.some(dir => file.startsWith(dir + sep))) manual.change();
+    if (file.startsWith(root + sep)) watcher.changed(file);
+    else if (sources.includes(file) || file.startsWith(schema + sep)) manual.change();
     if (inputs.has(file)) catalog.change();
   });
 
@@ -117,20 +132,20 @@ function referencePages(server: ViteDevServer) {
     const name = path.slice('/docs/'.length) || 'index.html';
     const type = types[extname(name)];
     if (!type) return response.writeHead(404).end();
-    const files = await manual.read();
+    const { files } = await manual.read();
     const body = files.get(name);
     if (!body) return response.writeHead(404).end();
+    watcher.open(name);
     if (type !== 'text/html') {
       response.setHeader('Content-Type', type);
       response.end(body);
       return;
     }
-    const page = body.toString()
-      // Rust emits these modules alongside the article, outside Vite's root.
-      .replaceAll('<script type="module" src="assets/', '<script vite-ignore type="module" src="assets/')
-      .replaceAll('href="/openapi.json"', 'href="openapi.json"')
+    const html = body.toString().replaceAll('href="/openapi.json"', 'href="openapi.json"');
+    if (new URLSearchParams(url.split('?')[1]).has('article')) return response.end(html);
+    const page = html
       .replace('</head>', '<link rel="stylesheet" href="assets/article.css"></head>')
-      .replace('</body>', '<script data-reference-entry type="module" src="/src/design/Manual.tsx"></script></body>');
+      .replace('</body>', '<script data-reference-entry type="module" src="/src/design/main.tsx"></script></body>');
     response.end(await server.transformIndexHtml('/docs/' + name, page));
   };
 }

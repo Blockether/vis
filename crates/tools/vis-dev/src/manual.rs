@@ -7,7 +7,7 @@
 //! The gateway serves these files under `/docs`.
 //!
 //! With `--public`, the output is the static docs site
-//! (`apps/vis-docs`): relative links, linked styles and scripts, `index.html`
+//! (`apps/vis-docs`): relative links, linked styles, `index.html`
 //! and `openapi.json`. It has no alias files and no
 //! `SOURCE` file. `--source-json <file>` writes the page list that `build.mjs` reads.
 
@@ -26,6 +26,7 @@ use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
 use std::fs;
+use std::io::Write as _;
 use std::path::{Component, Path, PathBuf};
 use std::process::Command;
 
@@ -41,14 +42,14 @@ const RUNTIME_SECTION: &str = "Runtime manuals";
 
 type Result<T> = std::result::Result<T, String>;
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Deserialize, Serialize)]
 struct Toc {
     level: u8,
     id: String,
     text: String,
 }
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Deserialize, Serialize)]
 struct Page {
     slug: String,
     title: String,
@@ -61,7 +62,11 @@ struct Page {
     md: String,
     html: String,
     toc: Vec<Toc>,
-    #[serde(rename = "runtime?", skip_serializing_if = "std::ops::Not::not")]
+    #[serde(
+        default,
+        rename = "runtime?",
+        skip_serializing_if = "std::ops::Not::not"
+    )]
     runtime: bool,
 }
 
@@ -170,10 +175,12 @@ struct Guide<'a> {
     md: &'a str,
 }
 
-#[derive(Debug)]
+#[derive(Debug, Deserialize)]
 struct Site {
+    #[serde(rename = "site")]
     info: SiteInfo,
     pages: Vec<Page>,
+    #[serde(default)]
     aliases: BTreeMap<String, String>,
 }
 
@@ -219,6 +226,16 @@ fn main() -> std::io::Result<()> {
 
 /// Run the `manual` task.
 fn run(root: &Path, args: &[&str]) -> Result<()> {
+    if let ["--preview-page", slug] = args {
+        let site = serde_json::from_str(
+            &std::io::read_to_string(std::io::stdin()).map_err(|error| error.to_string())?,
+        )
+        .map_err(|error| format!("Invalid manual navigation: {error}"))?;
+        let preview = preview_page(&root.join("resources/vis-docs"), site, slug)?;
+        return std::io::stdout()
+            .write_all(json_text(&preview)?.as_bytes())
+            .map_err(|error| error.to_string());
+    }
     let options = parse_args(root, args)?;
     let site = collect(&options.docs, options.packages.as_deref())?;
     if options.public {
@@ -484,7 +501,7 @@ fn first_h1(markdown: &str) -> Option<String> {
 
 // Collect the pages.
 
-fn collect(docs: &Path, packages: Option<&Path>) -> Result<Site> {
+fn core_pages(docs: &Path, only: Option<&str>) -> Result<(SiteInfo, Vec<Page>)> {
     let SiteFile { site: info, nav } = serde_json::from_str(&read_text(&docs.join("site.json"))?)
         .map_err(|error| format!("Malformed site.json: {error}"))?;
     let mut pages = Vec::new();
@@ -492,7 +509,10 @@ fn collect(docs: &Path, packages: Option<&Path>) -> Result<Site> {
         let alone = module.pages.map(|pages| vec![Group { group: None, pages }]);
         let groups = module.groups.or(alone);
         for Group { group, pages: rows } in groups.ok_or("A site.json module has no pages")? {
-            for row in rows {
+            for row in rows
+                .into_iter()
+                .filter(|row| only.is_none_or(|name| row.page == name))
+            {
                 let slug = row.page;
                 let markdown = read_text(&docs.join(format!("{slug}.md")))?;
                 let (html, toc) =
@@ -517,6 +537,11 @@ fn collect(docs: &Path, packages: Option<&Path>) -> Result<Site> {
             }
         }
     }
+    Ok((info, pages))
+}
+
+fn collect(docs: &Path, packages: Option<&Path>) -> Result<Site> {
+    let (info, mut pages) = core_pages(docs, None)?;
     let named: BTreeSet<&str> = pages.iter().map(|page| page.slug.as_str()).collect();
     let mut unnavigated = Vec::new();
     for entry in fs::read_dir(docs).map_err(|error| format!("Cannot read docs: {error}"))? {
@@ -1091,24 +1116,17 @@ fn page_html(site: &Site, chrome: &Chrome, page: &Page) -> String {
     out.push_str("</article></main>");
     out.push_str(&toc_html(&page.toc));
     out.push_str("</div>");
-    match mode {
-        Mode::Gateway => {
-            let _ = write!(out, "<script>{}</script>", chrome.script);
+    // Vite supplies the public entry. Only the standalone gateway needs these scripts.
+    if mode == Mode::Gateway {
+        let _ = write!(out, "<script>{}</script>", chrome.script);
+        for module in ["select-init.js", "search-init.js"] {
+            let _ = write!(
+                out,
+                "<script type=\"module\" src=\"{}\"></script>",
+                asset(module)
+            );
         }
-        Mode::Public => out.push_str(
-            "<script src=\"assets/prism.min.js\" defer></script><script src=\"assets/docs.js\" defer></script>",
-        ),
     }
-    let _ = write!(
-        out,
-        "<script type=\"module\" src=\"{}\"></script>",
-        asset("select-init.js")
-    );
-    let _ = write!(
-        out,
-        "<script type=\"module\" src=\"{}\"></script>",
-        asset("search-init.js")
-    );
     out.push_str("</body></html>");
     out
 }
@@ -1194,7 +1212,7 @@ fn write_file(path: &Path, bytes: &[u8]) -> Result<()> {
     clippy::filetype_is_file,
     reason = "accept only regular files, not links or devices"
 )]
-fn copy_tree(from: &Path, to: &Path) -> Result<()> {
+fn copy_tree(from: &Path, to: &Path, mode: Mode) -> Result<()> {
     for entry in
         fs::read_dir(from).map_err(|error| format!("Cannot read {}: {error}", from.display()))?
     {
@@ -1204,8 +1222,11 @@ fn copy_tree(from: &Path, to: &Path) -> Result<()> {
             .map_err(|error| format!("Cannot read {}: {error}", from.display()))?;
         let target = to.join(entry.file_name());
         if kind.is_dir() {
-            copy_tree(&entry.path(), &target)?;
+            copy_tree(&entry.path(), &target, mode)?;
         } else if kind.is_file() {
+            if mode == Mode::Public && target.extension().is_some_and(|ext| ext == "js") {
+                continue;
+            }
             let bytes = fs::read(entry.path())
                 .map_err(|error| format!("Cannot read {}: {error}", entry.path().display()))?;
             write_file(&target, &bytes)?;
@@ -1235,7 +1256,7 @@ fn write_site(out: &Path, docs: &Path, site: &Site, source: &str) -> Result<()> 
             read_text(&assets.join("docs.js"))?
         ),
     };
-    copy_tree(&assets, &out.join("assets"))?;
+    copy_tree(&assets, &out.join("assets"), mode)?;
     write_file(
         &out.join("assets/search.json"),
         search_json(site, mode)?.as_bytes(),
@@ -1260,16 +1281,63 @@ fn write_site(out: &Path, docs: &Path, site: &Site, source: &str) -> Result<()> 
 }
 
 /// Write the static manual of the public docs site.
+/// The dev server caches the navigation from --source-json, without the page bodies.
+/// Return None when another page also needs to change.
+#[derive(Serialize)]
+struct Preview {
+    html: String,
+    rows: Vec<SearchRow>,
+}
+
+fn preview_page(docs: &Path, mut site: Site, slug: &str) -> Result<Option<Preview>> {
+    let (_, mut pages) = core_pages(docs, Some(slug))?;
+    let page = pages
+        .pop()
+        .ok_or_else(|| format!("Unknown manual page: {slug}"))?;
+    let nav = nav_html(&site, slug, Mode::Public);
+    let runtimes = site.pages.iter().any(|page| page.runtime);
+    let cached = site
+        .pages
+        .iter_mut()
+        .find(|row| row.slug == slug)
+        .ok_or_else(|| format!("Missing cached page: {slug}"))?;
+    // Runtime manuals validate their links against the core headings.
+    if runtimes
+        && cached
+            .toc
+            .iter()
+            .map(|row| &row.id)
+            .ne(page.toc.iter().map(|row| &row.id))
+    {
+        return Ok(None);
+    }
+    cached.title.clone_from(&page.title);
+    cached.toc.clone_from(&page.toc);
+    if nav != nav_html(&site, slug, Mode::Public) {
+        return Ok(None);
+    }
+    let html = page_html(&site, &public_chrome(), &page);
+    site.pages = vec![page];
+    Ok(Some(Preview {
+        html,
+        rows: search_rows(&site, Mode::Public),
+    }))
+}
+
+fn public_chrome() -> Chrome {
+    Chrome {
+        mode: Mode::Public,
+        css: String::new(),
+        script: String::new(),
+    }
+}
+
 fn write_public(root: &Path, out: &Path, docs: &Path, site: &Site) -> Result<()> {
     if site.pages.is_empty() {
         return Err("No manual pages found.".to_owned());
     }
-    let chrome = Chrome {
-        mode: Mode::Public,
-        css: String::new(),
-        script: String::new(),
-    };
-    copy_tree(&docs.join("assets"), &out.join("assets"))?;
+    let chrome = public_chrome();
+    copy_tree(&docs.join("assets"), &out.join("assets"), chrome.mode)?;
     write_file(
         &out.join("assets/search.json"),
         search_json(site, Mode::Public)?.as_bytes(),
@@ -1409,23 +1477,51 @@ mod tests {
     }
 
     #[test]
+    fn preview_matches_public_html_and_search_after_a_save() {
+        let docs = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../resources/vis-docs");
+        let site = collect(&docs, None).unwrap();
+        let mut cached: Site = serde_json::from_str(&source_json(&site).unwrap()).unwrap();
+        for page in &mut cached.pages {
+            page.md.clear();
+            page.html.clear();
+        }
+        let preview = preview_page(&docs, cached, "index").unwrap().unwrap();
+        let page = site.pages.iter().find(|page| page.slug == "index").unwrap();
+        let chrome = public_chrome();
+        assert_eq!(preview.html, page_html(&site, &chrome, page));
+        let expected = search_rows(&site, Mode::Public)
+            .into_iter()
+            .filter(|row| row.href.split('#').next() == Some("index.html"))
+            .collect::<Vec<_>>();
+        assert_eq!(
+            json_text(&preview.rows).unwrap(),
+            json_text(&expected).unwrap()
+        );
+        assert!(preview_page(&docs, site, "../unknown").is_err());
+    }
+
+    #[test]
     fn public_pages_link_local_assets_and_manual_pages() {
         let site = Site {
             info: SiteInfo::default(),
             pages: vec![page("tasks", "# Tasks\n\nSee [x](tasks.md#a).\n")],
             aliases: BTreeMap::new(),
         };
-        let chrome = Chrome {
-            mode: Mode::Public,
-            css: String::new(),
-            script: String::new(),
-        };
+        let chrome = public_chrome();
         let html = page_html(&site, &chrome, &site.pages[0]);
         assert!(html.contains("<link rel=\"stylesheet\" href=\"assets/theme.css\">"));
         assert!(html.contains("<a href=\"tasks.html\" class=\"active\">Tasks</a></nav>"));
         assert!(html.contains("<a href=\"tasks.html#a\">x</a>"));
-        assert!(html.contains("<script src=\"assets/prism.min.js\" defer></script>"));
-        assert!(!html.contains("<style>") && !html.contains("<script>"));
+        assert!(!html.contains("<style>") && !html.contains("<script"));
+        let gateway = Chrome {
+            mode: Mode::Gateway,
+            css: String::new(),
+            script: "start();".to_owned(),
+        };
+        let local = page_html(&site, &gateway, &site.pages[0]);
+        assert!(local.contains("<script>start();</script>"));
+        assert!(local.contains("/docs/assets/select-init.js"));
+        assert!(local.contains("/docs/assets/search-init.js"));
         let source: Value =
             serde_json::from_str(&source_json(&site).unwrap()).expect("source JSON");
         let row = &source["pages"][0];

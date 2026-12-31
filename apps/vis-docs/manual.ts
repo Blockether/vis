@@ -14,14 +14,7 @@ export async function renderManual(repoRoot: string, out: string, stagedPackages
   // directory, so that the renderer and the tests read the same packages.
   await rm(stagedPackages, { recursive: true, force: true });
   await mkdir(stagedPackages, { recursive: true });
-  const { stdout } = await run(
-    'python3',
-    [
-      '-c',
-      'import sys; sys.path.insert(0, "tools/testenv"); from stage import staged_packages; print(staged_packages() or "")',
-    ],
-    { cwd: repoRoot, encoding: 'utf8' },
-  );
+  const { stdout } = await run('sh', ['tools/test-env', 'staged-packages'], { cwd: repoRoot });
   const store = stdout.trim();
   if (store) {
     // The store also holds files such as the claims lock. Use only the runtime folders.
@@ -50,6 +43,9 @@ export async function renderManual(repoRoot: string, out: string, stagedPackages
 
   // Preserve the standalone stylesheet. Keep its button rules off Companion controls.
   const css = await readFile(join(out, 'assets/theme.css'), 'utf8');
-  await writeFile(join(out, 'assets/article.css'),
-    '@scope (.manual-content) to ([data-code-copy]) {\n' + css.replaceAll(':root', ':scope') + '\n}');
+  await writeFile(join(out, 'assets/article.css'), articleCss(css));
+}
+
+export function articleCss(css: string) {
+  return '@scope (.manual-content) to ([data-code-copy]) {\n' + css.replaceAll(':root', ':scope') + '\n}';
 }
