@@ -52,9 +52,9 @@ it('puts one independent switch after the server name without a disclosure', asy
   expect(screen.getByRole('status', { name: 'linear: Saving…' })).toBeVisible();
   await waitFor(() => expect(control).toHaveAttribute('aria-checked', 'false'));
   const indicator = await screen.findByRole('status', { name: 'linear: Saved' });
-  expect(indicator).toHaveClass('sr-only');
+  expect(indicator).toBeVisible();
   expect(indicator).toHaveTextContent('Saved');
-  expect(indicator.querySelector('svg')).toBeNull();
+  expect(indicator.querySelector('.lucide-check')).toBeVisible();
   expect(client.setMcpServerEnabled).toHaveBeenCalledExactlyOnceWith('linear', false, undefined);
   expect(row).not.toHaveAttribute('aria-expanded');
   fireEvent.click(row);

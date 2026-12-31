@@ -1,0 +1,7 @@
+/* Match field text without changing the size of icons or secondary tags. */
+@media not (pointer: coarse) {
+  [data-slot="form-label"] :is([data-slot="input"], [data-slot="textarea"], [data-slot="select-trigger"]),
+  [data-slot="form-label"] label > [data-slot="text"]:first-child {
+    @apply text-scale-body;
+  }
+}

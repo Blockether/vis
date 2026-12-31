@@ -24,6 +24,7 @@
 @import './components/DraftEditor/DraftEditor.css';
 @import './components/DropdownMenu/DropdownMenu.css';
 @import './components/FloatingWindow/FloatingWindow.css';
+@import './components/FormLabel/FormLabel.css';
 @import './components/ImageNodeView/ImageNodeView.css';
 @import './components/ImageViewer/ImageViewer.css';
 @import './components/Input/Input.css';

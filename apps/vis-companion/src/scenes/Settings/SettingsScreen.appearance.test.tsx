@@ -34,7 +34,7 @@ it('restores Modern from the single theme picker', async () => {
   await user.click(await screen.findByRole('option', { name: 'Modern' }));
   await waitFor(() => expect(root.dataset.style).toBe('modern'));
   expect(screen.getByText('Modern')).toHaveClass('type-picker-value', 'emphasis-strong');
-  expect(screen.getByLabelText('Theme: Saved').querySelector('svg')).toBeNull();
+  expect(screen.getByLabelText('Theme: Saved').querySelector('.lucide-check')).toBeVisible();
   delete root.dataset.style;
   paintStoredTheme();
   expect(root.dataset.style).toBe('modern');

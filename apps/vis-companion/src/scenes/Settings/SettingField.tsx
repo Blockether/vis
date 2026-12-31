@@ -320,6 +320,7 @@ function labelled(options: { value: string; label: string }[], labels: Record<st
 
 /** A field in a card, with the card's trash on the same row when it is the first field. */
 function CardField({
+  optional,
   path,
   label,
   hint,
@@ -331,12 +332,13 @@ function CardField({
   hint?: string;
   onRemove?: () => void;
   removeLabel?: string;
+  optional?: boolean;
   path: string;
   children: ReactNode;
 }) {
   const status = useContext(NestedFieldStatus);
   const field = (
-    <FormLabel label={label} hint={hint} status={status(path)}>
+    <FormLabel optional={optional} label={label} hint={hint} status={status(path)}>
       {children}
     </FormLabel>
   );
@@ -512,7 +514,7 @@ function RootsEditor({ setting, value, disabled, onChange }: FieldProps) {
                 onValueChange={(next) => update(index, 'access', next)}
               />
             </CardField>
-            <CardField path={`${index}.description`} label="Description" hint="Optional. Tells the agent what the folder holds.">
+            <CardField path={`${index}.description`} label="Description" optional hint="Tells the agent what the folder holds.">
               <Input
                 aria-label={`Root description ${index + 1}`}
                 placeholder="Project notes"
@@ -682,7 +684,7 @@ function NetworkRules({
                 onValueChange={(next) => update(index, 'access', next)}
               />
             </CardField>
-            <CardField path={`rules.${index}.methods`} label="Methods" hint="Optional. Pick methods to replace the access level.">
+            <CardField path={`rules.${index}.methods`} label="Methods" optional hint="Pick methods to replace the access level.">
               <Select
                 aria-label={`Rule ${index + 1} methods`}
                 className="w-full"

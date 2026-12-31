@@ -1,4 +1,4 @@
-import { AlertIcon, LoadingIcon } from '@/components/Icons/Icons';
+import { AlertIcon, CheckIcon, LoadingIcon, PencilIcon } from '@/components/Icons/Icons';
 import type { SaveStatus } from '@/lib/ui/use-save-status';
 
 const feedback = {
@@ -14,15 +14,14 @@ export function SaveIndicator({ status = 'idle', label }: {
 }) {
   if (status === 'idle') return null;
   const { message, ink } = feedback[status];
-  if (status === 'saved') {
-    return <span role="status" aria-label={`${label}: ${message}`} className="sr-only">{message}</span>;
-  }
   return (
     <span role="status" aria-label={`${label}: ${message}`} title={message} data-save-status={status}
       className={`inline-flex shrink-0 items-center justify-center align-middle ml-(--layout-xs) size-(--icon-row) ${ink}`}>
+      {status === 'saved' && <span className="sr-only">{message}</span>}
       {status === 'saving' ? <LoadingIcon className="size-(--icon-row)" />
         : status === 'error' ? <AlertIcon className="size-(--icon-row)" />
-        : <span aria-hidden="true" className="size-(--status-mark-size) bg-current" />}
+        : status === 'saved' ? <CheckIcon className="size-(--icon-row)" />
+        : <PencilIcon className="size-(--icon-row)" />}
     </span>
   );
 }

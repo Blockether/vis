@@ -403,6 +403,22 @@ async function check(page) {
   const levels = page.locator('#level-slider');
   await levels.getByRole('tab', { name: 'Plain' }).click();
   assert.equal(await levels.getByRole('slider').getAttribute('aria-label'), 'Effort');
+  const form = page.locator('#form-label');
+  const formMetrics = await form.locator('[data-slot="form-label"]').evaluateAll(rows => rows.map(row => {
+    const labelNode = row.querySelector('label > [data-slot="text"]');
+    const label = getComputedStyle(labelNode);
+    const field = getComputedStyle(row.querySelector('input'));
+    const mark = row.querySelector('[data-setting-info], [data-save-status]');
+    const box = row.querySelector('input').getBoundingClientRect();
+    const edge = box.top > labelNode.getBoundingClientRect().bottom ? box.right : box.left;
+    return {
+      matches: field.fontSize === label.fontSize && field.lineHeight === label.lineHeight,
+      inset: mark && edge - mark.getBoundingClientRect().right,
+    };
+  }));
+  assert(formMetrics.length && formMetrics.every(row => row.matches), 'Match field and label typography');
+  const marks = formMetrics.flatMap(row => row.inset === null ? [] : [row.inset]);
+  assert(marks.length && marks.every(inset => inset >= 0 && inset <= 10), 'Align form icons above the right edge or beside the left edge');
   await checkColourFields(page);
   const palette = await page.locator('#color-picker').getAttribute('data-roles');
   assert(palette.includes('--palette-dialog-hint'));

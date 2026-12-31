@@ -4,6 +4,7 @@ import { useEffect, useRef, useState } from 'react';
 import { applicantPath } from '@/lib/applicantQr';
 import type { EnrollmentPrompt } from '@/lib/enrollment';
 import { Button } from '@/components/Button/Button';
+import { FormLabel } from '@/components/FormLabel/FormLabel';
 import { Input } from '@/components/Input/Input';
 import { Checkbox } from '@/components/Checkbox/Checkbox';
 
@@ -81,10 +82,10 @@ function Profile({ name, setName, invalid }: {
   if (name === undefined) return null;
   return (
     <>
-      <label className="grid gap-(--layout-xs)">Display name (optional)
+      <FormLabel label="Display name" optional>
         <Input aria-label="Display name (optional)" value={name} onChange={event => setName(event.target.value)}
           maxLength={64} autoComplete="off" aria-invalid={invalid} />
-      </label>
+      </FormLabel>
       <p>Joining shares this name with the inviter. Leave it blank to omit it.</p>
       {invalid && <p role="alert">Enter a name with a letter or number and no control characters.</p>}
     </>

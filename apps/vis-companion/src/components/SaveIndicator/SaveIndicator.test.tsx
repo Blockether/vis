@@ -33,3 +33,23 @@ it('clears only confirmed saves and never clears a newer change', () => {
   act(() => vi.advanceTimersByTime(2000));
   expect(result.current.status).toBe('idle');
 });
+
+it('marks optional fields and unsaved edits without exposing the glyphs as names', () => {
+  render(<FormLabel label="Alias" optional status="dirty"><input /></FormLabel>);
+  expect(screen.getByRole('textbox', { name: 'Alias (optional)' })).toBeVisible();
+  expect(screen.getByTitle('Optional').tagName).toBe('SUP');
+  expect(screen.getByTitle('Optional')).toHaveAttribute('aria-hidden', 'true');
+  expect(screen.getByRole('status', { name: 'Alias: Unsaved' }).querySelector('.lucide-pencil')).toBeVisible();
+});
+
+it('shows a check for two seconds after a confirmed save', () => {
+  vi.useFakeTimers();
+  const { result } = renderHook(useSaveStatus);
+  act(() => result.current.setStatus('saved'));
+  const field = () => <FormLabel label="Alias" status={result.current.status}><input /></FormLabel>;
+  const view = render(field());
+  expect(screen.getByRole('status', { name: 'Alias: Saved' }).querySelector('.lucide-check')).toBeVisible();
+  act(() => vi.advanceTimersByTime(2000));
+  view.rerender(field());
+  expect(screen.queryByRole('status')).toBeNull();
+});

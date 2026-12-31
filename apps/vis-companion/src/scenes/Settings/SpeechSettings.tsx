@@ -591,7 +591,7 @@ function VoiceImport({ model }: { model: VoiceLibraryModel }) {
               </FormLabel>
               <FormLabel
                 label="Language"
-                hint="Optional — the tag this clip speaks in, like en or en-GB."
+                optional hint="The tag this clip speaks in, like en or en-GB."
               >
                 <Input
                   value={language}
@@ -601,7 +601,7 @@ function VoiceImport({ model }: { model: VoiceLibraryModel }) {
               </FormLabel>
               <FormLabel
                 label="What the clip says"
-                hint="Optional — a transcript helps the model match your voice."
+                optional hint="A transcript helps the model match your voice."
               >
                 <Input
                   value={says}

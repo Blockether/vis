@@ -25,7 +25,8 @@
 }
 
 .settings-view [data-slot="item-choice-cell"][aria-pressed="false"] > [data-slot="text"]:is(.type-description, .type-description-compact), .settings-view :is([data-slot="select-trigger"], [data-slot="input"], [data-slot="commit-input"]):not([data-transcript-preview] *) {
-  @apply text-scale-body emphasis-regular text-setting-value;
+  @apply emphasis-regular text-setting-value;
+  &:not([data-slot="form-label"] *) { @apply text-scale-body; }
 }
 
 .settings-view [data-slot="item-choice-cell"][aria-pressed="true"] > [data-slot="text"]:is(.type-description, .type-description-compact) {
@@ -41,7 +42,7 @@
 :is(.settings-view, .project-list, [data-slot="sidebar-search"]) .type-navigation-section { @apply text-scale-message; }
 :is(.settings-view nav, .project-list, [data-slot="sidebar-search"]) .type-navigation-detail { @apply text-scale-body; }
 
-.settings-view [data-slot="text"]:not([data-transcript-preview] *):is(.type-label, .type-label-compact, .type-section, .type-head, .type-heading, .type-subhead) {
+.settings-view [data-slot="text"]:not([data-transcript-preview] *, [data-slot="form-label"] *):is(.type-label, .type-label-compact, .type-section, .type-head, .type-heading, .type-subhead) {
   @apply text-scale-title;
 }
 

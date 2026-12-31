@@ -163,7 +163,7 @@ export function StringSetting({
         save();
       }}
     >
-      <FormLabel status={fieldStatus(feedback, changed, changed && !canSave)} label={toggle.label} hint={toggle.description} tag={<SettingTag />}>
+      <FormLabel optional={toggle.is_optional} status={fieldStatus(feedback, changed, changed && !canSave)} label={toggle.label} hint={toggle.description} tag={<SettingTag />}>
         {multiline ? (
           <Input multiline aria-label={toggle.label} value={draft} disabled={busy || disabled}
             onChange={(event) => edit(event.target.value)} />
@@ -1636,7 +1636,7 @@ function StdioFields({ model }: { model: McpServersModel }) {
           spellCheck={false}
         />
       </FormLabel>
-      <FormLabel label="Working directory" status={writes.field('cwd')} hint="Optional. Run the program from this directory.">
+      <FormLabel optional label="Working directory" status={writes.field('cwd')} hint="Run the program from this directory.">
         <Input disabled={writes.closing}
           value={cwd}
           onChange={(event) => setCwd(event.target.value)}

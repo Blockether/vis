@@ -228,7 +228,7 @@ function ApiKeyFields({ auth, flow }: {
       </FormLabel>
       {flow.fields?.map((field) => (
         <div key={field.id} className="space-y-(--layout-sm)">
-          <FormLabel label={field.optional ? `${field.label} (optional)` : field.label}>
+          <FormLabel label={field.label} optional={field.optional}>
             <Input
               inputClassName={providerField}
               id={`provider-field-${field.id}`}
