@@ -72,6 +72,14 @@ fn terminal_child() {
     let Ok(case) = std::env::var(CHILD_CASE) else {
         return;
     };
+    if case.starts_with("operator-") {
+        super::super::super::tests::operator::run(&case, |name| {
+            let mut command = child(name);
+            command.env_clear().env(CHILD_CASE, name);
+            command
+        });
+        return;
+    }
     if case == "redirected-activation" {
         super::super::super::tests::redirected_activation();
         return;
@@ -263,6 +271,10 @@ impl Pty {
         let redirected = matches!(case, "redirected" | "redirected-activation");
         let controlling = case != "unattached";
         let mut command = child(case);
+        if case == "operator-boundary" {
+            // Keep the private fixture socket below Darwin's sun_path limit.
+            command.env(vis_contract::env::Var::TmpDir.name(), "/tmp");
+        }
         command
             .stdin(if redirected {
                 Stdio::piped()
@@ -358,7 +370,11 @@ impl Pty {
         self.finish_with_signal(None);
     }
 
-    fn finish_with_signal(mut self, signal: Option<libc::c_int>) {
+    fn finish_with_signal(self, signal: Option<libc::c_int>) {
+        self.finish_expecting(signal, b"");
+    }
+
+    fn finish_expecting(mut self, signal: Option<libc::c_int>, expected: &[u8]) {
         let deadline = Instant::now() + TIMEOUT;
         let mut unexpected = Vec::new();
         let status = loop {
@@ -415,7 +431,7 @@ impl Pty {
             assert!(output.is_empty(), "unexpected stderr");
         }
         assert!(
-            unexpected.is_empty(),
+            unexpected == expected,
             "unexpected terminal output: {}",
             String::from_utf8_lossy(&unexpected)
         );
@@ -455,6 +471,11 @@ fn poll_event(file: &File, events: libc::c_short, deadline: Instant) {
     // SAFETY: poll gets one initialized record with a live descriptor.
     let ready = unsafe { libc::poll(&raw mut fd, 1, timeout) };
     assert!(ready >= 0 || io::Error::last_os_error().kind() == io::ErrorKind::Interrupted);
+}
+
+#[test]
+fn operator_boundary_refuses_before_worker_access() {
+    Pty::start("operator-boundary").finish_expecting(None, b"worker");
 }
 
 #[test]
