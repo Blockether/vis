@@ -639,14 +639,7 @@ mod native {
         call: ShellCall,
     ) -> Result<ShellReply, ApiError> {
         let key = (format!("extension:{}", caller.name), session.clone());
-        let real = |rows: &[String]| -> Vec<PathBuf> {
-            rows.iter()
-                .filter_map(|row| vis_tools::jail::files::real_or_missing(Path::new(row)).ok())
-                .collect()
-        };
-        let read = real(&caller.read);
-        let mut read_write = real(&caller.read_write);
-        let worker_scratch = real(std::slice::from_ref(&caller.scratch));
+
         let ShellCall::Start(mut body) = call else {
             let saved = host.shells.get(&key);
             return if let Some(entry) = saved {
@@ -655,6 +648,27 @@ mod native {
                 idle(call)
             };
         };
+        if host.store.has_identity() {
+            // A built-in keeps its own actor, but never adds paths to the session jail.
+            let body = confined(body)?;
+            let entry = open(
+                host,
+                gateway,
+                key,
+                session,
+                Some((caller.name, Vec::new(), Vec::new())),
+            )
+            .await?;
+            return entry.actor.shell(ShellCall::Start(body)).await;
+        }
+        let real = |rows: &[String]| -> Vec<PathBuf> {
+            rows.iter()
+                .filter_map(|row| vis_tools::jail::files::real_or_missing(Path::new(row)).ok())
+                .collect()
+        };
+        let read = real(&caller.read);
+        let mut read_write = real(&caller.read_write);
+        let worker_scratch = real(std::slice::from_ref(&caller.scratch));
         let declared = read_write.clone();
         read_write.extend(worker_scratch.iter().cloned());
         let entry = open(
@@ -675,6 +689,43 @@ mod native {
         entry.actor.shell(ShellCall::Start(body)).await
     }
 
+    #[cfg(test)]
+    #[test]
+    fn identity_extensions_keep_the_session_authority_without_extra_grants() {
+        let live: Source = Arc::new(super::super::WorkerAuthority::new(Policy::default(), None));
+        let caller = |read, write| Some(("language".into(), read, write));
+        let (name, source) = shell_source(live.clone(), caller(vec![], vec![]), true).unwrap();
+        assert_eq!(name.as_deref(), Some("language"));
+        assert!(Arc::ptr_eq(&source, &live));
+        let extra = vec![std::env::temp_dir()];
+        assert!(shell_source(live.clone(), caller(extra.clone(), vec![]), true).is_err());
+        assert!(shell_source(live, caller(vec![], extra), true).is_err());
+    }
+
+    fn shell_source(
+        live: Source,
+        extra: Option<(String, Vec<PathBuf>, Vec<PathBuf>)>,
+        identity: bool,
+    ) -> Result<(Option<String>, Source), ApiError> {
+        let Some((name, read, read_write)) = extra else {
+            return Ok((None, live));
+        };
+        if identity && (!read.is_empty() || !read_write.is_empty()) {
+            return Err(denied("This session requires a confined Shell process."));
+        }
+        if read.is_empty() && read_write.is_empty() {
+            return Ok((Some(name), live));
+        }
+        Ok((
+            Some(name),
+            Arc::new(Granted {
+                inner: live,
+                read,
+                read_write,
+            }),
+        ))
+    }
+
     async fn open(
         host: &Installed,
         gateway: &Gateway,
@@ -684,9 +735,6 @@ mod native {
     ) -> Result<Arc<Entry>, ApiError> {
         let confinement = || denied("This session requires a confined Shell process.");
         let identity = host.store.has_identity();
-        if identity && extra.is_some() {
-            return Err(confinement());
-        }
         let mut grant = files::grant(&host.store, &host.configuration, session.clone())
             .await
             .map_err(|error| match error.status {
@@ -705,17 +753,7 @@ mod native {
             .as_ref()
             .filter(|facts| facts.is_member())
             .and_then(|facts| facts.session.owner_id.clone());
-        let (extension, source): (Option<String>, Source) = match extra {
-            Some((name, read, read_write)) => (
-                Some(name),
-                Arc::new(Granted {
-                    inner: grant.live,
-                    read,
-                    read_write,
-                }),
-            ),
-            None => (None, grant.live),
-        };
+        let (extension, source) = shell_source(grant.live, extra, identity)?;
         if !current
             .and_then(|facts| facts.root)
             .is_some_and(|root| Path::new(&root) == root_dir)

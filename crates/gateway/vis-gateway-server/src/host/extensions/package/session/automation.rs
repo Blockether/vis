@@ -75,6 +75,9 @@ pub(in crate::host) fn run_automation<'a>(
     call: AutomationCall,
 ) -> vis_gateway_core::ports::BoxFuture<'a, Result<Value, String>> {
     Box::pin(async move {
+        if host.store.has_identity() {
+            return Err("Extension automations are unavailable on an identity gateway.".into());
+        }
         let AutomationCall {
             owner,
             root,

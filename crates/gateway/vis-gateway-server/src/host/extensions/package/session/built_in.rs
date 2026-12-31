@@ -17,10 +17,23 @@ const ENTRY: &str = "vis";
 type Declaration = fn() -> Value;
 
 /// Build the worker of a built-in package, on its own thread.
-pub(super) type Make = fn() -> vis_extension::Extension;
+/// Only this module can mint a local worker from the static table.
+#[derive(Clone, Copy)]
+pub(super) struct Make {
+    name: &'static str,
+    create: Factory,
+}
+
+impl Make {
+    pub(super) fn matches(self, name: &str) -> bool {
+        self.name == name
+    }
+}
+
+type Factory = fn() -> vis_extension::Extension;
 
 /// Each built-in package, by name.
-const PACKAGES: [(&str, Declaration, Make); 4] = [
+const PACKAGES: [(&str, Declaration, Factory); 4] = [
     (
         "vis-lang-clojure",
         vis_lang_clojure::declaration,
@@ -214,7 +227,7 @@ pub(super) fn local(name: &str, make: Make, door: Door) -> vis_tools::worker::ho
         let door = door.clone();
         let local = vis_extension::serve_local(&name, move || {
             vis_lang::fs::enter(std::rc::Rc::new(door));
-            make()
+            (make.create)()
         })?;
         Ok(vis_tools::worker::host::ControlPipes::new(
             local.input,
@@ -234,6 +247,32 @@ pub(super) fn declares_provider(base: Option<&Path>, provider: &str) -> io::Resu
         }
     }
     Ok(false)
+}
+
+/// Never scan installed trees, bind interpreters or run discovery for an identity store.
+pub(super) fn only(
+    home: &Path,
+    user: &Path,
+    root: Option<&Path>,
+    realm: ConfigSources,
+) -> io::Result<Review> {
+    let mut review = Review::default();
+    let root = root.map(Path::canonical).transpose()?;
+    for (layer, directory) in layers(home, user, root.as_deref()) {
+        if layer == ExtensionLayer::Global && reads(realm, layer) {
+            select(
+                &PackageScope {
+                    home,
+                    user,
+                    session_root: root.as_deref(),
+                    layer,
+                    directory: &directory,
+                },
+                &mut review,
+            );
+        }
+    }
+    Ok(review)
 }
 
 /// Add the built-in packages to the global scope. A `.disabled` marker in
@@ -272,9 +311,9 @@ pub(super) fn select(source: &PackageScope<'_>, review: &mut Review) {
 
 fn snapshot(
     source: &PackageScope<'_>,
-    name: &str,
+    name: &'static str,
     declaration: Value,
-    make: Make,
+    make: Factory,
 ) -> io::Result<Snapshot> {
     let PackageScope {
         home,
@@ -310,7 +349,7 @@ fn snapshot(
         declaration,
         implementation: ENTRY.into(),
         native_entry: None,
-        built_in: Some(make),
+        built_in: Some(Make { name, create: make }),
         prepared: Object::new(),
         policy,
         session_root: session_root.map(Path::to_owned),
@@ -416,6 +455,37 @@ mod tests {
             let state = policy.read_write.iter().find(|path| home.starts_with(path));
             assert_eq!(state, None, "{name} reaches the gateway home");
         }
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[cfg(feature = "identity-bootstrap")]
+    #[tokio::test]
+    async fn identity_extensions_require_a_pinned_factory_and_project_only_door() {
+        let root = place("identity-door");
+        let home = root.join("state");
+        let user = root.join("user");
+        let project = root.join("project");
+        fs::create_dir_all(&home).unwrap();
+        fs::create_dir_all(&user).unwrap();
+        fs::write(home.join("config.yml"), "jail:\n  enabled: false\n").unwrap();
+        let realm = ConfigSources {
+            global: true,
+            project: false,
+        };
+        let mut rows = only(&home, &user, Some(&project), realm).unwrap().snapshots;
+        let mut row = rows.pop().unwrap();
+        let factory = row.built_in.take();
+        assert!(confine(&mut row, &user, realm).await.is_err());
+        row.built_in = rows.pop().unwrap().built_in;
+        assert!(confine(&mut row, &user, realm).await.is_err());
+        row.built_in = factory;
+        row.source_dir = Some(project.clone());
+        assert!(confine(&mut row, &user, realm).await.is_err());
+        row.source_dir = None;
+        confine(&mut row, &user, realm).await.unwrap();
+        assert!(row.vis_home.is_none() && row.state_directory.is_none());
+        assert!(row.policy.enabled && row.policy.read_only.is_empty());
+        assert_eq!(row.policy.read_write, [project]);
         fs::remove_dir_all(root).unwrap();
     }
 

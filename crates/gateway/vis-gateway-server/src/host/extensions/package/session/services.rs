@@ -335,7 +335,9 @@ impl Services {
     }
 
     pub(super) fn with_host_env(mut self, names: &[String]) -> Self {
-        self.host_env = names.to_vec();
+        if !self.store.has_identity() {
+            self.host_env = names.to_vec();
+        }
         self
     }
 
@@ -351,6 +353,9 @@ impl Services {
         session_root: Option<std::path::PathBuf>,
         vis_home: Option<std::path::PathBuf>,
     ) -> Self {
+        if self.store.has_identity() {
+            return self;
+        }
         let state = self.state_directory.as_ref().map(std::path::PathBuf::from);
         self.host_exec = host_exec::Approved::new(allowed, home, session_root, state, vis_home);
         self

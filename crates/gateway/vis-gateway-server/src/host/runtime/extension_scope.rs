@@ -375,10 +375,17 @@ impl Installed {
         let Some((package, resources)) = package.zip(self.resources.as_deref()) else {
             return BTreeSet::new();
         };
-        Workers::reviewed(self.home.clone(), root, resources, sources, package.clone())
-            .await
-            .map(|(rows, _)| approved_names(&rows))
-            .unwrap_or_default()
+        Workers::reviewed(
+            &self.store,
+            self.home.clone(),
+            root,
+            resources,
+            sources,
+            package.clone(),
+        )
+        .await
+        .map(|(rows, _)| approved_names(&rows))
+        .unwrap_or_default()
     }
 
     /// Running work can finish on its old code after a reload, but not without an
@@ -652,6 +659,7 @@ impl Installed {
         let mut complete = !self.packages.is_empty();
         for package in &self.packages {
             let read = Workers::reviewed(
+                &self.store,
                 self.home.clone(),
                 owner.map(Path::to_owned),
                 resources,

@@ -22,6 +22,23 @@ fn review(programs: Value) -> (Vec<Program>, BTreeMap<String, Program>) {
     (rows, allowed)
 }
 
+#[tokio::test]
+async fn identity_extensions_cannot_delegate_even_approved_background_programs() {
+    let (scratch, _, _) = reviewed();
+    let (store, opened, _worker) =
+        crate::store::NativeStore::start(":memory:".into(), scratch.0.clone()).unwrap();
+    opened.await.unwrap().unwrap();
+    for jail in [false, true] {
+        let (_, programs) =
+            review(json!({"cat":{"reason":"Read the fixture.","jail":jail,"background":true}}));
+        let services =
+            super::super::Services::new(store.clone().with_identity(true), "test".into())
+                .with_state_directory(Some(scratch.0.display().to_string()))
+                .with_host_exec(programs, scratch.0.clone(), None, None);
+        assert!(services.host_exec.is_none());
+    }
+}
+
 #[test]
 fn runs_an_approved_executable_outside_the_worker() {
     let (_scratch, approved, rows) = reviewed();

@@ -675,6 +675,7 @@ impl Installed {
         }
         let own = names.tools.len();
         super::extensions::Installed::declared_names(
+            &self.store,
             self.home.clone(),
             facts.root.as_deref().map(PathBuf::from),
             resources,

@@ -326,6 +326,47 @@ fn the_same_bytes_reinstall_from_another_source() {
     assert!(native::publish_in(&home.0, &directory, &changed).is_err());
 }
 
+#[tokio::test]
+async fn identity_extensions_ignore_external_packages_across_jail_changes() {
+    let (home, source) = (workspace(), workspace());
+    let target = Target::host().unwrap();
+    let review = review_tree(&source.0, "1.0.0", target);
+    native::publish_in(&home.0, &home.0.join("extensions"), &review).unwrap();
+    let runtime = Arc::new(session_only(target, &home.0));
+    let (store, opened, _worker) = NativeStore::start(":memory:".into(), home.0.clone()).unwrap();
+    opened.await.unwrap().unwrap();
+    let store = store.with_identity(true);
+    for enabled in [false, true, false] {
+        fs::write(
+            home.0.join("config.yml"),
+            format!("jail:\n  enabled: {enabled}\n"),
+        )
+        .unwrap();
+        let host = HostContext {
+            store: store.clone(),
+            session: "identity".into(),
+            attachments: Default::default(),
+            gateway: Default::default(),
+        };
+        let (extensions, rows, failed) = Extensions::load_report(
+            home.0.clone(),
+            None,
+            &source.0,
+            ConfigSources {
+                global: true,
+                project: false,
+            },
+            runtime.clone(),
+            host,
+        )
+        .await
+        .unwrap();
+        assert!(failed.is_empty(), "{failed:?}");
+        assert_eq!(extensions.workers.len(), built_in::versions().count());
+        assert!(rows.iter().all(|row| built_in::reserved(&row.name)));
+    }
+}
+
 /// The tool of the client hid the tool of the extension, and nobody was told.
 #[tokio::test]
 async fn an_extension_does_not_take_a_tool_name_from_a_client() {
@@ -389,7 +430,7 @@ async fn an_extension_does_not_take_a_tool_name_from_a_client() {
             ..Names::default()
         };
         let (home, runtime) = (home.0.clone(), runtime.clone());
-        Extensions::declared_names(home, None, &source.0, realm, runtime, &mut names)
+        Extensions::declared_names(&store, home, None, &source.0, realm, runtime, &mut names)
             .await
             .unwrap();
         (names.extensions, names.tools.len())

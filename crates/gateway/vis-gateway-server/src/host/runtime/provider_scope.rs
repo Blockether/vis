@@ -476,6 +476,7 @@ impl Installed {
         }
         let resources = self.resources.as_deref().ok_or_else(config_error)?;
         let declares = crate::host::extensions::Installed::declares_providers(
+            &self.store,
             self.home.clone(),
             root,
             resources,

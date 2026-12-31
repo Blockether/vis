@@ -56,6 +56,9 @@ impl CatalogCache {
 
 impl Installed {
     async fn settings_catalog(&self, target: SettingTarget<'_>, resources: &Path) -> Catalog {
+        if self.store.has_identity() {
+            return Catalog::default();
+        }
         Catalog::scan(
             self.home.clone(),
             target.root.map(PathBuf::from),

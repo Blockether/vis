@@ -198,6 +198,20 @@ impl OpHook {
     }
 }
 
+async fn bind_extensions(
+    store: &NativeStore,
+    runtime: &Arc<Package>,
+    home: &Path,
+) -> Result<Option<Arc<Package>>, LoadFailure> {
+    if store.has_identity() || !can_extend(runtime) {
+        return Ok(None);
+    }
+    interpreter::bind_scope(runtime.clone(), home)
+        .await
+        .map(Some)
+        .map_err(|error| LoadFailure::new(Some(runtime.descriptor().id.clone()), None, &error))
+}
+
 /// The reviewed installed and loose snapshots of a scope. An installed
 /// package hides a loose one with the same name.
 async fn review(
@@ -207,6 +221,7 @@ async fn review(
     realm: ConfigSources,
     runtime: &Arc<Package>,
     runtime_enabled: bool,
+    identity: bool,
 ) -> io::Result<(Vec<Snapshot>, Vec<LoadFailure>, PathBuf, PathBuf)> {
     let session_root = root.clone();
     let reviewed = runtime.clone();
@@ -221,21 +236,25 @@ async fn review(
     ) = crate::host::spawn_blocking(move || {
         let (home, user) = crate::host::runtime::host_roots(&home)?;
         Ok::<_, io::Error>((
-            pick(
-                &home,
-                &user,
-                session_root.as_deref(),
-                realm,
-                runtime_enabled.then_some(reviewed.as_ref()),
-                (false, true),
-            )?,
+            if identity {
+                built_in::only(&home, &user, session_root.as_deref(), realm)?
+            } else {
+                pick(
+                    &home,
+                    &user,
+                    session_root.as_deref(),
+                    realm,
+                    runtime_enabled.then_some(reviewed.as_ref()),
+                    (false, true),
+                )?
+            },
             home,
             user,
         ))
     })
     .await
     .map_err(io::Error::other)??;
-    if runtime_enabled && runtime.descriptor().discovery.is_some() {
+    if !identity && runtime_enabled && runtime.descriptor().discovery.is_some() {
         let (mut loose, failures) =
             loose::pick(&home, &user, root.as_deref(), realm, runtime, resources).await?;
         failed.extend(failures);
@@ -1409,14 +1428,17 @@ async fn declared_variables(
 }
 
 /// Build the host services of `snapshot` and its bind request.
-fn prepare(
+async fn prepare(
     runtime: &Package,
     user: PathBuf,
-    snapshot: Snapshot,
+    mut snapshot: Snapshot,
     host: &HostContext,
     options: StartOptions,
-    variables: BTreeMap<String, String>,
 ) -> io::Result<Prepared> {
+    if host.store.has_identity() {
+        confine(&mut snapshot, &user, options.sources).await?;
+    }
+    let variables = declared_variables(&snapshot, options.sources).await;
     let StartOptions {
         specs,
         sources,
@@ -1666,6 +1688,43 @@ fn start<'a>(
     start_pooled(runtime, resources, user, snapshot, host, options, None)
 }
 
+/// Check provenance again before any pool, environment or service is reachable.
+async fn confine(snapshot: &mut Snapshot, user: &Path, sources: ConfigSources) -> io::Result<()> {
+    let refused = || io::Error::from(ErrorKind::PermissionDenied);
+    if !snapshot
+        .built_in
+        .is_some_and(|make| make.matches(snapshot.name()))
+        || snapshot.loose_review.is_some()
+        || snapshot.source_dir.is_some()
+        || snapshot.native_entry.is_some()
+        || !snapshot.host_programs.is_empty()
+        || !snapshot.programs.is_empty()
+        || snapshot.project
+    {
+        return Err(refused());
+    }
+    // No installed-package privileges. Bare mode keeps the file door closed even with jail off.
+    let home = snapshot.vis_home.take().ok_or_else(refused)?;
+    snapshot.state_directory = None;
+    snapshot.policy = if let Some(root) = snapshot.session_root.as_deref() {
+        let paths = ConfigPaths {
+            home: text(&home)?.into(),
+            root: Some(text(root)?.into()),
+        };
+        let config = Config::read(Arc::new(NativeConfigFiles::default()), paths, sources).await;
+        let sandboxes = config
+            .and_then(|config| config.sandboxes())
+            .map_err(io::Error::other)?;
+        crate::host::runtime::session_policy(&home, user, root, &sandboxes, true)?
+    } else {
+        Policy {
+            enabled: true,
+            ..Policy::default()
+        }
+    };
+    Ok(())
+}
+
 fn start_pooled<'a>(
     runtime: Arc<Package>,
     resources: &'a Path,
@@ -1676,8 +1735,7 @@ fn start_pooled<'a>(
     pool: Option<Arc<pool::Pool>>,
 ) -> vis_gateway_core::ports::BoxFuture<'a, io::Result<(Worker, Bound, Declaration)>> {
     Box::pin(async move {
-        let variables = declared_variables(&snapshot, options.sources).await;
-        let mut prepared = prepare(&runtime, user, snapshot, host, options, variables)?;
+        let mut prepared = prepare(&runtime, user, snapshot, host, options).await?;
         #[cfg(test)]
         let native_started = prepared.native_entry.is_some().then(Instant::now);
         let (peer, hello, bound) = if let Some((home, identity)) = prepared.loose_review.take() {
@@ -1950,13 +2008,14 @@ impl Extensions {
     /// Whether a scope would offer a provider, read from the reviewed
     /// declarations without starting a worker.
     pub(in crate::host) async fn declares_providers(
+        store: &NativeStore,
         home: PathBuf,
         root: Option<PathBuf>,
         resources: &Path,
         realm: ConfigSources,
         runtime: Arc<Package>,
     ) -> io::Result<bool> {
-        let (rows, _) = Self::reviewed(home, root, resources, realm, runtime).await?;
+        let (rows, _) = Self::reviewed(store, home, root, resources, realm, runtime).await?;
         Ok(rows
             .iter()
             .any(|(row, _)| providers::declared(row).next().is_some()))
@@ -1965,21 +2024,26 @@ impl Extensions {
     /// The reviewed declarations of a scope, each with whether it is a loose file, and
     /// whether each package is in them. This starts no worker.
     pub(in crate::host) async fn reviewed(
+        store: &NativeStore,
         home: PathBuf,
         root: Option<PathBuf>,
         resources: &Path,
         realm: ConfigSources,
         runtime: Arc<Package>,
     ) -> io::Result<(Vec<(Declaration, bool)>, bool)> {
-        let extends = can_extend(&runtime);
-        let bound = if extends {
-            interpreter::bind_scope(runtime.clone(), &home).await.ok()
-        } else {
-            None
-        };
+        let extends = !store.has_identity() && can_extend(&runtime);
+        let bound = bind_extensions(store, &runtime, &home).await.ok().flatten();
         let chosen = bound.as_ref().unwrap_or(&runtime);
-        let (snapshots, failed, _, _) =
-            review(home, root, resources, realm, chosen, bound.is_some()).await?;
+        let (snapshots, failed, _, _) = review(
+            home,
+            root,
+            resources,
+            realm,
+            chosen,
+            bound.is_some(),
+            store.has_identity(),
+        )
+        .await?;
         let complete = failed.is_empty() && bound.is_some() == extends;
         let rows = snapshots.into_iter();
         let rows = rows
@@ -1991,6 +2055,7 @@ impl Extensions {
     /// Add the names of the extensions and tools that a scope declares. This starts no worker.
     /// An extension that cannot take its names does not load, so its names stay free.
     pub(in crate::host) async fn declared_names(
+        store: &NativeStore,
         home: PathBuf,
         root: Option<PathBuf>,
         resources: &Path,
@@ -1998,7 +2063,7 @@ impl Extensions {
         runtime: Arc<Package>,
         names: &mut Names,
     ) -> io::Result<()> {
-        let (rows, _) = Self::reviewed(home, root, resources, realm, runtime).await?;
+        let (rows, _) = Self::reviewed(store, home, root, resources, realm, runtime).await?;
         for (row, loose) in rows {
             let tools = named_tools(&row, loose).map(|tool| tool.public);
             if names.take(&row.name, tools).is_ok() {
@@ -2017,20 +2082,9 @@ impl Extensions {
         host: HostContext,
     ) -> vis_gateway_core::ports::BoxFuture<'a, io::Result<LoadReport>> {
         Box::pin(async move {
-            let mut failure = None;
-            let bound = if can_extend(&runtime) {
-                interpreter::bind_scope(runtime.clone(), &home)
-                    .await
-                    .map_err(|error| {
-                        failure = Some(LoadFailure::new(
-                            Some(runtime.descriptor().id.clone()),
-                            None,
-                            &error,
-                        ));
-                    })
-                    .ok()
-            } else {
-                None
+            let (bound, failure) = match bind_extensions(&host.store, &runtime, &home).await {
+                Ok(bound) => (bound, None),
+                Err(error) => (None, Some(error)),
             };
             let runtime_enabled = bound.is_some();
             let runtime = bound.unwrap_or(runtime);
@@ -2041,6 +2095,7 @@ impl Extensions {
                 realm,
                 &runtime,
                 runtime_enabled,
+                host.store.has_identity(),
             )
             .await?;
             failed.extend(failure);
