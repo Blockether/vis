@@ -126,9 +126,11 @@ pub(super) fn progress(raw: &str, history: &[Message]) -> Option<Vec<Block>> {
             .iter()
             .filter(|message| message.role == Role::Assistant)
             .flat_map(|message| message.parts.iter())
-            .filter_map(|part| match &part.content {
-                Content::Text { text } => Some(text.lines()),
-                _ => None,
+            .filter_map(|part| {
+                let Content::Text { text } = &part.content else {
+                    return None;
+                };
+                Some(text.lines())
             })
             .flatten()
             .filter_map(|line| serde_json::from_str::<Record>(line).ok())

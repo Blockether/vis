@@ -1464,7 +1464,7 @@ mod tests {
 
     fn spoken(events: &Events) -> Vec<String> {
         let text = |event: &VoiceEvent| match event {
-            VoiceEvent::SpeechCommitted { text, .. } => Some(text.to_string()),
+            VoiceEvent::SpeechCommitted { text, .. } => Some(text.clone()),
             _ => None,
         };
         events.iter().filter_map(text).collect()
