@@ -1,19 +1,27 @@
 {
-  "name": "vis-plugin-workspace",
+  "name": "vis-plugin-sdk",
   "private": true,
   "type": "module",
+  "bin": {
+    "vis-plugin-build": "sdk/build.mjs"
+  },
+  "exports": {
+    "./plugin": "./sdk/plugin.ts",
+    "./frame": "./sdk/frame.tsx",
+    "./theme": "./sdk/theme.ts",
+    "./tsconfig.json": "./tsconfig.json"
+  },
   "engines": {
     "node": ">=24"
   },
   "scripts": {
-    "build": "node sdk/build.mjs tweets",
+    "build": "node sdk/build.mjs kanban",
     "typecheck": "tsc -p tsconfig.json",
     "test": "npm run build && npm run typecheck && vitest run"
   },
   "dependencies": {
     "react": "19.3.1",
-    "react-dom": "19.3.1",
-    "twitter-text": "3.1.0"
+    "react-dom": "19.3.1"
   },
   "devDependencies": {
     "@testing-library/dom": "10.4.2",
@@ -21,7 +29,6 @@
     "@types/node": "26.1.1",
     "@types/react": "19.3.0",
     "@types/react-dom": "19.3.0",
-    "@types/twitter-text": "3.1.10",
     "jsdom": "31.0.1",
     "rolldown": "1.2.19",
     "typescript": "7.1.2",

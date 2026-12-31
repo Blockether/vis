@@ -5,18 +5,13 @@ manifest, a synchronous backend and a React view with its own React runtime.
 The SDK builds the file independently. Installing it needs no Vis rebuild,
 Node installation or separate service.
 
-## Install Tweets
+## Install a plugin
 
-1. Save [tweets.visplugin](tweets/tweets.visplugin) on a phone or desktop.
+1. Save a package such as [kanban.visplugin](kanban/kanban.visplugin) on a phone or desktop.
 2. Open a session as the gateway owner. In the right sidebar choose
    **Group actions → Install plugin…** and select the file.
-3. Review the package details and press **Install Tweets**. Choose **Tweets**
-   from **Group actions** on other devices paired to this gateway.
-
-Save up to 40 drafts on the gateway. Unsaved text stays in the editor.
-If another device changes the draft, save your edits as a separate copy.
-Review the exact text in Companion before copying it or opening X.
-Only the user can publish from X.
+3. Review the package details and confirm installation. Choose the plugin
+   from **Group actions** on other owner devices paired to this gateway.
 
 Only install packages from sources you trust. Installation applies to the
 gateway. Uninstall removes the package but keeps the state. A package with
@@ -24,8 +19,8 @@ the same id can read that state. Installing over a live package requires the
 current digest. The new implementation must read existing state unchanged.
 
 Agent access starts disabled. Press **Agent** in an idle session. In a Python
-session try `print(await tweets.read())` or
-`await tweets.add(text="Review the release")`. Keep the session visible.
+session with the example open, try `print(await kanban.read())` or
+`await kanban.add(title="Review the release")`. Keep the session visible.
 Press **Agent** again to revoke access. Switching session, gateway or package
 revokes the grant. Browser control shares the client extension slot.
 
@@ -39,9 +34,37 @@ npm ci
 npm test
 ```
 
-The test command rebuilds Tweets, checks types and runs the tests. Run
-`npm run build` for the package alone. The older [Kanban](kanban/) example
-can be built separately with `node sdk/build.mjs kanban`.
+The test command rebuilds the [Kanban](kanban/) example, checks types
+and runs the tests. Run `npm run build` for the example alone.
+
+## Personal plugins
+
+Keep the source, tests, dependencies and generated package together in
+`~/.vis/plugins/<id>/` outside this checkout. Give the directory owner-only
+permissions. For a checkout at `~/vis`, add these local dependencies to
+the app's private `package.json` alongside React and React DOM.
+
+```json
+{
+  "private": true,
+  "type": "module",
+  "scripts": { "build": "vis-plugin-build ." },
+  "devDependencies": {
+    "vis": "file:../../../vis/apps/vis-companion",
+    "vis-plugin-sdk": "file:../../../vis/plugins"
+  }
+}
+```
+
+Import `definePlugin` from `vis-plugin-sdk/plugin` and theme helpers from
+`vis-plugin-sdk/theme`. Extend `vis-plugin-sdk/tsconfig.json` and set
+`include` to your own sources and Companion's `src/*.d.ts`.
+Run `npm install` and `npm run build` in the app directory after the
+SDK setup above. Install the resulting file through Companion.
+
+The gateway keeps the installed package and its state. Editing local
+files does not change the installed app. Owner devices can retrieve the
+compiled code. Keep secrets out of the bundle.
 
 ## Use Companion components
 
@@ -69,7 +92,7 @@ The host sends theme changes to running plugins.
 
 ## Create another plugin
 
-Start with the contract, backend and view in [Tweets](tweets/). For an app in
+Start with the contract, backend and view in [Kanban](kanban/). For an app in
 `notes/`, run `node sdk/build.mjs notes` and distribute `notes/notes.visplugin`.
 
 - In `contract.json`, change the id constant in `$defs.invocation`, title,

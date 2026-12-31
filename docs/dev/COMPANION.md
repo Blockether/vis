@@ -17,6 +17,9 @@
   A running turn folds it into the ring beside the queue. Never a new row component.
 - Use `Button` for actions. Pass `copy` and `label` for clipboard actions. Keep task state in a hook or its owner.
   Show actions in their existing examples. A different verb or icon does not need another gallery entry.
+- Use `Input` for text and `Input multiline` for notes. Use `bare` only inside a custom frame.
+  Use `FileInput` from the same module for file pickers. It resets before calling `onFiles`.
+  Use `SearchTrigger` from `SearchInput` to open search. Group related toggles with `ToggleGroup`.
 - Use shared corner roles. Keep square defaults outside Modern. No pills.
 - Define shared roles in `src/tokens.css`. Override them with an unlayered `:root` rule.
   Colours: `--palette-<role>` in `src/lib/themes.generated.css`. Gateway branding uses `--vis-color-<role>` on the wire.
@@ -94,7 +97,7 @@ Keep the two layers disjoint and the total
 between 150 and 200. Run `npm run gen:plugin-theme` after changing the shared sheets.
 Plugins import current sources by name, e.g. `vis/components/Button` and `vis/lib/utils`.
 See the [plugin guide](../../plugins/README.md) for setup. Run `npm test` in `plugins/`
-to rebuild and test the distributed Tweets package.
+to rebuild the public example and test the SDK. Keep personal plugins in `~/.vis/plugins/<id>/`.
 
 ## Theme typography
 
