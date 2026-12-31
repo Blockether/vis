@@ -4,7 +4,7 @@ import { isRetryable, type AppActionResult, type AppActionStatus } from '@/lib/a
 import { LIVE_MESSAGE_CHARS, isBlankDraft } from '@/lib/live-view';
 import { isSubmitEnter } from '@/lib/keyboard';
 import { ReviewEditorContext, useReviewState } from '@/lib/review-memory';
-import { DraftActions } from '@/components/DraftActions/DraftActions';
+import { DraftSubmit } from '@/components/DraftActions/DraftActions';
 import { ActionStatus } from '@/components/ActionStatus/ActionStatus';
 
 function saveLabel(label: string, status: AppActionStatus, conflict: boolean) {
@@ -115,7 +115,7 @@ export function DraftEditor({
   return (
     <form
       ref={editor}
-      className="diff-draft draft-row flex min-w-0 flex-wrap items-center icon-row bg-input px-(--layout-field-inset) text-muted [&>p]:basis-full [&>span]:basis-full"
+      className="diff-draft draft-frame draft-row flex flex-wrap items-center icon-row px-(--layout-field-inset) text-muted [&>p]:basis-full [&>span]:basis-full"
       onSubmit={(event) => {
         event.preventDefault();
         void save();
@@ -149,7 +149,7 @@ export function DraftEditor({
           if (!isBlank || isBlankAllowed) void save();
         }}
       />
-      <DraftActions
+      <DraftSubmit
         field={field}
         onChange={change}
         onBusy={setVoiceBusy}

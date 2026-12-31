@@ -1,4 +1,3 @@
-import { Input } from '@/components/Input/Input';
 import { useRef, useState } from 'react';
 import { Example } from '@/design/Example';
 import { DraftActions } from './DraftActions';
@@ -11,9 +10,9 @@ export default function DraftActionsExample() {
   return (
     <Example component="DraftActions" summary="Save or clear a draft.">
       <div className="w-full max-w-sm">
-        <Input multiline ref={field} aria-label="Draft" value={draft} onChange={event => setDraft(event.target.value)} />
-        <DraftActions field={field} submitLabel="Save" disabled={!draft} onChange={setDraft} onBusy={() => {}}
-          cancelLabel="Clear" onCancel={() => setDraft('')} onSave={() => setDraft(draft.trim())} />
+        <DraftActions label="Draft" value={draft} field={field} submitLabel="Save" disabled={!draft}
+          onChange={setDraft} onBusy={() => {}} cancelLabel="Clear"
+          onCancel={() => setDraft('')} onSave={() => setDraft(draft.trim())} />
       </div>
     </Example>
   );

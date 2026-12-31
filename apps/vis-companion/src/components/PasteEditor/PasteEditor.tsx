@@ -1,4 +1,3 @@
-import { Input } from '@/components/Input/Input';
 import { useLayoutEffect, useRef, useState } from 'react';
 
 import { designLabel, type ComposerPaste } from '@/lib/paste';
@@ -56,7 +55,7 @@ export function PasteEditor({
         onClick={onDismiss}
       />
       <dialog open data-shadow="dialog" ref={frame} tabIndex={-1}
-        className="relative flex h-full min-h-0 w-full max-w-3xl flex-col overflow-hidden border-dialog-edge bg-panel pt-(--layout-safe-top) sm:pt-0 pb-layout-bottom outline-none transition-[opacity,transform,translate,scale,rotate] duration-(--panel-duration) starting:translate-y-6 starting:opacity-0 motion-reduce:transition-none sm:max-h-(--layout-dialog-height) sm:border sm:shadow-float sm:starting:translate-y-2"
+        className="relative flex h-full min-h-0 w-full max-w-3xl flex-col overflow-hidden border-0 bg-panel pt-(--layout-safe-top) sm:pt-0 pb-layout-bottom outline-none transition-[opacity,transform,translate,scale,rotate] duration-(--panel-duration) starting:translate-y-6 starting:opacity-0 motion-reduce:transition-none sm:max-h-(--layout-dialog-height) sm:shadow-float sm:starting:translate-y-2"
         aria-modal="true"
         aria-label={design ?? 'Edit paste'}
         style={safeBottomStyle}
@@ -64,17 +63,6 @@ export function PasteEditor({
           if (event.keyCode !== 229) dialogKey(event);
         }}
       >
-        <Input multiline bare
-          ref={field}
-          value={draft}
-          onChange={(event) => setDraft(event.target.value)}
-          spellCheck={false}
-          autoCapitalize="off"
-          autoCorrect="off"
-          className="min-h-0 flex-1 resize-none touch-pan-y overflow-y-auto overscroll-contain bg-input px-(--layout-gutter) py-(--layout-section) face-app type-copy text-dialog-foreground outline-none"
-          aria-label={design ?? 'Content of pasted block'}
-        />
-
         <DraftActions
           field={field}
           onChange={setDraft}
@@ -84,6 +72,8 @@ export function PasteEditor({
           submitLabel="Save"
           disabled={voiceBusy}
           onSave={save}
+          label={design ?? 'Content of pasted block'}
+          value={draft}
         />
       </dialog>
     </div>

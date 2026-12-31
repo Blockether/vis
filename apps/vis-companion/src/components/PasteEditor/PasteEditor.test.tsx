@@ -41,6 +41,7 @@ it('shows only the text and icon actions in the paste editor', () => {
   render(<PasteEditor paste={paste} onSave={save} onDismiss={close} />);
   const field = screen.getByRole('textbox');
   expect(screen.getByRole('dialog')).not.toHaveTextContent(/Pasted #|Esc cancels|Save|Cancel/);
+  expect(field.parentElement).toHaveClass('draft-frame');
   const footer = field.nextElementSibling!;
   expect(footer).toHaveClass('border-t');
   expect(footer).toContainElement(screen.getByRole('button', {name: 'Close paste editor'}));

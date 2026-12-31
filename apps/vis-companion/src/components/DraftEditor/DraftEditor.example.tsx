@@ -17,14 +17,12 @@ function Note({ id, first, onSave }: { id: string; first: string; onSave?: () =>
     </div>
   );
   return (
-    <div className="border border-edge">
-      <DraftEditor label="Comment on line 12" memoryId={`example:${id}`} saved={saved} maxLength={80} showFailureReason
-        isFocusedOnOpen={open === 'again'} onClose={() => setOpen(null)}
-        onSave={onSave ?? (async body => {
-          setSaved(body);
-          return { status: 'saved' };
-        })} />
-    </div>
+    <DraftEditor label="Comment on line 12" memoryId={`example:${id}`} saved={saved} maxLength={80} showFailureReason
+      isFocusedOnOpen={open === 'again'} onClose={() => setOpen(null)}
+      onSave={onSave ?? (async body => {
+        setSaved(body);
+        return { status: 'saved' };
+      })} />
   );
 }
 

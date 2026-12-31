@@ -1,9 +1,9 @@
+@utility draft-frame {
+  @apply min-w-0 border border-field-edge bg-input focus-within:border-accent-edge;
+}
+
 @utility draft-row {
   min-height: var(--layout-field);
-  /* The surrounding comment panel already draws both edges. */
-  .comment-panel > & {
-    min-height: calc(var(--layout-field) - 2 * var(--layout-pixel));
-  }
 }
 
 @media (pointer: coarse) {
@@ -14,6 +14,7 @@
 }
 
 .comment-panel:has(> .diff-draft:only-child) {
+  border: 0;
   padding: 0;
 }
 
