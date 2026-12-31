@@ -27,6 +27,8 @@ export type StatusLine = {
   action?: { label: string; leadingIcon?: ReactNode; run(): void };
 };
 
+const statusAction = 'slant-upright h-5 min-h-5 py-0 vertical-target after:top-1/2 after:bottom-auto';
+
 function Line({ id, text, state, progress, isAnnounced = true, onDismiss, dismissLabel, region, retry, action }: StatusLine) {
   const isFailed = state === 'failed';
   const canWrap = state === 'notice' || !!retry || !!action;
@@ -46,9 +48,9 @@ function Line({ id, text, state, progress, isAnnounced = true, onDismiss, dismis
       {(hasMeter || retry || action || onDismiss) && (
         <span className="col-start-3 flex items-center justify-end icon-row">
           {hasMeter && <span aria-hidden="true" className="figures-table">{Math.round(shown * 100)}%</span>}
-          {retry && <Button type="button" size="sm" className="slant-upright" leadingIcon={<RefreshIcon className={iconSize.mark} />}
+          {retry && <Button type="button" size="sm" className={statusAction} leadingIcon={<RefreshIcon className={iconSize.mark} />}
             aria-label={retry.label} disabled={retry.disabled} onMouseDown={keepKeyboard} onClick={retry.run}>Retry</Button>}
-          {action && <Button type="button" size="sm" className="slant-upright" leadingIcon={action.leadingIcon}
+          {action && <Button type="button" size="sm" className={statusAction} leadingIcon={action.leadingIcon}
             onMouseDown={keepKeyboard} onClick={action.run}>{action.label}</Button>}
           {onDismiss && (retry || action) && (
             <Separator />

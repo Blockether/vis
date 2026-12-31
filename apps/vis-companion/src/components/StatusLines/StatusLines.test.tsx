@@ -56,7 +56,9 @@ it('separates a retry or action from dismissal only when both are present', () =
     const divider = screen.getByRole('separator');
     expect(divider).toHaveAttribute('data-slot', 'separator');
     expect(divider).toHaveAttribute('aria-orientation', 'vertical');
-    expect(screen.getByRole('button', { name: 'retry' in control ? retry.label : action.label })).toAppearBefore(divider);
+    const button = screen.getByRole('button', { name: 'retry' in control ? retry.label : action.label });
+    expect(button).toHaveClass('h-5', 'min-h-5');
+    expect(button).toAppearBefore(divider);
     expect(divider).toAppearBefore(screen.getByRole('button', { name: 'Dismiss notice' }));
   }
 });
