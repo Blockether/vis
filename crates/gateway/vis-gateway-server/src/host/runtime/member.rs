@@ -777,6 +777,11 @@ mod tests {
     /// Run `script` in the real jail of `policy`.
     #[cfg(any(target_os = "macos", target_os = "linux"))]
     fn jailed(area: &Area, policy: &Policy, script: &str) -> String {
+        jailed_profile(area, policy, script, false)
+    }
+
+    #[cfg(any(target_os = "macos", target_os = "linux"))]
+    fn jailed_profile(area: &Area, policy: &Policy, script: &str, shell: bool) -> String {
         use std::io::Read as _;
         #[cfg(target_os = "linux")]
         check_test_backend();
@@ -786,13 +791,15 @@ mod tests {
         let root = area.at("people/bob/files");
         let work = area.at("work");
         fs::create_dir_all(&work).unwrap();
-        let profile = policy
+        let mut profile = policy
             .profile(
                 std::slice::from_ref(&root),
                 Some(&work),
                 vis_policy::Egress::Off,
             )
             .unwrap();
+        // JailedShell selects shell-off for ShellDoor::Sandbox on Landlock.
+        profile.landlock_shell = shell;
         let temp = area.at("launcher-tmp");
         fs::create_dir_all(&temp).unwrap();
         let scratch = area.at("jail");
@@ -868,34 +875,64 @@ mod tests {
         assert_eq!(out, "inside\nnative\nno\nno\nno\nno\nno\nno\ndone\n");
     }
 
-    #[cfg(target_os = "macos")]
+    #[cfg(any(target_os = "macos", target_os = "linux"))]
     #[test]
     #[ignore = "needs the pinned jail release resources"]
     fn member_shell_cannot_connect_to_local_agent() {
         use std::os::unix::net::UnixListener;
-        let area = Area::new("member-agent");
-        let dir = Area(PathBuf::from(format!(
-            "/tmp/vis-agent-probe-{}",
-            std::process::id()
-        )));
-        fs::create_dir(&dir.0).unwrap();
+        let path = PathBuf::from(format!("/tmp/vis-agent-probe-{}", std::process::id()));
+        fs::create_dir(&path).unwrap();
+        let dir = Area(path);
         let path = dir.at("cli.sock");
         let socket = UnixListener::bind(&path).unwrap();
         socket.set_nonblocking(true).unwrap();
-        let command = format!("/usr/bin/nc -w 1 -U {} </dev/null", path.display());
-        assert!(
-            std::process::Command::new("/bin/sh")
-                .args(["-c", &command])
-                .status()
-                .unwrap()
-                .success()
+        // Missing Perl, failed fork or missing Socket must never count as a denial.
+        let script = format!(
+            r#"/usr/bin/perl -MSocket -e '
+                defined(my $pid = fork) or die;
+                if ($pid) {{ waitpid($pid, 0); exit($? != 0); }}
+                my $addr = sockaddr_un($ARGV[0]);
+                if (!socket(S, AF_UNIX, SOCK_STREAM, 0) || !connect(S, $addr)) {{
+                    print "refused";
+                }} else {{ print "connected"; }}
+            ' {}"#,
+            path.display()
         );
+        let control = std::process::Command::new("/bin/sh")
+            .args(["-c", &script])
+            .output()
+            .unwrap();
+        assert!(control.status.success());
+        assert_eq!(control.stdout, b"connected");
         socket.accept().unwrap();
-        let script = format!("if {command}; then echo connected; else echo refused; fi");
+        let area = Area::new("member-agent");
         assert_eq!(
             jailed(&area, &area.policy().unwrap(), &script).trim(),
             "refused"
         );
+        for enabled in [false, true] {
+            let area = Area::new(&format!("identity-agent-{enabled}"));
+            let project = area.at("people/bob/files");
+            assert!(!owns(&project));
+            let mut settings = Sandboxes::default();
+            settings.host.jail.enabled = enabled;
+            settings.session.jail.enabled = enabled;
+            let policy = crate::host::runtime::session_policy(
+                &area.at("state"),
+                &area.at("home"),
+                &project,
+                &settings,
+                true,
+            )
+            .unwrap();
+            for shell in [false, true] {
+                assert_eq!(
+                    jailed_profile(&area, &policy, &script, shell).trim(),
+                    "refused",
+                    "enabled={enabled}, shell={shell}"
+                );
+            }
+        }
         assert_eq!(
             socket.accept().unwrap_err().kind(),
             io::ErrorKind::WouldBlock

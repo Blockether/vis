@@ -78,6 +78,12 @@ jobs:
           cargo test --locked -p vis-crypto -p vis-store-sqlite -p vis-gateway-server
           --features vis-crypto/recovery,vis-store-sqlite/authority,vis-gateway-server/identity-bootstrap
           --lib --test genesis --test authority --no-fail-fast
+      - name: Check LOCAL CLI rotation during a long request
+        run: |
+          log="$RUNNER_TEMP/local-cli-rotation.log"
+          cargo test --locked -p vis-gateway-server --features identity-bootstrap --lib \
+            local_cli_drains_before_session_rotation -- --ignored > "$log" 2>&1 || { cat "$log"; exit 1; }
+          grep -E '^test result: ok\. 1 passed; 0 failed; 0 ignored;' "$log" || { cat "$log"; exit 1; }
   python-runtime:
     name: ${{ matrix.platform }} / Python ${{ matrix.python }}
     strategy:
@@ -415,9 +421,10 @@ jobs:
                 --ignored --test-threads=1 \
                 a_member_process_cannot_replace_the_project_directory \
                 a_member_process_reaches_only_the_project \
+                member_shell_cannot_connect_to_local_agent \
                 a_member_session_reaches_only_the_project > "$log" 2>&1 || { cat "$log"; exit 1; }
-            grep -E '^test result: ok\. 3 passed; 0 failed; 0 ignored;' "$log" || { cat "$log"; exit 1; }
-            echo "Member isolation ($(uname -m), $backend, $GITHUB_SHA): 3 passed" | tee -a "$GITHUB_STEP_SUMMARY"
+            grep -E '^test result: ok\. 4 passed; 0 failed; 0 ignored;' "$log" || { cat "$log"; exit 1; }
+            echo "Member isolation ($(uname -m), $backend, $GITHUB_SHA): 4 passed" | tee -a "$GITHUB_STEP_SUMMARY"
             rm -rf -- "$member"
           done
       - name: Check the installed runtime upgrade, fallback and jailed bundled session
@@ -535,6 +542,11 @@ jobs:
           VIS_HOME=$(mktemp -d "$RUNNER_TEMP/vis-test.XXXXXX")
           export VIS_HOME VIS_GATEWAY_RESOURCES VIS_TEST_SESSION_PACKAGE
           VIS_JAIL_TEST_RESOURCES="$VIS_GATEWAY_RESOURCES" bash tools/testenv/leaf.sh seatbelt
+          log="$RUNNER_TEMP/local-agent-seatbelt.log"
+          VIS_JAIL_TEST_RESOURCES="$VIS_GATEWAY_RESOURCES" \
+            cargo test --locked -j2 -p vis-gateway-server --features identity-bootstrap --lib \
+            member_shell_cannot_connect_to_local_agent -- --ignored > "$log" 2>&1 || { cat "$log"; exit 1; }
+          grep -E '^test result: ok\. 1 passed; 0 failed; 0 ignored;' "$log" || { cat "$log"; exit 1; }
           cargo test --locked -j2 -p vis-gateway-server --lib host::runtime::session_peer::tests::jailed \
             -- --ignored --test-threads=1
       # The `check` job counts only the code that Linux builds. A release does not wait for this.
