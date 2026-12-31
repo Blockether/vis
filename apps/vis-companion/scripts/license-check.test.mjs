@@ -17,12 +17,15 @@ test('covers every Fontsource dependency in the distribution notices', () => {
   }
 });
 
-test('accepts bundled KaTeX fonts and requires the notice', () => {
+test('accepts only the WOFF2 fonts of KaTeX and requires the notice', () => {
   const { root, write } = fixture();
-  const file = 'KaTeX_Main-Regular.ttf';
-  writeFileSync(join(root, file), readFileSync(join(import.meta.dirname, '..', 'node_modules/katex/dist/fonts', file)));
+  const [font, old] = ['KaTeX_Main-Regular.woff2', 'KaTeX_Main-Regular.ttf'];
+  for (const file of [font, old]) {
+    writeFileSync(join(root, file), readFileSync(join(import.meta.dirname, '..', 'node_modules/katex/dist/fonts', file)));
+  }
   write('export.html', '');
-  assert.deepEqual(checkFonts(root, [file]), []);
+  assert.deepEqual(checkFonts(root, [font]), []);
+  assert.deepEqual(checkFonts(root, [old]), [`${old}: unapproved font bytes`]);
   assert.match(checkFonts(root, ['export.html']).join(' '), /missing KaTeX notice/);
 });
 

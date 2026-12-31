@@ -90,6 +90,18 @@ ${notices}
     },
   };
 }
+// KaTeX names each font in three formats, and a build copies all of them. Each browser that
+// runs the app reads WOFF2, so the two older formats only make the release and an export bigger.
+function katexFonts(): Plugin {
+  return {
+    name: 'vis-katex-woff2',
+    enforce: 'pre',
+    transform: {
+      filter: { id: /katex(\.min)?\.css$/ },
+      handler: (css) => css.replace(/,url\([^)]*\) format\("(?:woff|truetype)"\)/g, ''),
+    },
+  };
+}
 // The dev page imports only Vite's client here, never the app, so it runs when the app cannot.
 const DEV_BLANK_PAGE_RECOVERY = [
   "import { createHotContext } from '/@vite/client';",
@@ -157,6 +169,7 @@ export default defineConfig(async ({ command, mode }) => {
     plugins: [
       componentCheck(),
       designServer(),
+      katexFonts(),
       mode !== 'export' && {
         name: 'vis-browser-script',
         buildStart() {
