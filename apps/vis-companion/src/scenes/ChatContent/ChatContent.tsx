@@ -118,6 +118,7 @@ import { useOpenPath } from '@/lib/open-path';
 import { sessionWasStopped } from '@/lib/fleet';
 import { SessionEventsContext } from '@/lib/session-events';
 import { useOpenSession } from '@/lib/open-session';
+import { modelName } from '@/lib/model-name';
 import { formatCost, formatTokens, turnUsage } from '@/lib/usage';
 import { isViewportRotating } from '@/lib/viewport';
 import { untilScrollRests } from '@/lib/reader-gesture';
@@ -127,6 +128,7 @@ import type {
   IterationAttachment,
   JsonValue,
   MessageAuthor,
+  ModelRoute,
   Step,
   TranscriptionSegment,
   TurnCouncil,
@@ -3095,28 +3097,47 @@ function errorText(value: unknown): string | undefined {
 
 type ErrorBlock = Extract<ContentBlock, { type: 'error' }>;
 
-/** One failure, with the human decision first and the machine evidence under it. */
-function failureDetails(block: ErrorBlock) {
-  const title = errorText(block.title);
-  // The title only translates the code, so it shows just when nothing explains the failure.
-  const explanation = title ? errorText(block.explanation) ?? title : errorText(block.message);
-  // The code of an unavailable model already says what to change.
-  const nextStep = block.code === 'provider_model_unavailable' ? undefined : errorText(block.next_step);
+function unavailableModel(block: ErrorBlock, route?: Partial<ModelRoute>) {
   const provider = errorText(block.provider);
-  const requestId = errorText(block.request_id);
-  const facts = [
-    provider,
-    typeof block.status === 'number' && `HTTP ${block.status}`,
-    requestId && `Request ${requestId}`,
-    errorText(block.code),
-  ].filter(Boolean).join(' · ');
-
-  return { label: title ?? 'Turn failed', explanation, nextStep, provider, facts };
+  const routed = errorText(route?.provider)?.replace(/^:/, '');
+  const source = provider ?? routed;
+  // A fallback can fail on a different provider from the last recorded route.
+  const model = provider && routed && provider !== routed ? undefined : errorText(route?.model);
+  // The failure code alone says nothing about account entitlements.
+  const reason = errorText(block.explanation) ?? block.message.trim();
+  const codex = /^The '([^']+)' model is not supported when using Codex with a ChatGPT account\.?$/i.exec(reason);
+  if (codex) return `${modelName(codex[1]!)} isn't available in Codex with your ChatGPT account.`;
+  const name = model ? modelName(model) : 'This model';
+  const plan = /^(?:this|the) model (?:is not|isn't) (?:available|supported) on your ([\w +.-]{1,60}) plan\.?$/i.exec(reason);
+  if (plan) return `${name} isn't available on your ${plan[1]} plan.`;
+  return source
+    ? `${name} is unavailable through ${modelName(source.replace(/^openai\b/, 'OpenAI'))}.`
+    : `${name} is unavailable for the selected provider.`;
 }
 
-export function ErrorBlockCard({ block }: { block: ErrorBlock }) {
+/** One failure, with the human decision first and the machine evidence under it. */
+function failureDetails(block: ErrorBlock, route?: Partial<ModelRoute>) {
+  const unavailable = block.code === 'provider_model_unavailable';
+  const provider = errorText(block.provider);
+  const title = errorText(block.title);
+  const explanation = unavailable
+    ? unavailableModel(block, route)
+    : title ? errorText(block.explanation) ?? title : errorText(block.message);
+  const nextStep = unavailable ? undefined : errorText(block.next_step);
+  const requestId = errorText(block.request_id);
+  const facts = [
+    !unavailable && provider,
+    typeof block.status === 'number' && `HTTP ${block.status}`,
+    requestId && `Request ${requestId}`,
+    !unavailable && errorText(block.code),
+  ].filter(Boolean).join(' · ');
+
+  return { label: unavailable ? 'Model unavailable' : title ?? 'Turn failed', explanation, nextStep, provider, facts };
+}
+
+export function ErrorBlockCard({ block, route }: { block: ErrorBlock; route?: Partial<ModelRoute> }) {
   const manageProviders = useContext(ProviderSettingsContext);
-  const { label, explanation, nextStep, provider, facts } = failureDetails(block);
+  const { label, explanation, nextStep, provider, facts } = failureDetails(block, route);
 
   return (
     <section
@@ -3161,8 +3182,6 @@ function BlockResult({ block }: { block: ContentBlock }) {
       };
       return <ToolCard block={call} searchPart={block.id} />;
     }
-    case 'error':
-      return <ErrorBlockCard block={block} />;
     case 'attachment':
       return (
         <div className="my-(--layout-sm) flex w-fit items-center gap-(--layout-compact) border border-field-edge bg-panel px-(--layout-control) py-(--layout-compact) face-app type-trace-caption text-dialog-foreground">
@@ -3187,8 +3206,10 @@ export const ContentBlockView = memo(function ContentBlockView({
   streaming,
   onOpenAttachment,
   searchText,
+  route,
 }: {
   block: ContentBlock;
+  route?: Partial<ModelRoute>;
   streaming?: boolean;
   onOpenAttachment?: OpenAttachment;
   /** Find in transcript searches this block: the answer, not a tool's output. */
@@ -3196,6 +3217,8 @@ export const ContentBlockView = memo(function ContentBlockView({
 }) {
   const text = searchText ? '' : undefined;
   switch (block.type) {
+    case 'error':
+      return <ErrorBlockCard block={block} route={route} />;
     case 'prose':
     case 'visual':
       return block.markdown ? (
@@ -4414,7 +4437,7 @@ function answerContent(turn: HeldTurn, streaming: boolean) {
     turn.status !== UNKNOWN_END
       ? (turn.status ?? 'No response')
       : null;
-  return { cancelled, interrupted, settleNotice, foldedNoteId: echo ? last.id : undefined, shownBlocks, copyText, emptyStatus };
+  return { route: turn.llm_actual ?? turn, cancelled, interrupted, settleNotice, foldedNoteId: echo ? last.id : undefined, shownBlocks, copyText, emptyStatus };
 }
 
 function answerMetadata(turn: HeldTurn, streaming: boolean, cancelled: boolean) {
@@ -4437,7 +4460,9 @@ function answerMetadata(turn: HeldTurn, streaming: boolean, cancelled: boolean) 
 function failedWithoutWork(turn: HeldTurn): boolean {
   return !!turn.content?.length && turn.content.every((block) => block.type === 'error') &&
     turn.steps.length >= turn.revisions.length &&
-    turn.steps.every((step) => !step.blocks.length && !step.attachments?.length && !step.assistant_prose && !step.user_input?.length);
+    !turn.agents?.length && turn.steps.every((step) =>
+      !step.blocks.length && !step.attachments?.length && !step.assistant_prose?.trim() && !step.user_input?.length &&
+      !step.presentation_content?.some((block) => block.type !== 'error' && block.type !== 'silence'));
 }
 
 type AnswerContent = ReturnType<typeof answerContent>;
@@ -4488,7 +4513,8 @@ function AnswerBlocks({ answer, live, enters, inFlight, onOpenAttachment }: {
       data-transcript-part
     >
       {shownBlocks.map((block) => (
-        <ContentBlockView key={block.id} block={block} streaming={inFlight} onOpenAttachment={onOpenAttachment} searchText />
+        <ContentBlockView key={block.id} block={block} streaming={inFlight} onOpenAttachment={onOpenAttachment}
+          route={block.type === 'error' ? answer.route : undefined} searchText />
       ))}
       {emptyStatus && <span>{emptyStatus}</span>}
     </LiveText>
@@ -4557,7 +4583,6 @@ export const AssistantMessage = memo(function AssistantMessage(props: AssistantM
     turn, streaming = false, isNewTurn = false, whole = false, searching = false, client, sid, liveViews,
     onOpenAttachment, isForking, team, agentName, startedAt, phaseInFooter,
   } = props;
-  const onFork = failedWithoutWork(turn) ? undefined : props.onFork;
   const answer = answerContent(turn, streaming);
   const { cancelled, copyText } = answer;
   const [hadAnswer] = useState(!isNewTurn && answer.shownBlocks.length > 0);
@@ -4617,7 +4642,9 @@ export const AssistantMessage = memo(function AssistantMessage(props: AssistantM
           answer={answer.shownBlocks.map((block) => ('markdown' in block ? block.markdown : '')).join('\n\n')}
         />
         <AssistantPhase message={props} answer={answer} />
-        <AssistantFooter awaitingFooter={props.awaitingFooter} metadata={metadata} copyText={copyText} base={client?.base} onFork={onFork} isForking={isForking} />
+        {!failedWithoutWork(turn) && (
+          <AssistantFooter awaitingFooter={props.awaitingFooter} metadata={metadata} copyText={copyText} base={client?.base} onFork={props.onFork} isForking={isForking} />
+        )}
       </div>
     </article>
   );

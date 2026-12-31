@@ -169,20 +169,29 @@ describe('goal usage footer', () => {
     }
   });
 
-  // User report: a lone fork icon stood under a provider error that had produced nothing.
-  it('offers no fork under a turn that holds only an error', () => {
+  it('shows the failed route without a footer until there is work to keep', () => {
     const failed: HeldTurn = {
       ...goalTurn, status: 'error',
+      llm_actual: { provider: 'openai-codex', model: 'gpt-6.3-astra' },
       ...storyTrace([{ status: 'failed', error: { message: 'Model unavailable' } }]),
-      content: [{ id: 'failure', type: 'error', code: 'provider_model_unavailable', message: 'Model unavailable' }],
+      content: [{ id: 'failure', type: 'error', code: 'provider_model_unavailable', provider: 'openai-codex', message: 'provider_model_unavailable' }],
     };
     const view = render(<AssistantMessage turn={failed} onFork={() => {}} />);
     expect(view.queryByRole('button', { name: 'Fork from this turn' })).toBeNull();
-    expect(view.container.querySelector('footer')).toHaveTextContent('openai/gpt-test');
+    expect(view.container.querySelector('[data-assistant-footer]')).toBeNull();
+    expect(view.getByRole('alert')).toHaveTextContent(/^GPT-6.3 Astra is unavailable through OpenAI Codex\.$/);
+
+    view.rerender(<AssistantMessage turn={{ ...failed, llm_actual: null }} />);
+    expect(view.getByRole('alert')).toHaveTextContent(/^This model is unavailable through OpenAI Codex\.$/);
 
     // Work before the error is worth a fork, also when its steps are not loaded yet.
+    const note = storyTrace([{ presentation_content: [{ id: 'note', type: 'prose', markdown: 'Checked the file.' }] }, { status: 'failed' }]);
+    view.rerender(<AssistantMessage turn={{ ...failed, ...note }} onFork={() => {}} />);
+    expect(view.getByRole('button', { name: 'Fork from this turn' })).toBeVisible();
+
     const worked = storyTrace([{ blocks: [{ code: 'check()' }] }, { status: 'failed' }]);
     view.rerender(<AssistantMessage turn={{ ...failed, ...worked }} onFork={() => {}} />);
+    expect(view.container.querySelector('footer')).toHaveTextContent('openai-codex/gpt-6.3-astra, 100→20');
     expect(view.getByRole('button', { name: 'Fork from this turn' })).toBeVisible();
     view.rerender(<AssistantMessage turn={{ ...failed, ...worked, steps: worked.steps.slice(1) }} onFork={() => {}} />);
     expect(view.getByRole('button', { name: 'Fork from this turn' })).toBeVisible();

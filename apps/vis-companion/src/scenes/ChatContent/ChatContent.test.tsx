@@ -105,11 +105,21 @@ describe('authentication error recovery', () => {
     expect(view.getByText('Provider rate limited')).toBeVisible();
   });
 
-  // User request: the code already says that the model is unavailable, so its hint goes. Other hints stay.
-  it('drops the hint of an unavailable model only', () => {
+  it.each([
+    ["The 'gpt-6.3-astra' model is not supported when using Codex with a ChatGPT account.", "GPT-6.3 Astra isn't available in Codex with your ChatGPT account."],
+    ['This model is not available on your ChatGPT Plus plan.', "GPT-6.3 Astra isn't available on your ChatGPT Plus plan."],
+    ['Model unavailable. Check your plan.', 'GPT-6.3 Astra is unavailable through OpenAI Codex.'],
+  ])('only names account restrictions confirmed by %s', (explanation, expected) => {
+    const route = { provider: 'openai-codex', model: 'gpt-6.3-astra' };
+    const block = { id: 'f', type: 'error' as const, code: 'provider_model_unavailable', message: 'Failed', explanation };
+    const view = render(<ErrorBlockCard block={block} route={route} />);
+    expect(view.getByRole('alert').textContent).toBe(expected);
+  });
+
+  it('explains an unavailable model without exposing its code or a redundant hint', () => {
     const block = { id: 'f', type: 'error' as const, title: 'Failed', message: 'Failed', next_step: 'Try this.' };
     const view = render(<ErrorBlockCard block={{ ...block, code: 'provider_model_unavailable' }} />);
-    expect(view.queryByText('Try this.')).toBeNull();
+    expect(view.getByRole('alert')).toHaveTextContent(/^This model is unavailable for the selected provider\.$/);
     view.rerender(<ErrorBlockCard block={{ ...block, code: 'provider_auth' }} />);
     expect(view.getByText('Try this.')).toBeVisible();
   });
