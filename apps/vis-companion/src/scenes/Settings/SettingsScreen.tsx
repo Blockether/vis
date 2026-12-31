@@ -44,6 +44,8 @@ import { SwipeActions } from '@/components/SwipeActions/SwipeActions';
 import { SearchInput } from '@/components/SearchInput/SearchInput';
 import { cn } from '@/lib/utils';
 import { AppearanceRows, GeneralRow } from './AppearanceRows';
+import type { PluginTarget } from '@/lib/open-settings';
+import { PluginSettings } from './PluginSettings';
 import { BrowserSettings } from './BrowserSettings';
 import { browserSettingsMatch } from './browser-rows';
 import { appearanceMatches } from '@/lib/appearance';
@@ -68,10 +70,10 @@ import { ConnectionPanel } from '@/components/ConnectionPanel/ConnectionPanel';
 import { SettingsPage } from '@/lib/ui/settings-page';
 import { PeopleSettings, type PeopleRole } from './PeopleSettings';
 
-type Page = 'application' | 'browser' | 'people' | MachineSection;
+type Page = 'application' | 'browser' | 'plugins' | 'people' | MachineSection;
 
 function isMachinePage(page: Page): page is MachineSection {
-  return page !== 'application' && page !== 'people' && page !== 'browser';
+  return page !== 'application' && page !== 'people' && page !== 'browser' && page !== 'plugins';
 }
 
 /** A machine's identity across an address change: a URL is a property of it, not it. */
@@ -115,6 +117,8 @@ type SettingsDialogProps = {
   onSelectAddress?: (conn: GatewayConn, url: string, pinned: boolean) => void | Promise<void>;
   startOnMachines?: boolean;
   startOnBrowser?: boolean;
+  startOnPlugins?: boolean;
+  pluginSession?: RefObject<PluginTarget | null>;
   recovery?: { url?: string; onRecovered: () => void };
   notice?: string | null;
   onDismissNotice?: () => void;
@@ -313,8 +317,8 @@ function useSearchShortcut(searchInput: RefObject<HTMLInputElement | null>, setI
   }, [searchInput, setIsPageShown]);
 }
 
-function useOpenSection({ gateways, primaryUrl, providerMachineUrl, machineUrl, startOnBrowser }: Pick<
-  SettingsDialogProps, 'gateways' | 'primaryUrl' | 'providerMachineUrl' | 'machineUrl' | 'startOnBrowser'
+function useOpenSection({ gateways, primaryUrl, providerMachineUrl, machineUrl, startOnBrowser, startOnPlugins }: Pick<
+  SettingsDialogProps, 'gateways' | 'primaryUrl' | 'providerMachineUrl' | 'machineUrl' | 'startOnBrowser' | 'startOnPlugins'
 >) {
   // ONE SECTION AT A TIME. A route names its machine and section; else the machine
   // the app talks to opens on its General page. On a phone the list shows first.
@@ -330,8 +334,8 @@ function useOpenSection({ gateways, primaryUrl, providerMachineUrl, machineUrl, 
   const expanded = gateways.find((conn) => machineId(conn) === expandedId);
   const peopleLink = typeof location !== 'undefined' && location.hash === PEOPLE_SETTINGS_HASH;
   const [requestedPage, setPage] = useState<Page>(() =>
-    peopleLink ? 'people' : startOnBrowser ? 'browser' : providerMachineUrl ? 'models' : gateways.length > 0 ? 'general' : 'application');
-  const [isPageShown, setIsPageShown] = useState(Boolean(peopleLink || startOnBrowser || providerMachineUrl || machineUrl));
+    peopleLink ? 'people' : startOnBrowser ? 'browser' : startOnPlugins ? 'plugins' : providerMachineUrl ? 'models' : gateways.length > 0 ? 'general' : 'application');
+  const [isPageShown, setIsPageShown] = useState(Boolean(peopleLink || startOnBrowser || startOnPlugins || providerMachineUrl || machineUrl));
   return {
     selected, setSelectedId, expanded, expandedId, setExpandedId,
     requestedPage, setPage, isPageShown, setIsPageShown,
@@ -346,6 +350,8 @@ function useSettingsDialog({
   machineUrl,
   startOnMachines = false,
   startOnBrowser = false,
+  startOnPlugins = false,
+  pluginSession,
   recovery,
   notice,
   onDismissNotice,
@@ -417,7 +423,7 @@ function useSettingsDialog({
   const {
     selected, setSelectedId, expanded, expandedId, setExpandedId,
     requestedPage, setPage, isPageShown, setIsPageShown,
-  } = useOpenSection({ gateways, primaryUrl, providerMachineUrl, machineUrl, startOnBrowser });
+  } = useOpenSection({ gateways, primaryUrl, providerMachineUrl, machineUrl, startOnBrowser, startOnPlugins });
   useSearchShortcut(searchInput, setIsPageShown);
 
   const [diagOpen, setDiagOpen] = useState(true);
@@ -444,12 +450,13 @@ function useSettingsDialog({
   const isDiagnosticsShown = hit('Diagnostics');
   const isAppFound = Boolean(local.engine && isEngineShown) || appRows.length > 0 || hasAppearance || isDiagnosticsShown;
   const browserFound = Boolean(needle) && browserSettingsMatch(needle);
-  const isAppEmpty = Boolean(needle) && !isAppFound && !browserFound;
+  const pluginsFound = Boolean(needle) && hit('Plugins', 'Install from file', 'Installed plugins', 'visplugin');
+  const isAppEmpty = Boolean(needle) && !isAppFound && !browserFound && !pluginsFound;
 
   const unavailable = selected && isMachinePage(page) && (failedUrl === selected.url || health[selected.url]?.state === 'auth');
   const sectionTitle = (id: Page) => isMachinePage(id)
     ? sections.find((section) => section.id === id)?.title ?? 'General'
-    : { application: 'Application', browser: 'Browser', people: 'People' }[id];
+    : { application: 'Application', browser: 'Browser', plugins: 'Plugins', people: 'People' }[id];
   const choose = (next: Page) => {
     setIsAdding(false);
     setPage(next);
@@ -491,7 +498,7 @@ function useSettingsDialog({
     clearSearch, clearSearchText, chooseTheme, changeSpeech, selected, expandedId, setExpandedId,
     page, isPageShown: isPageShown && !offline, setIsPageShown, setMachineGroups, expandedGroups, failedUrl, setFailedUrl,
     diagOpen, setDiagOpen, health, retry, hiddenMachines, shownMachines, thinkingSave, appRows,
-    isEngineShown, hasAppearance, isDiagnosticsShown, isAppEmpty, browserFound, sectionTitle, navItem,
+    isEngineShown, hasAppearance, isDiagnosticsShown, isAppEmpty, browserFound, pluginsFound, pluginSession, primaryUrl, sectionTitle, navItem,
     hasIdentity, unavailable, retryCount, setRetryCount, hasPeople, peopleFound, peopleRole,
     openMachine(conn: GatewayConn) {
       setSelectedId(machineId(conn));
@@ -663,6 +670,7 @@ function SettingsNavigation({ model, showPage }: { model: SettingsDialogModel; s
           </div>
           {navItem('application')}
           {navItem('browser')}
+          {navItem('plugins')}
           {model.hasPeople && navItem('people')}
         </>
       )}
@@ -767,6 +775,7 @@ function SettingsContent({ model, actions, title, machineAvailable, showIdentity
     <SettingsBandsOpen.Provider key="search" value>
       <div className="space-y-(--layout-sm)">
         {model.peopleFound && model.navItem('people')}
+        {model.pluginsFound && model.navItem('plugins')}
         {shownMachines.length > 0 && (
           <MachineRows
             conns={shownMachines}
@@ -803,6 +812,8 @@ function SettingsContent({ model, actions, title, machineAvailable, showIdentity
     <SettingsBandsOpen.Provider key={page} value>
       <SettingsPage.Provider value={pageHeader}>
         {page === 'browser' ? <BrowserSettings />
+          : page === 'plugins' ? <PluginSettings gateways={model.gateways} initial={contextSession?.url ?? model.primaryUrl ?? undefined}
+              session={model.pluginSession} onClose={model.onClose} />
           : page === 'people' ? model.peopleRole && <PeopleSettings key={model.peopleRole} role={model.peopleRole} onClose={model.onClose} />
           : page === 'application' || !selected ? application
           : (
@@ -846,7 +857,7 @@ function SettingsBreadcrumb({ model, title, showPage }: { model: SettingsDialogM
 export function SettingsDialog(props: SettingsDialogProps) {
   // A deep link may arrive over another open page or a filtered search.
   const people = typeof location !== 'undefined' && location.hash === PEOPLE_SETTINGS_HASH;
-  return <SettingsView key={people ? 'people' : props.startOnBrowser ? 'browser' : 'settings'} {...props} />;
+  return <SettingsView key={people ? 'people' : props.startOnBrowser ? 'browser' : props.startOnPlugins ? 'plugins' : 'settings'} {...props} />;
 }
 
 function SettingsView(props: SettingsDialogProps) {

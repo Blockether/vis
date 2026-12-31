@@ -11,7 +11,7 @@
 | `vis-lang-clojure` | Run Clojure tools and serve the JVM sources | About 390 KiB of Clojure source plus the worker. JVM dependencies resolve on first use |
 | `vis-lang-rust` | Run Cargo tools and the REPL driver | Uses the installed Rust toolchain for evaluation |
 | `vis-python-runtime` | Check the system interpreter probe | Probe text and decoder only |
-| `rquickjs` | Run panel reducers in a fresh JS context with resource limits and no host functions | Links one QuickJS C engine and Rust bindings. No Node installation or separate process. |
+| Deno CLI | Run plugin servers and session workers in permission-restricted processes | External installation. Up to four processes per gateway, released after 60 seconds idle. One Deno 2.9.10 process used 26.3 MiB RSS after 100 small async calls on macOS arm64. |
 | `vis-cli` | Parse commands and render pinned help | CLI text and validation alone |
 | `vis-codec` | Discovery record JSON and key digest | Shared with `vis-gateway-core` |
 | `vis-store` | Route all store calls through `Store` | Rows and trait only |
@@ -19,7 +19,7 @@
 | `vis-gateway-core` | Run the gateway logic | Route handlers and middleware |
 | `vis-contract` | Check route audience and response kind for the owned pipe | Reuses the route table linked by `vis-gateway-core` |
 | `vis-inference` | Local model port when sidecars open | `full` only. 1,743,904 bytes on macOS arm64 with media commands and inference dependencies |
-| `tokio` | Run tasks on a worker thread per processor (`rt-multi-thread`), TCP, timers, stop signals, and sound previews | Standard-library child processes, Tokio `process` off. `rt-multi-thread` lets many sessions run at the same time and adds 116,592 bytes on macOS arm64 |
+| `tokio` | Run tasks on a worker thread per processor (`rt-multi-thread`), TCP, timers, stop signals, plugin processes and sound previews | `rt-multi-thread` lets many sessions run at the same time and adds 116,592 bytes on macOS arm64. Process support is unmeasured alone. |
 | `hyper` | Serve and send HTTP/1.1 | HTTP/1.1 server. Outbound provider client adds HTTP/2 and TLS |
 | `hyper-util` | Adapt Tokio sockets for Hyper | Adapter only |
 | `http-body-util` | Collect HTTP request frames | Body helpers only |

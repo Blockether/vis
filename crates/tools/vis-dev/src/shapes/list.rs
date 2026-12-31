@@ -1621,6 +1621,11 @@ pub(super) const SHAPES: &[Shape] = &[
     gateway("extensions", "/$defs/plugin_command", "PluginCommand"),
     gateway("extensions", "/$defs/plugin_snapshot", "PluginSnapshot"),
     gateway("extensions", "/$defs/plugin_invocation", "PluginInvocation"),
+    gateway(
+        "extensions",
+        "/$defs/plugin_worker_reply",
+        "PluginWorkerReply",
+    ),
     gateway("secrets", "/$defs/secret_list", "SecretList"),
     gateway("settings", "/$defs/setting_preview_result", "PreviewPlayed"),
     gateway("turns", "/$defs/upload", "Upload"),

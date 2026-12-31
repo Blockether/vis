@@ -1,0 +1,28 @@
+{
+  "name": "vis-sdk-ts",
+  "private": true,
+  "bin": {
+    "vis-sdk-ts-build": "plugins/sdk/build.mjs"
+  },
+  "exports": {
+    ".": "./plugins/sdk/index.ts",
+    "./contract": "./apps/vis-companion/src/lib/wire.generated.ts",
+    "./plugin": "./plugins/sdk/plugin.ts",
+    "./frame": "./plugins/sdk/frame.tsx",
+    "./theme": "./plugins/sdk/theme.ts",
+    "./tsconfig.json": "./plugins/tsconfig.json",
+    "./components/*": "./apps/vis-companion/src/components/*/*.tsx",
+    "./lib/*.test": null,
+    "./lib/*.test-d": null,
+    "./lib/*.fixture": null,
+    "./lib/*-fixture": null,
+    "./lib/*-harness": null,
+    "./lib/*": "./apps/vis-companion/src/lib/*.ts",
+    "./hooks/*.test": null,
+    "./hooks/*": "./apps/vis-companion/src/hooks/*.ts",
+    "./styles.css": "./apps/vis-companion/src/index.css"
+  },
+  "engines": {
+    "node": ">=24.15.0 <25 || >=26.0.0"
+  }
+}

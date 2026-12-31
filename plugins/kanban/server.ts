@@ -1,4 +1,5 @@
-import { maxCards, type KanbanAction, type KanbanBoard, type KanbanCard } from './contract.ts';
+import { defineServer } from 'vis-sdk-ts/plugin';
+import { isBoard, isInvocation, maxCards, type KanbanAction, type KanbanBoard, type KanbanCard } from './contract.ts';
 
 export function initial(): KanbanBoard {
   return {
@@ -30,3 +31,13 @@ export function reduce(board: KanbanBoard, action: KanbanAction): KanbanBoard {
   }
   return { revision, cards };
 }
+
+export default defineServer({
+  initial, isState: isBoard, isInvocation,
+  handle(board, request) {
+    if (new Set(board.cards.map(card => card.id)).size !== board.cards.length) {
+      throw new Error('Card ids must be unique.');
+    }
+    return request.kind === 'read' ? board : reduce(board, request);
+  },
+});

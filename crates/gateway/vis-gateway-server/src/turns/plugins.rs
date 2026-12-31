@@ -1,30 +1,52 @@
 //! The registry owns executable packages. Per-plugin state survives uninstall.
+mod runtime;
+
 use super::{ApiError, NativeTurns};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::{
-    collections::BTreeSet,
-    sync::Arc,
-    time::{Duration, Instant},
+    collections::{BTreeMap, BTreeSet},
+    sync::{Arc, Weak},
 };
 use tokio::sync::Mutex;
 use vis_codec::{etag::sha256_hex, wire::json_len};
 use vis_contract::extensions::{
     PluginCatalog, PluginCommand, PluginCommandOperation as Operation, PluginInvocation,
-    PluginManifest, PluginPackage, PluginSnapshot,
+    PluginPackage, PluginSnapshot, PluginWorkerReply, PluginWorkerReplyKind,
 };
-use vis_gateway_core::turns::State;
+use vis_contract::open::Object;
+use vis_gateway_core::{store::Store, turns::State};
 
 const KEY: &str = "snapshot";
 const PACKAGES: &str = "@packages";
 const LIMIT: usize = 64;
 const STATE_LIMIT: usize = 1024 * 1024;
 
-// A fixed set of lanes bounds both contention and the number of simultaneous VMs.
 #[derive(Default)]
 pub(super) struct Registry {
-    lanes: [Mutex<()>; 4],
-    packages: Mutex<Option<Vec<Arc<PluginPackage>>>>,
+    lanes: Mutex<BTreeMap<String, Weak<Lane>>>,
+    packages: Mutex<Option<Packages>>,
+    runtime: runtime::Runtime,
+}
+
+// Updates serialize with commits. Reading or disabling a plugin never waits for its tools.
+#[derive(Default)]
+struct Lane {
+    changes: Mutex<()>,
+    writes: Mutex<()>,
+}
+
+impl Registry {
+    async fn lane(&self, id: &str) -> Arc<Lane> {
+        let mut lanes = self.lanes.lock().await;
+        if let Some(lane) = lanes.get(id).and_then(Weak::upgrade) {
+            return lane;
+        }
+        lanes.retain(|_, lane| lane.strong_count() > 0);
+        let lane = Arc::new(Lane::default());
+        lanes.insert(id.to_owned(), Arc::downgrade(&lane));
+        lane
+    }
 }
 
 #[derive(Deserialize)]
@@ -106,6 +128,9 @@ fn validate(id: &str, p: &PluginPackage) -> Result<(), ApiError> {
         || p.web.len() > 2097152
         || p.backend.trim().is_empty()
         || p.backend.len() > 524288
+        || p.worker
+            .as_ref()
+            .is_some_and(|s| s.trim().is_empty() || s.len() > 524288)
     {
         return Err(invalid());
     }
@@ -134,49 +159,6 @@ fn revision(state: &Value) -> Result<u64, ApiError> {
         .map_err(rejected)
 }
 
-// No Node, module loader, filesystem, network or host functions. Only JSON crosses.
-fn execute(source: &str, input: Vec<u8>) -> Result<Value, ApiError> {
-    let runtime = rquickjs::Runtime::new().map_err(rejected)?;
-    runtime.set_memory_limit(32 * 1024 * 1024);
-    runtime.set_max_stack_size(384 * 1024);
-    let start = Instant::now();
-    runtime.set_interrupt_handler(Some(Box::new(move || {
-        start.elapsed() >= Duration::from_millis(300)
-    })));
-    let context = rquickjs::Context::full(&runtime).map_err(rejected)?;
-    let output = context
-        .with(|ctx| -> rquickjs::Result<_> {
-            let data = ctx.json_parse(input)?;
-            ctx.eval::<(), _>(source)?;
-            // `invoke` is a JavaScript global, not a key of a JSON object.
-            // ast-grep-ignore: json-read-by-name
-            let invoke: rquickjs::Function = ctx.globals().get("invoke")?;
-            let result: rquickjs::Value = invoke.call((data,))?;
-            ctx.json_stringify(result)?
-                .map(|s| s.to_string())
-                .transpose()
-        })
-        .map_err(rejected)?
-        .ok_or_else(invalid)?;
-    if output.len() > STATE_LIMIT {
-        return Err(error(413, "Plugin state exceeds 1 MiB."));
-    }
-    serde_json::from_str(&output).map_err(rejected)
-}
-
-async fn invoke(p: Arc<PluginPackage>, input: PluginInvocation) -> Result<Value, ApiError> {
-    let bytes = vis_codec::json::to_vec(&input).map_err(rejected)?;
-    // Keep the permit with the VM even if the client drops the request.
-    static POOL: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(4);
-    let permit = POOL.acquire().await.map_err(rejected)?;
-    tokio::task::spawn_blocking(move || {
-        let _permit = permit;
-        execute(&p.backend, bytes)
-    })
-    .await
-    .map_err(rejected)?
-}
-
 type Packages = Vec<Arc<PluginPackage>>;
 async fn load(host: &NativeTurns, cache: &mut Option<Packages>) -> Result<Packages, ApiError> {
     if let Some(list) = cache {
@@ -188,8 +170,7 @@ async fn load(host: &NativeTurns, cache: &mut Option<Packages>) -> Result<Packag
         .plugin_state(PACKAGES.into(), State::List)
         .await?
         .into_value();
-    let map: std::collections::BTreeMap<String, PluginPackage> =
-        serde_json::from_value(rows).map_err(corrupt)?;
+    let map: BTreeMap<String, PluginPackage> = serde_json::from_value(rows).map_err(corrupt)?;
     let list: Packages = map.into_values().map(Arc::new).collect();
     *cache = Some(list.clone());
     Ok(list)
@@ -216,8 +197,11 @@ async fn find(host: &NativeTurns, id: &str) -> Result<Option<Arc<PluginPackage>>
 pub(super) async fn package(host: &NativeTurns, id: String) -> Result<PluginPackage, ApiError> {
     find(host, &id)
         .await?
-        .map(|p| (*p).clone())
         .ok_or_else(|| error(404, "Plugin is not installed."))
+        .and_then(|p| {
+            enabled(&p)?;
+            Ok((*p).clone())
+        })
 }
 
 async fn publish(
@@ -255,125 +239,126 @@ async fn save(host: &NativeTurns, id: String, snapshot: &PluginSnapshot) -> Resu
     Ok(())
 }
 
-async fn install(
-    host: &NativeTurns,
-    command: PluginCommand,
-    active: Option<&PluginManifest>,
-    snapshot: PluginSnapshot,
-) -> Result<PluginSnapshot, ApiError> {
-    let mut package = command.package.ok_or_else(invalid)?;
-    validate(&command.id, &package)?;
-    package.manifest.digest = None;
-    let digest = sha256_hex(&vis_codec::json::to_vec(&package).map_err(rejected)?);
-    if active.is_some_and(|m| m.digest.as_deref() == Some(&digest)) {
-        return Ok(snapshot);
+fn enabled(package: &PluginPackage) -> Result<(), ApiError> {
+    if package.manifest.disabled == Some(true) {
+        return Err(error(409, "Enable this plugin first."));
     }
-    if active.and_then(|m| m.digest.as_ref()) != command.digest.as_ref() {
-        return Err(changed());
-    }
-    package.manifest.digest = Some(digest);
-    let p = Arc::new(package);
-    let input = PluginInvocation {
-        id: command.id.clone(),
-        state: snapshot.state.clone(),
-        request: serde_json::from_value(
-            serde_json::to_value(Initial {
-                kind: Operation::Read,
-            })
-            .map_err(corrupt)?,
-        )
-        .map_err(corrupt)?,
-    };
-    let next = invoke(p.clone(), input).await?;
-    if let Some(state) = snapshot.state.as_ref() {
-        if *state != next {
-            return Err(error(409, "Plugin cannot open existing data."));
-        }
-    } else if revision(&next)? != 0 {
-        return Err(invalid());
-    }
-    let result = PluginSnapshot {
-        installed: true,
-        state: Some(next),
-    };
-    if snapshot.state.is_none() {
-        save(host, command.id.clone(), &result).await?;
-    }
-    publish(host, command.id, Some(p)).await?;
-    Ok(result)
+    Ok(())
 }
 
-pub(super) async fn run(
-    host: &NativeTurns,
-    command: PluginCommand,
-) -> Result<PluginSnapshot, ApiError> {
-    if !identifier(&command.id) {
-        return Err(invalid());
-    }
-    let lanes = &host.0.plugins.lanes;
-    let bucket = command
-        .id
-        .bytes()
-        .fold(0usize, |acc, c| acc.wrapping_add(usize::from(c)))
-        % lanes.len();
-    let _guard = lanes.get(bucket).ok_or_else(invalid)?.lock().await;
-    let active = find(host, &command.id).await?;
+async fn read(host: &NativeTurns, id: &str) -> Result<PluginSnapshot, ApiError> {
     let old = host
         .0
         .store
-        .plugin_state(command.id.clone(), State::Get(KEY.into()))
+        .plugin_state(id.into(), State::Get(KEY.into()))
         .await?
         .into_value();
-    let mut snapshot: PluginSnapshot = if old.is_null() {
-        PluginSnapshot {
-            installed: false,
-            state: None,
-        }
-    } else {
-        serde_json::from_value(old).map_err(corrupt)?
-    };
-    snapshot.installed = active.is_some();
-    if command.operation == Operation::Install {
-        return install(
-            host,
-            command,
-            active.as_ref().map(|p| &p.manifest),
-            snapshot,
-        )
-        .await;
+    if old.is_null() {
+        return Ok(PluginSnapshot::new(false, None));
     }
-    if command.package.is_some() {
+    serde_json::from_value(old).map_err(corrupt)
+}
+
+fn digest(package: &PluginPackage) -> Result<&str, ApiError> {
+    package.manifest.digest.as_deref().ok_or_else(changed)
+}
+
+// Include a fresh activation nonce. A stale tool grant cannot revive on re-enable or reinstall.
+fn activate(package: &mut PluginPackage, disabled: bool) -> Result<(), ApiError> {
+    package.manifest.disabled = disabled.then_some(true);
+    package.manifest.digest = None;
+    let mut nonce = [0; 16];
+    getrandom::fill(&mut nonce).map_err(corrupt)?;
+    let mut bytes = vis_codec::json::to_vec(package).map_err(rejected)?;
+    bytes.extend_from_slice(&nonce);
+    package.manifest.digest = Some(sha256_hex(&bytes));
+    Ok(())
+}
+
+async fn open(host: &NativeTurns, p: &PluginPackage) -> Result<PluginSnapshot, ApiError> {
+    let id = &p.manifest.id;
+    let snapshot = read(host, id).await?;
+    let request = serde_json::from_value(
+        serde_json::to_value(Initial {
+            kind: Operation::Read,
+        })
+        .map_err(corrupt)?,
+    )
+    .map_err(corrupt)?;
+    let input = PluginInvocation::new(id.clone(), snapshot.state, request);
+    let next = host
+        .0
+        .plugins
+        .runtime
+        .invoke(id, digest(p)?, None, &p.backend, &input)
+        .await?;
+    if let Some(state) = input.state {
+        if state != next {
+            return Err(error(409, "Plugin cannot open existing data."));
+        }
+        return Ok(PluginSnapshot::new(true, Some(next)));
+    }
+    if revision(&next)? != 0 {
         return Err(invalid());
     }
-    if command.operation == Operation::Read {
-        if !snapshot.installed {
-            snapshot.state = None;
-        } else if command.digest.is_some()
-            && active
-                .as_ref()
-                .is_some_and(|p| p.manifest.digest != command.digest)
-        {
-            return Err(changed());
+    let result = PluginSnapshot::new(true, Some(next));
+    save(host, id.clone(), &result).await?;
+    Ok(result)
+}
+
+async fn manage(
+    host: &NativeTurns,
+    command: PluginCommand,
+    active: Option<&PluginPackage>,
+) -> Result<PluginSnapshot, ApiError> {
+    let id = command.id;
+    let was_disabled = active.is_some_and(|p| p.manifest.disabled == Some(true));
+    let disabled = match command.operation {
+        Operation::Install => was_disabled,
+        Operation::Disable => true,
+        Operation::Enable => false,
+        Operation::Uninstall => {
+            publish(host, id.clone(), None).await?;
+            host.0.plugins.runtime.stop(&id).await;
+            return Ok(PluginSnapshot::new(false, None));
         }
-        return Ok(snapshot);
+        Operation::Worker | Operation::Read | Operation::Dispatch => return Err(invalid()),
+    };
+    let mut package = if command.operation == Operation::Install {
+        let p = command.package.ok_or_else(invalid)?;
+        validate(&id, &p)?;
+        p
+    } else {
+        active.ok_or_else(changed)?.clone()
+    };
+    activate(&mut package, disabled)?;
+    let runtime = &host.0.plugins.runtime;
+    runtime.stop(&id).await;
+    // Updating a disabled package must never execute its code.
+    let result = if disabled {
+        PluginSnapshot::new(true, None)
+    } else {
+        match open(host, &package).await {
+            Ok(snapshot) => snapshot,
+            Err(reason) => {
+                runtime.stop(&id).await;
+                return Err(reason);
+            }
+        }
+    };
+    if let Err(reason) = publish(host, id.clone(), Some(Arc::new(package))).await {
+        runtime.stop(&id).await;
+        return Err(reason);
     }
-    let package = active.ok_or_else(|| error(409, "Install this plugin first."))?;
-    if package.manifest.digest != command.digest {
-        return Err(changed());
-    }
-    if command.operation == Operation::Uninstall {
-        publish(host, command.id, None).await?;
-        return Ok(PluginSnapshot {
-            installed: false,
-            state: None,
-        });
-    }
-    let request = command.action.ok_or_else(invalid)?;
-    if json_len(&request) > 65536 {
+    Ok(result)
+}
+
+fn check_action(p: &PluginPackage, request: &Object) -> Result<Action, ApiError> {
+    if json_len(request) > 65536 {
         return Err(error(413, "Plugin action exceeds 64 KiB."));
     }
-    let action = Action::deserialize(&request).map_err(rejected)?;
-    let spec = package
+    let action = Action::deserialize(request).map_err(rejected)?;
+    let spec = p
         .manifest
         .actions
         .iter()
@@ -384,25 +369,161 @@ pub(super) async fn run(
     {
         return Err(invalid());
     }
-    if action.kind == "read" {
-        return Ok(snapshot);
-    }
-    let current = revision(snapshot.state.as_ref().ok_or_else(invalid)?)?;
-    if command.operation == Operation::Dispatch && command.revision != Some(current) {
+    Ok(action)
+}
+
+async fn current(host: &NativeTurns, id: &str, fingerprint: &str) -> Result<(), ApiError> {
+    let active = find(host, id).await?.ok_or_else(changed)?;
+    if digest(&active)? != fingerprint {
         return Err(changed());
     }
-    let input = PluginInvocation {
-        id: command.id.clone(),
-        state: snapshot.state.take(),
-        request,
+    Ok(())
+}
+
+// Enqueue under the same lock as stop(). Only the wait runs outside the lock.
+// An old request can neither restart a disabled worker nor evict a new installation.
+async fn call(
+    host: &NativeTurns,
+    lane: &Lane,
+    fingerprint: &str,
+    session: Option<&str>,
+    source: &str,
+    input: &PluginInvocation,
+) -> Result<Value, ApiError> {
+    let pending = {
+        let _guard = lane.changes.lock().await;
+        current(host, &input.id, fingerprint).await?;
+        host.0
+            .plugins
+            .runtime
+            .enqueue(&input.id, fingerprint, session, source, input)
+            .await?
     };
-    let next = invoke(package, input).await?;
-    if revision(&next)? != current.saturating_add(1) || current >= 9_007_199_254_740_991 {
+    pending.wait().await
+}
+
+async fn dispatch(
+    host: &NativeTurns,
+    lane: &Lane,
+    p: &PluginPackage,
+    command: PluginCommand,
+) -> Result<PluginSnapshot, ApiError> {
+    let id = command.id;
+    let fingerprint = digest(p)?;
+    let request = command.action.ok_or_else(invalid)?;
+    let action = check_action(p, &request)?;
+    let sid = if command.operation == Operation::Worker {
+        let sid = command
+            .sid
+            .filter(|s| !s.is_empty() && s.len() <= 128)
+            .ok_or_else(invalid)?;
+        if host.0.store.session_scope(sid.clone()).await?.is_none() {
+            return Err(error(404, "Unknown plugin session."));
+        }
+        Some(sid)
+    } else {
+        None
+    };
+    let observation = action.kind == "read";
+    let _writer = if observation {
+        None
+    } else {
+        Some(lane.writes.lock().await)
+    };
+    let snapshot = {
+        let _guard = lane.changes.lock().await;
+        current(host, &id, fingerprint).await?;
+        read(host, &id).await?
+    };
+    let revision_before = revision(snapshot.state.as_ref().ok_or_else(invalid)?)?;
+    if !observation && sid.is_none() && command.revision != Some(revision_before) {
+        return Err(changed());
+    }
+    let mut input = PluginInvocation::new(id.clone(), snapshot.state, request);
+    input.sid = sid;
+    if let (Some(sid), Some(source)) = (&input.sid, &p.worker) {
+        let response = call(host, lane, fingerprint, Some(sid), source, &input).await?;
+        current(host, &id, fingerprint).await?;
+        let reply: PluginWorkerReply = serde_json::from_value(response).map_err(rejected)?;
+        match reply.kind {
+            PluginWorkerReplyKind::Reply if reply.action.is_none() && !reply.result.is_absent() => {
+                return Ok(PluginSnapshot {
+                    result: reply.result,
+                    ..PluginSnapshot::new(true, None)
+                });
+            }
+            PluginWorkerReplyKind::Dispatch if !observation && reply.result.is_absent() => {
+                let forwarded = reply.action.ok_or_else(invalid)?;
+                if check_action(p, &forwarded)?.kind != action.kind {
+                    return Err(rejected(()));
+                }
+                input.request = forwarded;
+            }
+            PluginWorkerReplyKind::Reply | PluginWorkerReplyKind::Dispatch => {
+                return Err(rejected(()));
+            }
+        }
+    }
+    if observation {
+        return Ok(PluginSnapshot::new(true, input.state));
+    }
+    let next = call(host, lane, fingerprint, None, &p.backend, &input).await?;
+    if revision(&next)? != revision_before.saturating_add(1)
+        || revision_before >= 9_007_199_254_740_991
+    {
         return Err(rejected(()));
     }
-    snapshot.state = Some(next);
-    save(host, command.id, &snapshot).await?;
-    Ok(snapshot)
+    let _commit = lane.changes.lock().await;
+    current(host, &id, fingerprint).await?;
+    let result = PluginSnapshot::new(true, Some(next));
+    save(host, id, &result).await?;
+    Ok(result)
+}
+
+pub(super) async fn run(
+    host: &NativeTurns,
+    command: PluginCommand,
+) -> Result<PluginSnapshot, ApiError> {
+    if !identifier(&command.id)
+        || (command.operation != Operation::Install && command.package.is_some())
+        || (command.operation != Operation::Worker && command.sid.is_some())
+    {
+        return Err(invalid());
+    }
+    let lane = host.0.plugins.lane(&command.id).await;
+    let guard = lane.changes.lock().await;
+    let active = find(host, &command.id).await?;
+    if command.operation == Operation::Read && active.is_none() {
+        return Ok(PluginSnapshot::new(false, None));
+    }
+    if command.operation != Operation::Install && active.is_none() {
+        return Err(error(409, "Install this plugin first."));
+    }
+    if (command.operation != Operation::Read || command.digest.is_some())
+        && active.as_ref().and_then(|p| p.manifest.digest.as_ref()) != command.digest.as_ref()
+    {
+        return Err(changed());
+    }
+    match command.operation {
+        Operation::Install | Operation::Uninstall | Operation::Enable | Operation::Disable => {
+            manage(host, command, active.as_deref()).await
+        }
+        Operation::Read | Operation::Dispatch | Operation::Worker => {
+            let p = active.ok_or_else(changed)?;
+            enabled(&p)?;
+            if command.operation == Operation::Read {
+                return read(host, &command.id).await;
+            }
+            drop(guard);
+            // Stay inside the Companion and SDK request deadlines, including time queued.
+            tokio::time::timeout(
+                std::time::Duration::from_secs(28),
+                dispatch(host, &lane, &p, command),
+            )
+            .await
+            .map_err(|_| error(504, "The plugin exceeded its execution deadline."))?
+        }
+    }
 }
 
 #[cfg(test)]
@@ -421,33 +542,10 @@ mod tests {
         }"#).unwrap()
     }
 
-    #[test]
-    fn workers_have_no_host_bindings_and_enforce_budgets() {
-        for source in [
-            "while(true){}",
-            "globalThis.invoke=()=>process.env",
-            "globalThis.invoke=()=>require('fs')",
-            "globalThis.invoke=()=>fetch('http://localhost')",
-            "globalThis.invoke=()=>new ArrayBuffer(64000000)",
-            "globalThis.invoke=()=>invoke()",
-            "globalThis.invoke=()=>'x'.repeat(1048576)",
-        ] {
-            assert!(execute(source, b"{}".to_vec()).is_err(), "{source}");
-        }
-    }
-
     #[tokio::test]
     async fn install_replace_reject_stale_grants_and_recover_data() {
         let home = Home::new();
-        let h = Harness::start(
-            &home,
-            Scripted {
-                script: Default::default(),
-                titles: false,
-            },
-            "{}",
-        )
-        .await;
+        let h = harness(&home).await;
         let command = |op| PluginCommand::new("counter".into(), op);
         let mut install = command(Operation::Install);
         install.package = Some(sample());
@@ -498,6 +596,159 @@ mod tests {
         );
         install.digest = None;
         assert_eq!(run(&h.turns, install).await.unwrap(), saved);
+        h.stop().await;
+    }
+    async fn harness(home: &Home) -> Harness {
+        Harness::start(
+            home,
+            Scripted {
+                script: Default::default(),
+                titles: false,
+            },
+            "{}",
+        )
+        .await
+    }
+
+    async fn command(h: &Harness, operation: Operation) -> PluginCommand {
+        let mut command = PluginCommand::new("counter".into(), operation);
+        command.digest = catalog(&h.turns)
+            .await
+            .unwrap()
+            .plugins
+            .pop()
+            .and_then(|p| p.digest);
+        command
+    }
+
+    async fn update(h: &Harness, pkg: PluginPackage) -> Result<PluginSnapshot, ApiError> {
+        let mut install = command(h, Operation::Install).await;
+        install.package = Some(pkg);
+        run(&h.turns, install).await
+    }
+
+    #[tokio::test]
+    async fn disable_persists_and_revokes_grants_without_running_an_update() {
+        let home = Home::new();
+        let h = harness(&home).await;
+        let initial = update(&h, sample()).await.unwrap();
+        let mut old = command(&h, Operation::Dispatch).await;
+        old.revision = Some(0);
+        old.action = Some(serde_json::from_str(r#"{"kind":"increment"}"#).unwrap());
+        run(&h.turns, command(&h, Operation::Disable).await)
+            .await
+            .unwrap();
+        *h.turns.0.plugins.packages.lock().await = None;
+        let manifest = catalog(&h.turns).await.unwrap().plugins.pop().unwrap();
+        assert_eq!(manifest.disabled, Some(true));
+        assert_ne!(manifest.digest, old.digest);
+        assert!(package(&h.turns, "counter".into()).await.is_err());
+        assert!(
+            run(&h.turns, command(&h, Operation::Read).await)
+                .await
+                .is_err()
+        );
+        let mut bad = sample();
+        bad.backend = "throw Error('disabled')".into();
+        assert!(update(&h, bad).await.unwrap().state.is_none());
+        assert!(
+            run(&h.turns, command(&h, Operation::Enable).await)
+                .await
+                .is_err()
+        );
+        assert!(update(&h, sample()).await.unwrap().state.is_none());
+        assert_eq!(
+            run(&h.turns, command(&h, Operation::Enable).await)
+                .await
+                .unwrap(),
+            initial
+        );
+        assert_eq!(run(&h.turns, old).await.unwrap_err().status, 409);
+        h.stop().await;
+    }
+
+    #[tokio::test]
+    async fn workers_isolate_sessions_and_cannot_turn_reads_into_writes() {
+        let home = Home::new();
+        let h = harness(&home).await;
+        let mut pkg = sample();
+        pkg.worker = Some("let calls=0; globalThis.invoke=async ({sid,request})=>{
+            if(!sid) throw Error();
+            return request.kind==='read'?{kind:'reply',result:++calls}:{kind:'dispatch',action:request}
+        }".into());
+        let original = update(&h, pkg.clone()).await.unwrap();
+        let mut tool = command(&h, Operation::Worker).await;
+        tool.action = Some(serde_json::from_str(r#"{"kind":"read"}"#).unwrap());
+        assert!(run(&h.turns, tool.clone()).await.is_err());
+        tool.sid = Some("unknown".into());
+        assert!(run(&h.turns, tool.clone()).await.is_err());
+        let a = h.session(Some("one")).await;
+        let b = h.session(Some("two")).await;
+        for (sid, count) in [(&a, 1), (&b, 1), (&a, 2)] {
+            tool.sid = Some(sid.clone());
+            let reply = run(&h.turns, tool.clone()).await.unwrap();
+            assert_eq!(reply.result.value(), Some(&Value::from(count)));
+            assert!(reply.state.is_none());
+        }
+        let read = command(&h, Operation::Read).await;
+        assert_eq!(run(&h.turns, read.clone()).await.unwrap(), original);
+        let mut add = tool.clone();
+        add.action = Some(serde_json::from_str(r#"{"kind":"increment"}"#).unwrap());
+        let (first, second) = tokio::join!(run(&h.turns, add.clone()), run(&h.turns, add));
+        assert!(first.is_ok() && second.is_ok());
+        let saved = run(&h.turns, read).await.unwrap();
+        assert_eq!(revision(saved.state.as_ref().unwrap()).unwrap(), 2);
+        pkg.worker =
+            Some("globalThis.invoke=()=>({kind:'dispatch',action:{kind:'increment'}})".into());
+        update(&h, pkg).await.unwrap();
+        tool.digest = command(&h, Operation::Worker).await.digest;
+        assert!(run(&h.turns, tool).await.is_err());
+        assert_eq!(
+            run(&h.turns, command(&h, Operation::Read).await)
+                .await
+                .unwrap(),
+            saved
+        );
+        h.stop().await;
+    }
+
+    #[tokio::test]
+    async fn disabling_a_busy_server_cancels_the_write_without_losing_state() {
+        let home = Home::new();
+        let h = harness(&home).await;
+        let mut pkg = sample();
+        pkg.backend = "globalThis.invoke=async ({state,request})=>{
+            if(request.kind==='read')return state??{revision:0};
+            await new Promise(resolve=>setTimeout(resolve,3000));
+            return {revision:state.revision+1}
+        }"
+        .into();
+        let original = update(&h, pkg).await.unwrap();
+        let mut add = command(&h, Operation::Dispatch).await;
+        add.revision = Some(0);
+        add.action = Some(serde_json::from_str(r#"{"kind":"increment"}"#).unwrap());
+        let disable = command(&h, Operation::Disable).await;
+        let host = h.turns.clone();
+        let pending = tokio::spawn(async move { run(&host, add).await });
+        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+        tokio::time::timeout(std::time::Duration::from_secs(2), async {
+            assert_eq!(
+                run(&h.turns, command(&h, Operation::Read).await)
+                    .await
+                    .unwrap(),
+                original
+            );
+            run(&h.turns, disable).await.unwrap();
+            assert!(pending.await.unwrap().is_err());
+        })
+        .await
+        .unwrap();
+        assert_eq!(
+            run(&h.turns, command(&h, Operation::Enable).await)
+                .await
+                .unwrap(),
+            original
+        );
         h.stop().await;
     }
 }

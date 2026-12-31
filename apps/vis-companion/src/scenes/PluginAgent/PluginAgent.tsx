@@ -3,7 +3,7 @@ import { Toggle } from '@/components/Toggle/Toggle';
 import { GatewayError, type GatewayClient } from '@/lib/gateway';
 import { useSessionActive } from '@/lib/session-active';
 import type { ClientCallResult, ClientCalls, PluginManifest } from '@/lib/wire.generated';
-import { workerCall } from '@/plugins/client';
+import { workerCall, type PluginState } from '@/plugins/client';
 import { pluginExtensions } from '@/plugins/symbols';
 
 const FIRST_RECHECK_MS = 8;
@@ -30,22 +30,23 @@ function refusal(reason: unknown) {
 }
 
 /** Installs one app’s tools in one session, only while the button is pressed. */
-export function PluginAgent({ client, sid, manifest }: Props) {
+export function PluginAgent({ client, sid, manifest, onState }: Props & { onState?: (state: PluginState) => void }) {
   const active = useSessionActive();
   const [control, setControl] = useState<Control>({ client, sid, manifest, phase: 'off', error: '' });
   // Changing the app, session or gateway requires fresh consent.
-  if (control.client !== client || control.sid !== sid || control.manifest.id !== manifest.id || control.manifest.digest !== manifest.digest) {
+  if (control.client !== client || control.sid !== sid || control.manifest.id !== manifest.id || control.manifest.digest !== manifest.digest ||
+    control.manifest.disabled !== manifest.disabled) {
     setControl({ client, sid, manifest, phase: 'off', error: '' });
   }
   const grant = control.manifest;
-  const enabled = control.phase !== 'off';
+  const enabled = !manifest.disabled && control.phase !== 'off';
 
   const execute = useEffectEvent(async (call: ClientCalls['calls'][number], signal: AbortSignal): Promise<ClientCallResult> => {
     if (!active || document.hidden || signal.aborted) {
       return { status: 'failure', error: { type: 'PluginError', message: 'Return to this session to use this app.' } };
     }
     try {
-      const result = await workerCall(client, grant, call, signal);
+      const result = await workerCall(client, sid, grant, call, signal, onState);
       return { status: 'success', result };
     } catch (reason) {
       const message = reason instanceof Error ? reason.message : 'App command failed.';
@@ -116,6 +117,7 @@ export function PluginAgent({ client, sid, manifest }: Props) {
     };
   }, [enabled, client, sid, grant]);
 
+  if (manifest.disabled) return null;
   return (
     <div className="flex min-w-0 flex-wrap items-center gap-(--layout-compact)">
       <Toggle

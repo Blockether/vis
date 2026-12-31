@@ -9,7 +9,7 @@ import {
   useState,
 } from 'react';
 import { DIALOG_SELECTOR } from '@/lib/ui/layers';
-import { OpenBrowserSettings, OpenMachineSettings, OpenScopedSettings } from './lib/open-settings';
+import { PluginNavigation, OpenBrowserSettings, OpenMachineSettings, OpenScopedSettings } from './lib/open-settings';
 import { useFindKey } from './lib/find-key';
 import { onGatewayUnauthorized } from './lib/gateway';
 import { normalizeBase } from './lib/gateway-base';
@@ -701,6 +701,8 @@ function SettingsOverlay({
       gateways={conns}
       startOnMachines={shellView === 'settings' || !!launchNotice || settingsDestination?.machines}
       startOnBrowser={settingsDestination?.browser}
+      startOnPlugins={settingsDestination?.plugins}
+      pluginSession={settings.plugins.session}
       notice={launchNotice}
       onDismissNotice={() => setLaunchNotice(null)}
       recovery={blocked ? { url: active?.url, onRecovered: () => setOffline(null) } : undefined}
@@ -762,7 +764,9 @@ function AppShell(state: ShellState) {
           )}
           <SessionDocks state={state} shellView={shellView} stack={stack} />
           <OpenBrowserSettings.Provider value={openBrowserSettings}>
-            <SessionWorkspace {...{ state, layout, stack }} />
+            <PluginNavigation.Provider value={settings.plugins}>
+              <SessionWorkspace {...{ state, layout, stack }} />
+            </PluginNavigation.Provider>
           </OpenBrowserSettings.Provider>
           {(canSplit || shellView === 'sessions') && client && !client.isMember && sessionConn && (
             <UsageBar

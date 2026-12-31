@@ -95,7 +95,8 @@ The gallery and plugin SDK share `themeLayers` in `src/design/properties.ts`. On
 and `src/lib/themes.generated.css` supply public properties. Use scoped selectors for local changes.
 Keep the two layers disjoint and the total
 between 150 and 200. Run `npm run gen:plugin-theme` after changing the shared sheets.
-Plugins import current sources by name, e.g. `vis/components/Button` and `vis/lib/utils`.
+Plugins link the checkout root as `vis-sdk-ts`. Import source by name with `vis-sdk-ts/components/Button`,
+`vis-sdk-ts/lib/utils` or `vis-sdk-ts/hooks/<name>`. Import `vis-sdk-ts/styles.css` directly in the plugin view.
 See the [plugin guide](../../plugins/README.md) for setup. Run `npm test` in `plugins/`
 to rebuild the public example and test the SDK. Keep personal plugins in `~/.vis/plugins/<id>/`.
 

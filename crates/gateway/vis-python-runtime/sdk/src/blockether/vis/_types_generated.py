@@ -2093,6 +2093,7 @@ class PluginActionSpec(TypedDict):
 
 class PluginManifest(TypedDict):
     digest: NotRequired[str]
+    disabled: NotRequired[bool]
     id: str
     title: str
     description: str
@@ -2109,11 +2110,13 @@ class PluginCatalog(TypedDict):
 class PluginPackage(TypedDict):
     manifest: PluginManifest
     backend: str
+    worker: NotRequired[str]
     web: str
 
 
 class PluginSnapshot(TypedDict):
     installed: bool
+    result: NotRequired[JSONValue]
     state: JSONValue
 
 
@@ -7438,6 +7441,24 @@ class HookRepair(TypedDict):
     marker: Literal["repair"]
     source: str
     notes: list[str]
+
+
+class PluginCommand(TypedDict):
+    id: str
+    package: NotRequired[PluginPackage]
+    digest: NotRequired[str]
+    operation: Literal[
+        "install",
+        "read",
+        "dispatch",
+        "worker",
+        "enable",
+        "disable",
+        "uninstall",
+    ]
+    sid: NotRequired[str]
+    revision: NotRequired[int]
+    action: NotRequired[dict[str, JSONValue]]
 
 
 ToggleStringValue: TypeAlias = str

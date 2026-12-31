@@ -1160,8 +1160,12 @@ fn an_sdk_event_has_the_fields_beside_its_union() {
 /// below: give it a schema, or a reason here.
 const OPEN: &[(&str, &[&str])] = &[
     (
-        "Each panel plugin validates its own state against its plugin schema.",
-        &["gateway.json/$defs/plugin_snapshot/properties/state"],
+        "The installed plugin defines its action fields, tool replies and persisted state.",
+        &[
+            "gateway.json/$defs/plugin_command/properties/action",
+            "gateway.json/$defs/plugin_snapshot/properties/result",
+            "gateway.json/$defs/plugin_snapshot/properties/state",
+        ],
     ),
     (
         "The person, the extension or the model chooses this data.",

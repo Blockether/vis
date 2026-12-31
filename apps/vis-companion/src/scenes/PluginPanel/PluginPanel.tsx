@@ -15,13 +15,17 @@ import { PluginFrame } from '@/components/PluginFrame/PluginFrame';
 
 type Props = {
   client: GatewayClient;
-  sid: string;
+  sid?: string;
   manifest: PluginManifest;
   active: boolean;
   onUninstalled: (id: string) => void;
 };
 
-export function PluginPanel({ client, sid, manifest, active, onUninstalled }: Props) {
+export function PluginPanel(props: Props) {
+  return props.manifest.disabled ? null : <EnabledPlugin {...props} />;
+}
+
+function EnabledPlugin({ client, sid, manifest, active, onUninstalled }: Props) {
   const api = useMemo(() => pluginClient(client, manifest), [client, manifest]);
   const [state, setState] = useState<PluginState | null>();
   const [web, setWeb] = useState('');
@@ -35,13 +39,18 @@ export function PluginPanel({ client, sid, manifest, active, onUninstalled }: Pr
   const reading = useRef<AbortController | null>(null);
   const writing = useRef(false);
 
+  // Polls and acknowledgments can arrive after a newer write from the other client.
+  const accept = useCallback((next: PluginState | null) => {
+    setState(current => current && next && current.revision >= next.revision ? current : next);
+  }, []);
+
   const refresh = useCallback(() => {
     if (writing.current || reading.current) return;
     const controller = new AbortController();
     reading.current = controller;
     void api.read(controller.signal).then(current => {
       if (!controller.signal.aborted) {
-        setState(current);
+        accept(current);
         if (!current) onUninstalled(manifest.id);
       }
     }, reason => {
@@ -49,7 +58,7 @@ export function PluginPanel({ client, sid, manifest, active, onUninstalled }: Pr
     }).finally(() => {
       if (reading.current === controller) reading.current = null;
     });
-  }, [api, manifest.id, onUninstalled]);
+  }, [accept, api, manifest.id, onUninstalled]);
 
   useEffect(() => {
     if (!active) return;
@@ -78,7 +87,7 @@ export function PluginPanel({ client, sid, manifest, active, onUninstalled }: Pr
     setBusy(true);
     await Promise.resolve().then(run).then(next => {
       if (!next) onUninstalled(manifest.id);
-      setState(next);
+      accept(next);
     }, reason => {
       setError(reason instanceof Error ? reason.message : 'Could not save your changes.');
       throw reason;
@@ -116,9 +125,9 @@ export function PluginPanel({ client, sid, manifest, active, onUninstalled }: Pr
   return <section aria-label={manifest.title} ref={panel} onKeyDown={event => {
       if (screen && event.key === 'Escape') expand(false);
     }} className={'flex min-h-0 flex-1 flex-col bg-panel type-ui text-fg' + (screen ? ' fixed inset-0 z-30' : '')}>
-    <header className="flex shrink-0 flex-wrap items-center justify-end icon-row gap-y-(--layout-icon-gap) border-b border-edge edge-start edge-end py-(--layout-sm)">
+    {sid && <header className="flex shrink-0 flex-wrap items-center justify-end icon-row gap-y-(--layout-icon-gap) border-b border-edge edge-start edge-end py-(--layout-sm)">
       <span className="mr-auto truncate type-control-caption text-dialog-hint">{manifest.title} · {manifest.version}</span>
-      {active && state && web && manifest.actions.length > 0 && <PluginAgent client={client} sid={sid} manifest={manifest} />}
+      {active && state && web && manifest.actions.length > 0 && <PluginAgent client={client} sid={sid} manifest={manifest} onState={accept} />}
       {manifest.surfaces.includes('fullscreen') && <Button variant="ghost" size="icon"
         aria-label={label} title={label} onClick={() => expand(!screen)}>{screen ? <CloseIcon /> : <FullScreenIcon />}</Button>}
       <DropdownMenu label="Plugin options" icon={<MoreIcon />} align="end" disabled={busy}
@@ -129,7 +138,7 @@ export function PluginPanel({ client, sid, manifest, active, onUninstalled }: Pr
           if (id === 'uninstall') setConfirm(true);
           else { setError(''); refresh(); if (!web) retry(value => value + 1); }
         }} />
-    </header>
+    </header>}
     {error && <Alert role="alert" variant="destructive" dismiss={{ label: 'Dismiss', onClick: () => setError('') }}>
       {error}
     </Alert>}
@@ -161,7 +170,7 @@ export function PluginPanel({ client, sid, manifest, active, onUninstalled }: Pr
             <Button variant="cancel" disabled={busy} onClick={() => setConfirm(false)}>Cancel</Button>
             <Button variant="danger" disabled={busy} onClick={() => {
               setConfirm(false);
-              void write(() => api.uninstall()).catch(refresh);
+              void write(() => api.uninstall().then(() => null)).catch(refresh);
             }}>Uninstall</Button>
           </div>
         </div>

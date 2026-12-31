@@ -37,7 +37,10 @@
 //   gateway.json/$defs/plugin_command/properties/action
 //   gateway.json/$defs/plugin_invocation/properties/request
 //   gateway.json/$defs/plugin_invocation/properties/state
+//   gateway.json/$defs/plugin_snapshot/properties/result
 //   gateway.json/$defs/plugin_snapshot/properties/state
+//   gateway.json/$defs/plugin_worker_reply/properties/action
+//   gateway.json/$defs/plugin_worker_reply/properties/result
 //   gateway.json/$defs/sdk_event_request/properties/data
 //   gateway.json/$defs/sdk_input_request/properties/nodes/items
 //   gateway.json/$defs/sdk_state_entries/properties/value
@@ -560,6 +563,8 @@ export interface PluginActionSpec {
 export interface PluginManifest {
   /** Gateway fingerprint of the installed package. */
   digest?: string;
+  /** Set by the gateway while this plugin is disabled. */
+  disabled?: boolean;
   id: string;
   title: string;
   description: string;
@@ -572,6 +577,8 @@ export interface PluginManifest {
 export interface PluginPackage {
   manifest: PluginManifest;
   backend: string;
+  /** Optional program for agent tools. */
+  worker?: string;
   web: string;
 }
 
@@ -584,7 +591,15 @@ export interface PluginCommand {
   package?: PluginPackage;
   /** Fingerprint of the active package. */
   digest?: string;
-  operation: 'install' | 'read' | 'dispatch' | 'worker' | 'uninstall';
+  operation:
+    | 'install'
+    | 'read'
+    | 'dispatch'
+    | 'worker'
+    | 'enable'
+    | 'disable'
+    | 'uninstall';
+  sid?: string;
   revision?: number;
   /** The extension defines the fields of its action. */
   action?: { [key: string]: JsonValue };
@@ -592,16 +607,27 @@ export interface PluginCommand {
 
 export interface PluginSnapshot {
   installed: boolean;
+  /** The extension defines its tool reply. */
+  result?: JsonValue;
   /** The extension defines its state. */
   state: JsonValue;
 }
 
 export interface PluginInvocation {
   id: string;
+  sid?: string;
   /** The extension defines its state. */
   state: JsonValue;
   /** The extension defines the fields of its request. */
   request: { [key: string]: JsonValue };
+}
+
+export interface PluginWorkerReply {
+  kind: 'dispatch' | 'reply';
+  /** The extension defines the fields of its action. */
+  action?: { [key: string]: JsonValue };
+  /** The extension defines its tool reply. */
+  result?: JsonValue;
 }
 
 export interface SdkValue {
@@ -10139,4 +10165,245 @@ export interface EventPayloads {
   'voice.playback': VoicePlaybackPayload;
   'voice.speech': VoiceSpeechPayload;
   'voice.utterance': VoiceUtterancePayload;
+}
+
+export interface GatewayJsonRoutes {
+  'DELETE /v1/sessions/:sid/views/input/:view-id': { response: EmptyObject };
+  'GET /v1/sessions/:sid/views/input/:view-id': { response: SdkInputWait };
+  'POST /v1/sessions/:sid/views/live/:view-id/watch': { body: SdkViewWatch; response: SdkViewWatchReply };
+  'DELETE /v1/sessions/:sid/views/live/:view-id/watch/:watch-id': { response: SdkViewWatchReply };
+  'GET /v1/sessions/:sid/views/live/:view-id/watch/:watch-id': { response: SdkViewWatchReply };
+  'POST /v1/sessions/:sid/views/live/:view-id/validated': { body: SdkViewValidation; response: SdkViewValidated };
+  'POST /v1/sessions/:sid/views/live/:view-id/close': { body: SdkViewClose; response: SdkViewStatus };
+  'GET /v1/sessions/:sid/views/live/:view-id/state': { response: SdkViewState };
+  'POST /v1/sessions/:sid/views/live/:view-id/reply': { body: SdkViewReply; response: SdkViewReplyAnswer };
+  'POST /v1/sessions/:sid/views/live/:view-id/submission': { body: SdkViewSubmission; response: SdkViewSubmissionAnswer };
+  'POST /v1/sessions/:sid/views/live/:view-id/archive': { response: SdkViewArchived };
+  'POST /v1/apps/:view-id/close': { body: SdkViewClose; response: SdkViewStatus };
+  'GET /v1/apps/:view-id/state': { response: SdkViewState };
+  'POST /v1/apps/:view-id/reply': { body: SdkViewReply; response: SdkViewReplyAnswer };
+  'POST /v1/apps/:view-id/submission': { body: SdkViewSubmission; response: SdkViewSubmissionAnswer };
+  'POST /v1/apps/:view-id/archive': { response: SdkViewArchived };
+  'POST /v1/apps/:view-id/watch': { body: SdkViewWatch; response: SdkViewWatchReply };
+  'DELETE /v1/apps/:view-id/watch/:watch-id': { response: SdkViewWatchReply };
+  'GET /v1/apps/:view-id/watch/:watch-id': { response: SdkViewWatchReply };
+  'POST /v1/apps/:view-id/validated': { body: SdkViewValidation; response: SdkViewValidated };
+  'GET /v1/sessions/:sid/shell': { response: SdkShellList };
+  'POST /v1/sessions/:sid/shell': { body: SdkShellRequest; response: SdkShell };
+  'GET /v1/sessions/:sid/shell/:shell-id': { response: SdkShell };
+  'GET /v1/sessions/:sid/shell/:shell-id/output': { response: ShellText };
+  'POST /v1/sessions/:sid/shell/:shell-id/input': { body: SdkShellInput; response: SdkShellIo };
+  'POST /v1/sessions/:sid/shell/:shell-id/stop': { body: EmptyObject; response: SdkShell };
+  'POST /v1/sessions/:sid/fs/actions/read': { body: SdkFsPath; response: SdkFsBytes };
+  'POST /v1/sessions/:sid/fs/actions/read_text': { body: SdkFsTextPath; response: SdkFsText };
+  'POST /v1/sessions/:sid/fs/actions/write': { body: SdkFsWrite; response: SdkFsCount };
+  'POST /v1/sessions/:sid/fs/actions/list': { body: SdkFsPath; response: SdkFsNames };
+  'POST /v1/sessions/:sid/fs/actions/copy': { body: SdkFsPair; response: SdkFsCount };
+  'POST /v1/sessions/:sid/fs/actions/move': { body: SdkFsPair; response: SdkNullValue };
+  'POST /v1/sessions/:sid/fs/actions/remove': { body: SdkFsPath; response: SdkFsBoolean };
+  'POST /v1/sessions/:sid/fs/actions/mkdir': { body: SdkFsPath; response: SdkFsBoolean };
+  'POST /v1/sessions/:sid/fs/actions/stat': { body: SdkFsPath; response: SdkFsMetadata };
+  'POST /v1/sessions/:sid/fs/actions/exists': { body: SdkFsPath; response: SdkFsBoolean };
+  'GET /v1/state/:owner': { response: SdkStateEntries };
+  'DELETE /v1/state/:owner/:key': { response: SdkNullValue };
+  'GET /v1/state/:owner/:key': { response: SdkStateEntry };
+  'PUT /v1/state/:owner/:key': { body: SdkValue; response: SdkNullValue };
+  'POST /v1/state/:owner/actions/clear': { body: EmptyObject; response: SdkNullValue };
+  'POST /v1/state/:owner/actions/update': { body: SdkStateUpdate; response: SdkNullValue };
+  'POST /v1/state/:owner/actions/pop': { body: SdkStatePop; response: SdkValue };
+  'POST /v1/secrets/:name/reveal': { body: EmptyObject; response: SdkSecretValue };
+  'DELETE /v1/secrets/:name/cache': { response: SdkFsBoolean };
+  'GET /v1/sessions/:sid/secrets': { response: SecretList };
+  'DELETE /v1/sessions/:sid/secrets/:name': { response: SdkFsBoolean };
+  'PUT /v1/sessions/:sid/secrets/:name': { body: SecretSetRequest; response: SecretInfo };
+  'POST /v1/notifications': { body: SdkNotificationRequest; response: EmptyObject };
+  'DELETE /v1/sessions/:sid/client-extensions': { response: EmptyObject };
+  'PUT /v1/sessions/:sid/client-extensions': { body: ClientExtensions; response: EmptyObject };
+  'GET /v1/sessions/:sid/client-calls': { response: ClientCalls };
+  'POST /v1/sessions/:sid/client-calls/:call_id/result': { body: ClientCallResult; response: EmptyObject };
+  'POST /v1/sessions/:sid/client-calls/:call_id/activity': { body: ActivityPresentation; response: EmptyObject };
+  'GET /v1/apps': { response: AppList };
+  'GET /v1/plugins': { response: PluginCatalog };
+  'GET /v1/plugins/:name': { response: PluginPackage };
+  'POST /v1/plugins/actions/run': { body: PluginCommand; response: PluginSnapshot };
+  'DELETE /v1/apps/:view-id': { response: SdkViewStatus };
+  'GET /v1/apps/:view-id': { response: AppView };
+  'PATCH /v1/apps/:view-id': { body: SdkViewUpdate; response: SdkViewStatus };
+  'POST /v1/apps/:view-id/actions': { body: ViewOperatorAction; response: ViewOutcome };
+  'GET /v1/capabilities': { response: Capabilities };
+  'GET /v1/runtimes': { response: RuntimeList };
+  'POST /v1/clients': { body?: ClientLeaseRequest; response: ClientLease };
+  'DELETE /v1/clients/:cid': { response: ClientRelease };
+  'GET /v1/devices': { response: Devices };
+  'POST /v1/devices': { body: DeviceRegistration; response: DeviceRegistered };
+  'DELETE /v1/devices/:token': { response: Removed };
+  'POST /v1/devices/actions/test': { response: DeviceTest };
+  'POST /v1/attach/:stream_id': { body: AttachRequest; response: AttachResponse };
+  'POST /v1/events': { body: SdkEventRequest; response: SdkEventReceipt };
+  'GET /v1/fs': { response: FsListing };
+  'POST /v1/fs/actions/mkdir': { body: MkdirRequest; response: FsEntry };
+  'POST /v1/machines/order': { body: MachineOrderRequest; response: MachineOrder };
+  'GET /v1/mcp/servers': { response: McpServers };
+  'POST /v1/mcp/servers': { body: McpServerWrite; response: McpServer };
+  'DELETE /v1/mcp/servers/:name': { response: McpDeleted };
+  'POST /v1/mcp/servers/:name/actions/enable': { body: McpServerEnabled; response: McpServer };
+  'POST /v1/mcp/servers/:name/actions/kill': { response: McpServer };
+  'POST /v1/mcp/servers/:name/actions/start': { response: McpServer };
+  'POST /v1/mcp/servers/:name/auth/cancel': { body: McpAuthFlowRequest; response: McpAuthCancelled };
+  'POST /v1/mcp/servers/:name/auth/complete': { body: McpAuthComplete; response: McpAuthFlow };
+  'POST /v1/mcp/servers/:name/auth/logout': { body?: McpScope; response: McpTokenStatus };
+  'POST /v1/mcp/servers/:name/auth/poll': { body: McpAuthFlowRequest; response: McpAuthFlow };
+  'POST /v1/mcp/servers/:name/auth/start': { body?: McpAuthStart; response: McpAuthFlow };
+  'POST /v1/mcp/servers/actions/test': { body: McpServerWrite; response: McpTest };
+  'GET /v1/models': { response: ModelsCatalog };
+  'GET /v1/projects': { response: ProjectList };
+  'POST /v1/projects': { body: ProjectCreate; response: Project };
+  'PATCH /v1/projects/:pid': { body: ProjectEdit; response: Project };
+  'PATCH /v1/projects/:pid/sessions': { body: ProjectOrder; response: ProjectSessionsMoved };
+  'GET /v1/spaces': { response: SpacePage };
+  'POST /v1/spaces': { body: SpaceCreate; response: Space };
+  'DELETE /v1/spaces/:gid': { response: SpaceDeleted };
+  'PATCH /v1/spaces/:gid': { body: SpaceEdit; response: Space };
+  'DELETE /v1/sessions/:sid/spaces/:gid': { response: Session };
+  'PUT /v1/sessions/:sid/spaces/:gid': { response: Session };
+  'PUT /v1/sessions/:sid/read': { body?: SessionMarkRead; response: SessionRead };
+  'POST /v1/projects/actions/ensure': { body: ProjectEnsure; response: Project };
+  'GET /v1/projects/overview': { response: ProjectOverview };
+  'GET /v1/provider-presets': { response: ProviderPresets };
+  'POST /v1/providers': { body: ProviderAdd; response: RouterFleet };
+  'DELETE /v1/providers/:provider-id': { response: RouterFleet };
+  'POST /v1/providers/:provider-id/accounts': { body: ProviderAccountAdd; response: ProviderAccount };
+  'POST /v1/providers/:provider-id/accounts/:account-id/auth/cancel': { body: ProviderFlow; response: ProviderAuth };
+  'POST /v1/providers/:provider-id/accounts/:account-id/auth/complete': { body: ProviderFlowComplete; response: ProviderAuth };
+  'POST /v1/providers/:provider-id/accounts/:account-id/auth/poll': { body: ProviderFlow; response: ProviderAuth };
+  'POST /v1/providers/:provider-id/accounts/:account-id/auth/start': { body?: ProviderAuthPurpose; response: ProviderAuth };
+  'GET /v1/providers/:provider-id/accounts/:account-id/limits': { response: ProviderLimits };
+  'POST /v1/providers/:provider-id/accounts/:account-id/logout': { body?: ProviderAuthPurpose; response: ProviderAuth };
+  'GET /v1/providers/:provider-id/accounts/:account-id/status': { response: ProviderStatus };
+  'POST /v1/providers/:provider-id/auth/cancel': { body: ProviderFlow; response: ProviderAuth };
+  'POST /v1/providers/:provider-id/auth/complete': { body: ProviderFlowComplete; response: ProviderAuth };
+  'POST /v1/providers/:provider-id/auth/poll': { body: ProviderFlow; response: ProviderAuth };
+  'POST /v1/providers/:provider-id/auth/start': { body?: ProviderAuthPurpose; response: ProviderAuth };
+  'GET /v1/providers/:provider-id/limits': { response: ProviderLimits };
+  'POST /v1/providers/:provider-id/logout': { body?: ProviderAuthPurpose; response: ProviderAuth };
+  'POST /v1/providers/:provider-id/reset-credits/consume': { body: ProviderReset; response: ProviderResetOutcome };
+  'GET /v1/providers/:provider-id/status': { response: ProviderStatus };
+  'GET /v1/proxy': { response: Proxy };
+  'GET /v1/router': { response: RouterFleet };
+  'PATCH /v1/router': { body: RouterEdit; response: RouterFleet };
+  'GET /v1/sessions': { response: SessionList };
+  'POST /v1/sessions': { body?: SessionCreateRequest; response: SessionCreated };
+  'GET /v1/sessions/:sid': { response: Session };
+  'PATCH /v1/sessions/:sid': { body: SessionEdit; response: Session };
+  'GET /v1/sessions/:sid/artifacts': { response: SessionArtifacts };
+  'POST /v1/sessions/:sid/run': { body: SessionBlockRequest; response: SessionBlock };
+  'GET /v1/sessions/:sid/context': { response: SessionContext };
+  'GET /v1/sessions/:sid/prompt': { response: SessionPrompt };
+  'GET /v1/sessions/:sid/prompt-audit': { response: PromptAudit };
+  'POST /v1/sessions/:sid/prompt-audit/decisions': { body: PromptAuditDecisionRequest; response: PromptAuditDecision };
+  'POST /v1/sessions/:sid/prompt-audit/decisions/:id/resolve': { body: PromptAuditResolveRequest; response: PromptAuditDecision };
+  'POST /v1/sessions/:sid/prompt-audit/accept': { body: PromptAuditAcceptRequest; response: PromptAuditAccept };
+  'POST /v1/sessions/:sid/prompt-audit/auditor': { body: PromptAuditAuditorRequest; response: PromptAuditAuditor };
+  'POST /v1/sessions/:sid/prompt-audit/send': { body: PromptAuditSendRequest; response: PromptAuditSend };
+  'GET /v1/sessions/:sid/history': { response: SessionHistory };
+  'GET /v1/sessions/:sid/history/text': { response: HistoryText };
+  'GET /v1/sessions/:sid/council': { response: CouncilBinding };
+  'POST /v1/sessions/:sid/agents': { body: AgentsSpawn; response: AgentSpawned };
+  'POST /v1/sessions/:sid/agents/answer': { body: AgentsAnswer; response: AgentRecords };
+  'POST /v1/sessions/:sid/agents/run': { body: AgentsRun; response: SubagentTasks };
+  'GET /v1/sessions/:sid/tasks': { response: TaskList };
+  'GET /v1/sessions/:sid/tasks/:task-id': { response: TaskStatus };
+  'GET /v1/sessions/:sid/tasks/:task-id/log': { response: TaskLog };
+  'POST /v1/sessions/:sid/tasks/:task-id/cancel': { response: TaskCancel };
+  'POST /v1/sessions/:sid/tasks/:task-id/acknowledge': { response: TaskAcknowledgement };
+  'GET /v1/sessions/:sid/agents/:child-id/timeline': { response: AgentTimeline };
+  'GET /v1/sessions/:sid/alert': { response: SessionAlert };
+  'GET /v1/sessions/:sid/council/entries': { response: CouncilEntryPage };
+  'POST /v1/sessions/:sid/council/entries': { body: CouncilPublish; response: CouncilEntry };
+  'GET /v1/sessions/:sid/council/entries/:entry-id': { response: CouncilEntry };
+  'GET /v1/sessions/:sid/council/members': { response: CouncilMembers };
+  'GET /v1/sessions/:sid/council/threads': { response: CouncilThreadPage };
+  'POST /v1/sessions/:sid/council/wake': { body: CouncilWake; response: CouncilEntry };
+  'POST /v1/sessions/:sid/council/changed': { body: CouncilWatchRequest; response: CouncilWatchTask };
+  'POST /v1/sessions/:sid/drain-queue': { response: TurnQueueStep };
+  'GET /v1/sessions/:sid/events-since': { response: SessionEvents };
+  'GET /v1/sessions/:sid/forks': { response: SessionForkTurns };
+  'POST /v1/sessions/:sid/forks': { body?: SessionFork; response: SessionWrapped };
+  'POST /v1/sessions/:sid/fs/actions/open': { body: FileOpen; response: SessionFsOpen };
+  'GET /v1/sessions/:sid/fs/openers': { response: FileOpeners };
+  'GET /v1/sessions/:sid/fs/file': { response: FilePreview };
+  'GET /v1/sessions/:sid/iterations/:iid/attachments/:idx/link': { response: AttachmentLink };
+  'PUT /v1/sessions/:sid/iterations/:iid/attachments/:idx/agent-note': { body: AgentNoteWrite; response: AgentNote };
+  'GET /v1/sessions/:sid/iterations/:iid/attachments/:idx/visualization': { response: VisualizationState };
+  'PUT /v1/sessions/:sid/iterations/:iid/attachments/:idx/visualization': { body: VisualizationState; response: VisualizationState };
+  'PATCH /v1/sessions/:sid/model': { body: SessionModelWrite; response: SessionModel };
+  'POST /v1/sessions/:sid/queue/send-now': { response: QueueSendNow };
+  'GET /v1/sessions/:sid/goals': { response: SessionGoals };
+  'POST /v1/sessions/:sid/goal': { body: GoalControl; response: SessionGoal };
+  'GET /v1/sessions/:sid/resources': { response: SessionResources };
+  'POST /v1/sessions/:sid/resources/stop': { response: SessionResourceStop };
+  'POST /v1/sessions/:sid/resume-queue': { response: TurnQueueStep };
+  'POST /v1/sessions/:sid/keybindings/run': { body: KeybindingRun; response: KeybindingRunResult };
+  'GET /v1/sessions/:sid/app-launchers': { response: SessionAppLaunchers };
+  'POST /v1/sessions/:sid/app-launchers': { body: SessionAppLaunch; response: SessionAppLaunched };
+  'GET /v1/sessions/:sid/trajectory.json': { response: SessionAtif };
+  'GET /v1/sessions/:sid/suggest': { response: SessionSuggestions };
+  'GET /v1/sessions/:sid/transcript': { response: Transcript };
+  'GET /v1/sessions/:sid/transcript/search': { response: TranscriptSearch };
+  'GET /v1/sessions/:sid/turns': { response: TurnList };
+  'POST /v1/sessions/:sid/turns': { body: TurnRequest; response: Turn };
+  'DELETE /v1/sessions/:sid/turns/:tid': { response: TurnCancel };
+  'PATCH /v1/sessions/:sid/turns/:tid': { body: TurnQueueEdit; response: Turn };
+  'GET /v1/sessions/:sid/turns/:tid/steps': { response: TurnSteps };
+  'GET /v1/sessions/:sid/turns/:tid/attachments': { response: TurnAttachments };
+  'GET /v1/sessions/:sid/turns/:tid/attachments/:aid/link': { response: TurnAttachmentLink };
+  'GET /v1/sessions/:sid/usage': { response: SessionUsage };
+  'POST /v1/sessions/:sid/views/:view-id/actions': { body: ViewOperatorAction; response: ViewOutcome };
+  'POST /v1/sessions/:sid/views/input': { body: SdkInputRequest; response: SdkInputCreated };
+  'POST /v1/sessions/:sid/views/live': { body: SdkViewOpen; response: SdkViewResult };
+  'DELETE /v1/sessions/:sid/views/live/:view-id': { response: SdkViewStatus };
+  'GET /v1/sessions/:sid/views/live/:view-id': { response: AppView };
+  'PATCH /v1/sessions/:sid/views/live/:view-id': { body: SdkViewUpdate; response: SdkViewStatus };
+  'GET /v1/sessions/:sid/views/live/:view-id/log': { response: ViewLog };
+  'POST /v1/sessions/:sid/apps': { body: AppDoorRequest; response: AppDoorAnswer };
+  'POST /v1/sessions/:sid/mcp-apps/rpc': { body: McpAppRpc; response: McpAppRpcAnswer };
+  'POST /v1/sessions/:sid/voice/dictation': { response: DictationStart };
+  'POST /v1/sessions/:sid/voice/live': { body: VoiceStart; response: VoiceLiveStart };
+  'DELETE /v1/sessions/:sid/voice/live/:vid': { response: VoiceLiveClosed };
+  'GET /v1/sessions/:sid/voice/live/:vid': { response: VoiceLiveSnapshot };
+  'POST /v1/sessions/actions/archive': { body: SessionArchiveRequest; response: SessionArchive };
+  'GET /v1/sessions/actions/search': { response: SessionSearch };
+  'GET /v1/settings': { response: SettingsRead };
+  'PATCH /v1/settings': { body: SettingsBatch; response: Settings };
+  'POST /v1/settings': { body: SettingWrite; response: Setting };
+  'POST /v1/settings/:id/preview': { body: SettingPreview; response: SettingPreviewResult };
+  'POST /v1/extensions/reload': { body: SettingsTarget; response: ExtensionReload };
+  'DELETE /v1/speech/jobs/:job-id': { response: Forgotten };
+  'GET /v1/speech/jobs/:job-id': { response: VoiceJob };
+  'GET /v1/speech/model': { response: VoiceModel };
+  'POST /v1/speech/model': { response: VoiceModel };
+  'GET /v1/speech/voices': { response: SpeechVoices };
+  'DELETE /v1/speech/voices/:voice-id': { response: Forgotten };
+  'PATCH /v1/speech/voices/:voice-id': { body: SpeechVoiceEdit; response: SpeechVoice };
+  'GET /v1/generate/models': { response: GenerationModels };
+  'POST /v1/generate': { body: GenerationRequest; response: GenerationAnswer };
+  'GET /v1/decisions/models': { response: DecisionModels };
+  'GET /v1/decisions/models/:model-ref': { response: DecisionModel };
+  'POST /v1/decisions/models/:model-ref/load': { body: DecisionLoad; response: DecisionModel };
+  'POST /v1/systemone': { body: DecisionRequest; response: DecisionAnswer };
+  'DELETE /v1/voice/jobs/:job-id': { response: Forgotten };
+  'GET /v1/voice/jobs/:job-id': { response: VoiceJob };
+  'GET /v1/voice/live/capabilities': { response: VoiceLiveCapabilities };
+  'GET /v1/voice/model': { response: VoiceModel };
+  'POST /v1/voice/model': { response: VoiceModel };
+  'GET /v1/web/brand': { response: WebBrand };
+  'PUT /v1/web/brand': { body: WebBrand; response: WebBrand };
+  'GET /v1/automations': { response: AutomationsList };
+  'POST /v1/automations': { body: AutomationsInput; response: AutomationsAutomation };
+  'GET /v1/automations/runs': { response: AutomationsRunList };
+  'GET /v1/automations/runs/:run-id': { response: AutomationsRun };
+  'DELETE /v1/automations/:automation-id': { response: AutomationsDeleted };
+  'PATCH /v1/automations/:automation-id': { body: AutomationsPatch; response: AutomationsAutomation };
+  'POST /v1/automations/:automation-id/run': { response: AutomationsRun };
+  'POST /v1/automations/:automation-id/secrets': { body: AutomationsSecretRequest; response: AutomationsSecretCreated };
 }

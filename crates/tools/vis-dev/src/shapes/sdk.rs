@@ -46,6 +46,7 @@ const NAMED: &[(&str, &str)] = &[
     (GATEWAY, "/$defs/hook_block"),
     (GATEWAY, "/$defs/hook_env"),
     (GATEWAY, "/$defs/hook_repair"),
+    (GATEWAY, "/$defs/plugin_command"),
     (GATEWAY, "/$defs/presets_value"),
     (GATEWAY, "/$defs/sdk_shell_request"),
     (GATEWAY, "/$defs/subscription_ready"),

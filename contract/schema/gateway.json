@@ -11082,6 +11082,7 @@
       ],
       "properties": {
         "digest": {"type":"string","description":"Gateway fingerprint of the installed package."},
+        "disabled": {"type": "boolean", "description": "Set by the gateway while this plugin is disabled."},
         "id": {
           "type": "string",
           "minLength": 1,
@@ -11142,6 +11143,12 @@
           "minLength": 1,
           "maxLength": 524288
         },
+        "worker": {
+          "description": "Optional program for agent tools. Runs separately in each session.",
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 524288
+        },
         "web": {
           "type": "string",
           "minLength": 1,
@@ -11173,7 +11180,8 @@
         "id": {"type": "string", "minLength": 1, "maxLength": 80},
         "package": {"$ref": "#/$defs/plugin_package"},
         "digest": {"type":"string","description":"Fingerprint of the active package."},
-        "operation": {"enum": ["install", "read", "dispatch", "worker", "uninstall"]},
+        "operation": {"enum": ["install", "read", "dispatch", "worker", "enable", "disable", "uninstall"]},
+        "sid": {"type": "string", "minLength": 1, "maxLength": 128},
         "revision": {"type": "integer", "minimum": 0},
         "action": {"description": "The extension defines the fields of its action.", "type": "object"}
       }
@@ -11184,6 +11192,7 @@
       "required": ["installed", "state"],
       "properties": {
         "installed": {"type": "boolean"},
+        "result": {"description": "The extension defines its tool reply. It can be any JSON."},
         "state": {"description": "The extension defines its state. It can be any JSON."}
       }
     },
@@ -11193,8 +11202,19 @@
       "required": ["id", "state", "request"],
       "properties": {
         "id": {"type": "string"},
+        "sid": {"type": "string", "minLength": 1, "maxLength": 128},
         "state": {"description": "The extension defines its state. It can be any JSON."},
         "request": {"description": "The extension defines the fields of its request.", "type": "object"}
+      }
+    },
+    "plugin_worker_reply": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind"],
+      "properties": {
+        "kind": {"enum": ["dispatch", "reply"]},
+        "action": {"description": "The extension defines the fields of its action.", "type": "object"},
+        "result": {"description": "The extension defines its tool reply. It can be any JSON."}
       }
     },
     "sdk_value": {

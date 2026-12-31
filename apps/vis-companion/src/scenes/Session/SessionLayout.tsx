@@ -3,7 +3,8 @@ import { ConversationLayout } from '@/components/ConversationLayout/Conversation
 import { TeamView } from '@/components/AgentTeam/team-view';
 import { ExportChoices } from '@/scenes/SessionExportMenu/SessionExportMenu';
 import { BrowserSession, BrowserDock } from '@/scenes/BrowserSession/BrowserSession';
-import { useMemo, useState, type ReactNode } from 'react';
+import { PluginNavigation } from '@/lib/open-settings';
+import { useContext, useLayoutEffect, useMemo, useState, type ReactNode } from 'react';
 import { AppRevealContext, SessionAppViewsContext, SessionAppsReadContext } from '@/scenes/AppAttachment/app-view';
 import { BackgroundTasks } from '@/scenes/BackgroundTasks/BackgroundTasks';
 import { ProviderSettingsContext } from '@/scenes/ChatContent/chat-content';
@@ -88,6 +89,15 @@ function SessionPanels({ model }: { model: SessionViewModel }) {
 
   const transport = useMemo(() => !client.isMember && !isSubagent && client.browser ? client.browser(sid) : null,
     [client, isSubagent, sid]);
+  const plugins = useContext(PluginNavigation);
+  useLayoutEffect(() => {
+    if (!plugins || !isActive || client.isMember) return;
+    return plugins.bind({ client, open(tab) {
+      setPickedAppId(null);
+      setSideTab(tab);
+      setPanelChoice(true);
+    } });
+  }, [plugins, client, isActive, setPickedAppId, setSideTab, setPanelChoice]);
   const [taskPane, setTaskPane] = useState<HTMLDivElement | null>(null);
   const rightPanel = (processes: ReactNode) => (
     <SessionSidebar

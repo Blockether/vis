@@ -17,7 +17,14 @@ crate::vocab::vocabulary! {
         Read => "read",
         Dispatch => "dispatch",
         Worker => "worker",
+        Enable => "enable",
+        Disable => "disable",
         Uninstall => "uninstall",
+    }
+    /// `gateway.json` `/$defs/plugin_worker_reply/properties/kind`.
+    PluginWorkerReplyKind {
+        Dispatch => "dispatch",
+        Reply => "reply",
     }
     /// Which sessions get the prompt. A subagent does not get a `leader` prompt. A leader does not
     /// get a `subagent` prompt.
@@ -531,6 +538,9 @@ pub struct PluginCommand {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub digest: Option<String>,
     pub operation: PluginCommandOperation,
+    /// Bounds: `minLength` 1, `maxLength` 128.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub sid: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub revision: Option<u64>,
     /// The extension defines the fields of its action.
@@ -547,6 +557,7 @@ impl PluginCommand {
             package: None,
             digest: None,
             operation,
+            sid: None,
             revision: None,
             action: None,
         }
@@ -557,10 +568,30 @@ impl PluginCommand {
 #[derive(Clone, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct PluginInvocation {
     pub id: String,
+    /// Bounds: `minLength` 1, `maxLength` 128.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub sid: Option<String>,
     /// The extension defines its state. It can be any JSON.
     pub state: Option<crate::open::Any>,
     /// The extension defines the fields of its request.
     pub request: crate::open::Object,
+}
+
+impl PluginInvocation {
+    /// The required fields. Each other field is absent.
+    #[must_use]
+    pub const fn new(
+        id: String,
+        state: Option<crate::open::Any>,
+        request: crate::open::Object,
+    ) -> Self {
+        Self {
+            id,
+            sid: None,
+            state,
+            request,
+        }
+    }
 }
 
 /// `gateway.json` `/$defs/plugin_manifest`.
@@ -569,6 +600,9 @@ pub struct PluginManifest {
     /// Gateway fingerprint of the installed package.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub digest: Option<String>,
+    /// Set by the gateway while this plugin is disabled.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub disabled: Option<bool>,
     /// Bounds: `minLength` 1, `maxLength` 64.
     pub id: String,
     /// Bounds: `minLength` 1, `maxLength` 60.
@@ -599,6 +633,7 @@ impl PluginManifest {
     ) -> Self {
         Self {
             digest: None,
+            disabled: None,
             id,
             title,
             description,
@@ -617,16 +652,72 @@ pub struct PluginPackage {
     pub manifest: PluginManifest,
     /// Bounds: `minLength` 1, `maxLength` 524288.
     pub backend: String,
+    /// Optional program for agent tools. Runs separately in each session.
+    /// Bounds: `minLength` 1, `maxLength` 524288.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub worker: Option<String>,
     /// Bounds: `minLength` 1, `maxLength` 2097152.
     pub web: String,
+}
+
+impl PluginPackage {
+    /// The required fields. Each other field is absent.
+    #[must_use]
+    pub const fn new(manifest: PluginManifest, backend: String, web: String) -> Self {
+        Self {
+            manifest,
+            backend,
+            worker: None,
+            web,
+        }
+    }
 }
 
 /// `gateway.json` `/$defs/plugin_snapshot`.
 #[derive(Clone, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct PluginSnapshot {
     pub installed: bool,
+    /// The extension defines its tool reply. It can be any JSON.
+    #[serde(default, skip_serializing_if = "crate::nullable::Nullable::is_absent")]
+    pub result: crate::nullable::Nullable<crate::open::Any>,
     /// The extension defines its state. It can be any JSON.
     pub state: Option<crate::open::Any>,
+}
+
+impl PluginSnapshot {
+    /// The required fields. Each other field is absent.
+    #[must_use]
+    pub const fn new(installed: bool, state: Option<crate::open::Any>) -> Self {
+        Self {
+            installed,
+            result: crate::nullable::Nullable::Absent,
+            state,
+        }
+    }
+}
+
+/// `gateway.json` `/$defs/plugin_worker_reply`.
+#[derive(Clone, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct PluginWorkerReply {
+    pub kind: PluginWorkerReplyKind,
+    /// The extension defines the fields of its action.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub action: Option<crate::open::Object>,
+    /// The extension defines its tool reply. It can be any JSON.
+    #[serde(default, skip_serializing_if = "crate::nullable::Nullable::is_absent")]
+    pub result: crate::nullable::Nullable<crate::open::Any>,
+}
+
+impl PluginWorkerReply {
+    /// The required fields. Each other field is absent.
+    #[must_use]
+    pub const fn new(kind: PluginWorkerReplyKind) -> Self {
+        Self {
+            kind,
+            action: None,
+            result: crate::nullable::Nullable::Absent,
+        }
+    }
 }
 
 /// `gateway.json` `/$defs/extension_reload/properties/scopes/items`.

@@ -3,7 +3,13 @@
     "target": "ES2023",
     "useDefineForClassFields": true,
     "lib": ["ES2023", "DOM", "DOM.Iterable"],
-    "paths": { "@/*": ["../apps/vis-companion/src/*"] },
+    "paths": {
+      "@/*": ["../apps/vis-companion/src/*"],
+      "react": ["../apps/vis-companion/node_modules/@types/react/index.d.ts"],
+      "react/*": ["../apps/vis-companion/node_modules/@types/react/*.d.ts"],
+      "react-dom": ["../apps/vis-companion/node_modules/@types/react-dom/index.d.ts"],
+      "react-dom/*": ["../apps/vis-companion/node_modules/@types/react-dom/*.d.ts"]
+    },
     "module": "ESNext",
 
     "moduleResolution": "bundler",
@@ -12,7 +18,7 @@
     "moduleDetection": "force",
     "noEmit": true,
     "jsx": "react-jsx",
-    // Tests and the test harness use Node modules such as `node:util`.
+    "typeRoots": ["${configDir}/node_modules/@types", "./node_modules/@types"],
     "types": ["node"],
 
     "strict": true,
@@ -24,5 +30,6 @@
 
     "resolveJsonModule": true
   },
-  "include": ["**/*.ts", "**/*.tsx", "../apps/vis-companion/src/*.d.ts"]
+  "files": ["../apps/vis-companion/src/vite-env.d.ts", "../apps/vis-companion/src/pdf-worker.d.ts"],
+  "include": ["**/*.ts", "**/*.tsx"]
 }

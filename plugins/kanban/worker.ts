@@ -1,10 +1,10 @@
-import type { KanbanBoard, KanbanRequest } from './contract.ts';
-import { reduce } from './server.ts';
+import { defineWorker } from 'vis-sdk-ts/plugin';
+import { isAction, isInvocation } from './contract.ts';
 
-/** Agent tools and human actions share one ordered stream of board revisions. */
-export function worker(board: KanbanBoard, request: KanbanRequest): KanbanBoard {
-  if (new Set(board.cards.map(card => card.id)).size !== board.cards.length) {
-    throw new Error('Card ids must be unique.');
-  }
-  return request.kind === 'read' ? board : reduce(board, request);
-}
+export default defineWorker({
+  isInvocation, isAction,
+  async handle({ state, request }) {
+    if (request.kind === 'read') return { kind: 'reply', result: state };
+    return { kind: 'dispatch', action: request };
+  },
+});

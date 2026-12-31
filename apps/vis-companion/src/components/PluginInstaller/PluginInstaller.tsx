@@ -6,9 +6,13 @@ import { iconSize } from '@/lib/ui/classes';
 import { Dialog, DialogContent } from '@/components/Dialog/Dialog';
 import { key, type usePluginCatalog } from '@/plugins/use-plugin-catalog';
 
-export function PluginInstaller({ catalog }: { catalog: ReturnType<typeof usePluginCatalog> }) {
+type Installer = Pick<ReturnType<typeof usePluginCatalog>,
+  'entries' | 'candidate' | 'input' | 'inspect' | 'error' | 'close' | 'busy' | 'install'>;
+
+export function PluginInstaller({ catalog }: { catalog: Installer }) {
   const { entries, candidate, input, inspect, error, close, busy, install } = catalog;
   const manifest = candidate?.manifest;
+  const previous = manifest && entries.get(key(manifest.id));
   return <>
     {/* Mobile file pickers can hide custom extensions when accept is set. */}
     <FileInput ref={input} aria-label="Plugin package" onFiles={([file]) => void inspect(file)} />
@@ -22,11 +26,11 @@ export function PluginInstaller({ catalog }: { catalog: ReturnType<typeof usePlu
               <span className="ml-auto type-control-caption text-dialog-hint">{manifest.version}</span>
             </h2>
             <p>{manifest.description}</p>
-            {entries.has(key(manifest.id)) && <p className="emphasis-heading">
-              This replaces {entries.get(key(manifest.id))?.title} on every device.
+            {previous && <p className="emphasis-heading">
+              This replaces {previous.title} {previous.version} on every device.{previous.disabled && ' It stays disabled.'}
             </p>}
             <p>This plugin can access retained data for the ID <strong>{manifest.id}</strong>.</p>
-            <p>Only install packages you trust. This runs code on your gateway and in a sandboxed view on your devices.</p>
+            <p>Only install packages you trust. Enabled plugins run code on your gateway and in a sandboxed view on your devices.</p>
             <p className="text-dialog-hint">Agent access stays off until you enable it for a session.</p>
           </>}
           <div className="flex flex-wrap justify-end gap-(--layout-sm)">

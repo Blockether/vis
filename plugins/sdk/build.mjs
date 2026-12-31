@@ -1,11 +1,15 @@
 #!/usr/bin/env node
-import { readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
-import { pluginView } from '../../apps/vis-companion/scripts/plugin-view.mjs';
+import gateway from '../../contract/schema/gateway.json' with { type: 'json' };
 import { rolldown } from 'rolldown';
 
-if (!process.argv[2]) throw Error('Usage: node sdk/build.mjs <app-directory>');
+if (!process.argv[2]) throw Error('Usage: vis-sdk-ts-build <app-directory>');
 const directory = resolve(process.argv[2]);
+const invocation = gateway.$defs.plugin_invocation;
+const packageFields = gateway.$defs.plugin_package.properties;
+const manifestFields = gateway.$defs.plugin_manifest.properties;
+const actionFields = gateway.$defs.plugin_action_spec.properties;
 const quote = JSON.stringify;
 const title = name => name[0].toUpperCase() + name.slice(1);
 const write = (file, source) => {
@@ -20,7 +24,7 @@ function typeFor(field, prefix) {
   if (field.anyOf || field.oneOf) return (field.anyOf ?? field.oneOf).map(item => typeFor(item, prefix)).join(' | ');
   if (field.type === 'array') return 'Array<' + typeFor(field.items, prefix) + '>';
   if (field.type === 'object') return '{ ' + Object.entries(field.properties)
-    .map(([key, inner]) => key + ': ' + typeFor(inner, prefix) + ';').join(' ') + ' }';
+    .map(([key, inner]) => key + (field.required.includes(key) ? ': ' : '?: ') + typeFor(inner, prefix) + ';').join(' ') + ' }';
   return field.type === 'integer' ? 'number' : field.type;
 }
 
@@ -58,13 +62,20 @@ function guard(schema, value, defs) {
     case 'object': {
       allow('type', 'properties', 'required', 'additionalProperties');
       const fields = Object.entries(schema.properties);
-      if (schema.additionalProperties !== false || !fields.every(([key]) => schema.required.includes(key) && /^[a-zA-Z]\w*$/.test(key))) {
+      const optional = fields.filter(([key]) => !schema.required.includes(key));
+      if (schema.additionalProperties !== false || !fields.every(([key]) => /^[a-zA-Z]\w*$/.test(key))
+        || schema.required.some(key => !Object.hasOwn(schema.properties, key))
+        || new Set(schema.required).size !== schema.required.length || (optional.length && schema !== defs.invocation)) {
         throw Error('Use closed plugin objects with required fields.');
       }
+      const count = [schema.required.length, ...optional.map(([key]) => `Number('${key}' in ${value})`)].join(' + ');
       return [
         `typeof ${value} === 'object' && ${value} !== null && !Array.isArray(${value})`,
-        `Object.keys(${value}).length === ${fields.length}`,
-        ...fields.map(([key, sub]) => `'${key}' in ${value} && ${guard(sub, value + '.' + key, defs)}`),
+        `Object.keys(${value}).length === ${count}`,
+        ...fields.map(([key, sub]) => {
+          const valid = guard(sub, value + '.' + key, defs);
+          return schema.required.includes(key) ? `'${key}' in ${value} && ${valid}` : `(!('${key}' in ${value}) || ${valid})`;
+        }),
       ].join(' &&\n    ');
     }
     case 'integer':
@@ -86,17 +97,62 @@ function guard(schema, value, defs) {
   }
 }
 
+function checkText(value, field, name, bytes = false) {
+  if (typeof value !== 'string' || !value.trim()) throw Error('Missing plugin ' + name + '.');
+  const size = bytes ? Buffer.byteLength(value) : [...value].length;
+  if (size < field.minLength || size > field.maxLength) throw Error('Invalid length for plugin ' + name + '.');
+}
+
 const schema = JSON.parse(readFileSync(join(directory, 'contract.json'), 'utf8'));
-const defs = schema.$defs;
 const meta = schema['x-plugin'];
-const id = defs.invocation.properties.id.const;
+const { id, state, surfaces } = meta;
+if ('request' in schema.$defs || 'invocation' in schema.$defs) throw Error('request and invocation are reserved by Vis.');
+if (!Object.keys(schema.$defs).every(name => /^[a-zA-Z]\w*$/.test(name))) throw Error('Invalid plugin definition name.');
+if (typeof state !== 'string' || !Object.hasOwn(schema.$defs, state) || schema.$defs[state].type !== 'object') {
+  throw Error('Expected x-plugin.state to name a state object.');
+}
+checkText(id, manifestFields.id, 'id');
+checkText(schema.title, manifestFields.title, 'title');
+checkText(schema.description, manifestFields.description, 'description');
+checkText(meta.version, manifestFields.version, 'version', true);
+checkText(meta.icon, manifestFields.icon, 'icon');
 if (!/^[a-z][a-z0-9]*$/.test(id)) throw Error('Invalid plugin id.');
+if (!/^[a-zA-Z0-9-]+$/.test(meta.icon)) throw Error('Invalid plugin icon.');
+if (!Array.isArray(surfaces) || !surfaces.includes('sidebar') || surfaces.length > manifestFields.surfaces.maxItems
+  || surfaces.some(surface => surface !== 'sidebar' && surface !== 'fullscreen')
+  || new Set(surfaces).size !== surfaces.length) throw Error('Invalid plugin surfaces.');
+
+// Specialize the gateway envelope with this plugin's id, state and actions.
+const read = {
+  description: meta.read, type: 'object', additionalProperties: false,
+  properties: { kind: { const: 'read' } }, required: ['kind'],
+};
+const defs = {
+  ...schema.$defs,
+  request: { oneOf: [read, { $ref: '#/$defs/action' }] },
+  invocation: {
+    ...invocation,
+    properties: {
+      ...invocation.properties, id: { const: id },
+      state: { anyOf: [{ $ref: '#/$defs/' + state }, { type: 'null' }] },
+      request: { $ref: '#/$defs/request' },
+    },
+  },
+};
 const prefix = title(id);
-const state = defs.invocation.properties.state.anyOf[0].$ref.split('/').pop();
-const operations = [defs.request.oneOf[0], ...defs.action.oneOf].map(row => {
+const actions = [read, ...defs.action.oneOf];
+if (actions.length > manifestFields.actions.maxItems) throw Error('Too many plugin actions.');
+const names = new Set();
+const operations = actions.map(row => {
   const kind = row.properties.kind.const;
+  checkText(kind, actionFields.kind, 'action name');
+  checkText(row.description, actionFields.description, 'action description');
+  if (!/^[a-zA-Z]\w*$/.test(kind) || names.has(kind)) throw Error('Invalid or duplicate plugin action: ' + kind);
+  names.add(kind);
   const params = row.required.filter(key => key !== 'kind');
+  if (params.length > actionFields.params.maxItems) throw Error('Too many plugin parameters.');
   for (const key of params) {
+    checkText(key, actionFields.params.items, 'parameter name');
     const field = defs[row.properties[key].$ref?.split('/').pop()] ?? row.properties[key];
     if (field.type !== 'string' && !field.enum?.every(value => typeof value === 'string')) throw Error('Expected string parameter.');
   }
@@ -104,9 +160,8 @@ const operations = [defs.request.oneOf[0], ...defs.action.oneOf].map(row => {
 });
 const manifest = {
   id, title: schema.title, description: schema.description, version: meta.version, icon: meta.icon,
-  surfaces: meta.surfaces, actions: operations,
+  surfaces, actions: operations,
 };
-write('plugin.json', quote(manifest, null, 2));
 const types = Object.entries(defs).map(([key, field]) => 'export type ' + prefix + title(key) + ' = ' + typeFor(field, prefix) + ';');
 const constants = [];
 for (const [key, field] of Object.entries(defs)) {
@@ -118,6 +173,7 @@ for (const [key, field] of Object.entries(defs[state].properties)) {
 }
 const validators = Object.entries(defs).map(([name, field]) =>
   `export function is${title(name)}(value: unknown): value is ${prefix}${title(name)} {\n  return ${guard(field, 'value', defs)};\n}`);
+write('plugin.json', quote(manifest, null, 2));
 write('contract.ts', `
 ${types.join('\n')}
 
@@ -132,15 +188,16 @@ export interface ${prefix}ViewProps {
 
 ${validators.join('\n\n')}`);
 
-async function bundleBackend(source) {
-  const entry = join(directory, 'backend.entry.ts');
+async function bundleBackend(name) {
+  const entry = join(directory, name + '.entry.ts');
+  const source = `import invoke from './${name}.ts'; globalThis.invoke = invoke;`;
   const build = await rolldown({
     cwd: directory, input: entry, platform: 'neutral',
     resolve: { modules: ['node_modules', join(import.meta.dirname, '../node_modules')] },
     transform: { define: { 'process.env.NODE_ENV': '"production"' },
       jsx: { runtime: 'automatic' } },
     plugins: [{
-      name: 'vis-plugin-entry',
+      name: 'vis-sdk-ts-entry',
       resolveId(path) { if (path === entry) return entry; },
       load(path) { if (path === entry) return source; },
     }],
@@ -152,20 +209,20 @@ async function bundleBackend(source) {
   try {
     const { output } = await build.generate({ format: 'iife', minify: true });
     if (output.length !== 1 || output[0].type !== 'chunk') throw Error('Expected one backend script.');
+    checkText(output[0].code, name === 'server' ? packageFields.backend : packageFields.worker, name, true);
     return output[0].code;
   } finally {
     await build.close();
   }
 }
 
-const backend = await bundleBackend(`
-  import plugin from './plugin.ts';
-  globalThis.invoke = plugin.invoke;`);
+const backend = await bundleBackend('server');
+const worker = existsSync(join(directory, 'worker.ts')) ? await bundleBackend('worker') : undefined;
+const { pluginView } = await import('../../apps/vis-companion/scripts/plugin-view.mjs');
 const web = await pluginView(directory, `
-  import { mount } from ${quote(join(import.meta.dirname, 'frame.tsx'))};
+  import { mount } from 'vis-sdk-ts/frame';
   import View from './web.tsx';
   import { is${title(state)}, isAction } from './contract.ts';
   mount(View, is${title(state)}, isAction);`);
-if (Buffer.byteLength(web) > 2 * 1024 * 1024) throw Error('Plugin view exceeds 2 MiB.');
-if (Buffer.byteLength(backend) > 512 * 1024) throw Error('Plugin backend exceeds 512 KiB.');
-write(id + '.visplugin', quote({ manifest, backend, web }));
+checkText(web, packageFields.web, 'view', true);
+write(id + '.visplugin', quote({ manifest, backend, worker, web }));

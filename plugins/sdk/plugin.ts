@@ -1,27 +1,48 @@
-/** The gateway owns storage and revision checks. */
-export function definePlugin<
-  const Manifest extends { id: string },
-  State extends { revision: number },
-  Action,
-  Request,
->(definition: {
-  manifest: Manifest;
-  initial(): State;
-  reduce(state: State, action: Action): State;
-  worker(state: State, request: Request): State;
-  isState(value: unknown): value is State;
-  isAction(value: unknown): value is Action;
-  isRequest(value: unknown): value is Request;
-  isInvocation(value: unknown): value is { id: Manifest['id']; state: State | null; request: Request };
+import type { JsonValue, PluginInvocation, PluginWorkerReply } from 'vis-sdk-ts/contract';
+
+type Awaitable<T> = T | Promise<T>;
+type Guard<T> = (value: unknown) => value is T;
+type Invocation<State, Request> = Pick<PluginInvocation, 'id' | 'sid'> & {
+  state: State | null;
+  request: Request;
+};
+
+/** The server owns state changes. The gateway checks and stores each revision. */
+export function defineServer<State extends { revision: number }, Request>(definition: {
+  initial(): Awaitable<State>;
+  isState: Guard<State>;
+  isInvocation: Guard<Invocation<State, Request>>;
+  handle(state: State, request: Request, sid: PluginInvocation['sid']): Awaitable<State>;
 }) {
-  return {
-    ...definition,
-    invoke(input: unknown): State {
-      if (!definition.isInvocation(input)) throw new Error('Invalid plugin request.');
-      const current = input.state ?? definition.initial();
-      const next = definition.worker(current, input.request);
-      if (!definition.isState(next)) throw new Error('Invalid plugin response.');
-      return next;
-    },
+  return async (input: unknown): Promise<State> => {
+    if (!definition.isInvocation(input)) throw new Error('Invalid plugin request.');
+    const state = input.state ?? await definition.initial();
+    const next = await definition.handle(state, input.request, input.sid);
+    if (!definition.isState(next)) throw new Error('Invalid plugin response.');
+    return next;
+  };
+}
+
+type WorkerAction = NonNullable<PluginWorkerReply['action']> & { kind: string };
+type Decision<Action extends WorkerAction> =
+  | { kind: 'dispatch'; action: Action; result?: never }
+  | { kind: 'reply'; result: JsonValue; action?: never };
+
+/** Session tools can reply directly or ask the server to apply one validated action. */
+export function defineWorker<Input extends PluginInvocation, Action extends WorkerAction>(definition: {
+  isInvocation: Guard<Input>;
+  isAction: Guard<Action>;
+  handle(input: Input): Awaitable<Decision<Action>>;
+}) {
+  return async (input: unknown): Promise<Decision<Action>> => {
+    if (!definition.isInvocation(input)) throw new Error('Invalid plugin request.');
+    const requested = input.request.kind;
+    const decision = await definition.handle(input);
+    if (decision && Object.keys(decision).length === 2) {
+      if (decision.kind === 'dispatch' && requested !== 'read'
+        && definition.isAction(decision.action) && requested === decision.action.kind) return decision;
+      if (decision.kind === 'reply' && decision.result !== undefined) return decision;
+    }
+    throw new Error('Invalid worker response.');
   };
 }

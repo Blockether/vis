@@ -3133,6 +3133,9 @@ def _owner_route(
     request = spec["request"]
     body = {"json": "body", "binary": "content"}.get(request)
     response_type = _types.RESPONSE_TYPES.get(f"{method} {path}")
+    request_type = {"plugin_command": "_types.PluginCommand"}.get(
+        spec.get("request_schema", "")
+    )
     annotation = "_client.Response"
     if spec["response"] == "json":
         annotation = f"_types.{response_type}" if response_type else "None"
@@ -3150,8 +3153,9 @@ def _owner_route(
                     parameter(
                         body,
                         parameter.KEYWORD_ONLY,
-                        annotation=JSONValue if body == "body" else bytes,
-                        default=None,
+                        annotation=request_type
+                        or (JSONValue if body == "body" else bytes),
+                        default=parameter.empty if request_type else None,
                     )
                 ]
                 if body

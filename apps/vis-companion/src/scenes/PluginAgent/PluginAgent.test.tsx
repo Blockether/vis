@@ -64,7 +64,7 @@ it('installs the tools only after a press and answers a call with the board', as
   });
   expect(agent()).toHaveAttribute('aria-pressed', 'true');
   expect(gateway.to('runPlugin')[0].body).toEqual({
-    id: 'kanban', digest: 'abc', operation: 'worker', action: { kind: 'add', title: 'Ship' },
+    id: 'kanban', digest: 'abc', operation: 'worker', sid: 'first', action: { kind: 'add', title: 'Ship' },
   } satisfies PluginCommand);
   const [registration] = gateway.to('clientExtensions');
   expect(registration.params.sid).toBe('first');
@@ -190,4 +190,39 @@ it('keeps the grant on a catalog refresh and revokes it on a package change', as
   expect(agent()).toHaveAttribute('aria-pressed', 'false');
   await waitFor(() => expect(gateway.to('clientRelease')).toHaveLength(1));
   expect(gateway.to('clientLease')).toHaveLength(1);
+});
+
+it.each([null, false, 0, 'saved'])('sends the worker reply %j without exposing state', async result => {
+  const { gateway } = harness();
+  gateway.answer({ runPlugin: { ...snapshot, result } });
+  press();
+  await waitFor(() => expect(gateway.to('clientResult')[0]?.body).toEqual({ status: 'success', result }));
+});
+
+it('revokes access on disable and requires fresh consent on re-enable', async () => {
+  const { gateway, view } = harness();
+  const client = new GatewayClient({ url: 'https://gateway.test', token: 'test-token' });
+  const control = (disabled: boolean) => <PluginAgent manifest={{ ...manifest, disabled }} client={client} sid="first" />;
+  view.rerender(control(false));
+  press();
+  await waitFor(() => expect(gateway.to('clientLease')).toHaveLength(1));
+  view.rerender(control(true));
+  expect(screen.queryByRole('button', { name: 'Agent' })).toBeNull();
+  await waitFor(() => expect(gateway.to('clientRelease')).toHaveLength(1));
+  view.rerender(control(false));
+  expect(agent()).toHaveAttribute('aria-pressed', 'false');
+  expect(gateway.to('clientLease')).toHaveLength(1);
+});
+
+it('documents string arguments and names the offending field for numeric identifiers', async () => {
+  const { gateway } = harness();
+  gateway.answer({ clientCalls: { calls: [
+    { id: 'one', name: 'kanban.move', args: [], kwargs: { id: 6, column: 'done' } },
+  ] } });
+  press();
+  await waitFor(() => expect(gateway.to('clientResult')[0]?.body).toMatchObject({
+    status: 'failure', error: { message: expect.stringMatching(/id.*string/) },
+  }));
+  expect(pluginExtensions(manifest).extensions[0].symbols[1].doc).toContain('strings');
+  expect(gateway.to('runPlugin')).toHaveLength(0);
 });

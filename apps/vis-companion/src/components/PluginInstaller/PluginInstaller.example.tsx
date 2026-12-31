@@ -15,7 +15,10 @@ const sample: PluginPackage = { manifest, web: '', backend: '' };
 const badPackage = 'Choose a valid .visplugin package.';
 
 /** The catalog of the app, without a gateway: an install only waits and closes. */
-function useSampleCatalog(): ComponentProps<typeof PluginInstaller>['catalog'] {
+function useSampleCatalog(): ComponentProps<typeof PluginInstaller>['catalog'] & {
+  choose: () => void;
+  remove: (id: string) => void;
+} {
   const input = useRef<HTMLInputElement>(null);
   const [entries, setEntries] = useState<ComponentProps<typeof PluginInstaller>['catalog']['entries']>(new Map());
   const [candidate, setCandidate] = useState<PluginPackage>();

@@ -14,7 +14,7 @@ Each id has its own stored state.
 
 Complete the [SDK setup](README.md#build-and-test) once. For a checkout at
 `~/vis`, create a new directory at `~/.vis/plugins/notice/`. Save the following
-four files in that directory.
+five files in that directory. The worker below is optional.
 
 ### package.json
 
@@ -23,21 +23,27 @@ four files in that directory.
   "name": "notice",
   "private": true,
   "type": "module",
-  "scripts": { "build": "vis-plugin-build ." },
-  "dependencies": {
-    "react": "19.3.1",
-    "react-dom": "19.3.1"
-  },
+  "scripts": { "build": "vis-sdk-ts-build ." },
   "devDependencies": {
-    "vis": "file:../../../vis/apps/vis-companion",
-    "vis-plugin-sdk": "file:../../../vis/plugins"
+    "vis-sdk-ts": "file:../../../vis"
   }
+}
+```
+
+### tsconfig.json
+
+```json
+{
+  "extends": "vis-sdk-ts/tsconfig.json",
+  "include": ["**/*.ts", "**/*.tsx"]
 }
 ```
 
 ### contract.json
 
-The title labels the tab. The invocation id sets the tool namespace.
+The title labels the tab. In `x-plugin`, `id` names the tool namespace,
+`state` selects a definition in `$defs` and `read` describes the read tool.
+The builder creates the request and invocation types from these fields.
 Each entry in `$defs.action.oneOf` adds a tool. Its `kind.const` sets the
 method name. Its description becomes the agent's help text. The order of
 `required` after removing `kind` sets the argument order.
@@ -47,6 +53,9 @@ method name. Its description becomes the agent's help text. The order of
   "title": "Notice",
   "description": "Read or replace the shared notice.",
   "x-plugin": {
+    "id": "notice",
+    "state": "state",
+    "read": "Read the saved notice and its revision.",
     "version": "1.0.0",
     "icon": "notes",
     "surfaces": ["sidebar", "fullscreen"]
@@ -74,58 +83,29 @@ method name. Its description becomes the agent's help text. The order of
           "required": ["kind", "text"]
         }
       ]
-    },
-    "request": {
-      "oneOf": [
-        {
-          "description": "Read the saved notice and its revision.",
-          "type": "object",
-          "additionalProperties": false,
-          "properties": { "kind": { "const": "read" } },
-          "required": ["kind"]
-        },
-        { "$ref": "#/$defs/action" }
-      ]
-    },
-    "invocation": {
-      "type": "object",
-      "additionalProperties": false,
-      "properties": {
-        "id": { "const": "notice" },
-        "state": { "anyOf": [{ "$ref": "#/$defs/state" }, { "type": "null" }] },
-        "request": { "$ref": "#/$defs/request" }
-      },
-      "required": ["id", "state", "request"]
     }
   }
 }
 ```
 
-### plugin.ts
+### server.ts
 
-The gateway calls the worker for mutations. This worker sends each write
-to the reducer. Return a new state with exactly one revision increment.
-Gateway reads return the stored state directly.
+The server handles both panel actions and writes from agent tools. Return
+a new state with exactly one revision increment for each change.
 
 ```ts
-import { definePlugin } from 'vis-plugin-sdk/plugin';
-import {
-  manifest, isAction, isInvocation, isRequest, isState,
-  type NoticeState, type NoticeAction, type NoticeRequest,
-} from './contract.ts';
+import { defineServer } from 'vis-sdk-ts/plugin';
+import { isInvocation, isState, type NoticeState } from './contract.ts';
 
-function reduce(state: NoticeState, action: NoticeAction): NoticeState {
-  switch (action.kind) {
-    case 'set': return { revision: state.revision + 1, text: action.text };
-    default: throw Error('Unknown action.');
-  }
-}
-
-export default definePlugin({
-  manifest, isAction, isInvocation, isRequest, isState, reduce,
+export default defineServer({
+  isInvocation, isState,
   initial: (): NoticeState => ({ revision: 0, text: '' }),
-  worker: (state: NoticeState, request: NoticeRequest) =>
-    request.kind === 'read' ? state : reduce(state, request),
+  async handle(state, request) {
+    switch (request.kind) {
+      case 'read': return state;
+      case 'set': return { revision: state.revision + 1, text: request.text };
+    }
+  },
 });
 ```
 
@@ -136,10 +116,10 @@ Dispatch the same action the agent calls. The builder generates the
 types in `contract.ts` before bundling this file.
 
 ```tsx
-import 'vis/styles.css';
+import 'vis-sdk-ts/styles.css';
 import { useState } from 'react';
-import { Button } from 'vis/components/Button';
-import { Input } from 'vis/components/Input';
+import { Button } from 'vis-sdk-ts/components/Button';
+import { Input } from 'vis-sdk-ts/components/Input';
 import type { NoticeViewProps } from './contract';
 
 export default function Notice({ state, busy, dispatch }: NoticeViewProps) {
@@ -154,7 +134,7 @@ export default function Notice({ state, busy, dispatch }: NoticeViewProps) {
       setError(reason instanceof Error ? reason.message : 'Save failed.');
     }
   }
-  return <main className="grid gap-(--layout-sm) p-(--layout-md) type-body">
+  return <main className="grid gap-(--space-sm) p-(--space-md) type-body">
     <p className="wrap-anywhere">{state.text || 'No notice yet.'}</p>
     <Input aria-label="New notice" value={text} disabled={busy}
       onChange={event => setText(event.target.value)} />
@@ -164,13 +144,38 @@ export default function Notice({ state, busy, dispatch }: NoticeViewProps) {
 }
 ```
 
+## Add a session worker
+
+Add `worker.ts` when an agent needs different behavior from the panel.
+For example, the worker can return a short summary on read. This example
+keeps the full state in the reply and forwards writes to the server.
+
+```ts
+import { defineWorker } from 'vis-sdk-ts/plugin';
+import { isAction, isInvocation } from './contract.ts';
+
+export default defineWorker({
+  isInvocation, isAction,
+  async handle({ state, request }) {
+    if (request.kind === 'read') return { kind: 'reply', result: state };
+    return { kind: 'dispatch', action: request };
+  },
+});
+```
+
+`reply` returns JSON to the agent without saving a change. Use it for
+reads and for actions that need no write. A `dispatch` must preserve the
+requested kind. A read cannot dispatch. The invocation also carries the
+session ID in `sid` for session tools.
+
 ## Run both paths
 
 1. In the app directory, run `npm install` and `npm run build`.
    Check the generated `plugin.json` for `read` and `set`.
-2. In **Group actions → Install plugin…**, choose `notice.visplugin`.
+2. In **Group actions → Install plugin…** or **Settings → Plugins →
+   Install from file**, choose `notice.visplugin`.
    Open **Notice**, enter `First` and press **Save**.
-3. In an idle Python session press **Agent** and keep the panel visible.
+3. In an active, idle Python session press **Agent** and keep the panel visible.
    Ask the agent to execute these calls.
 
 ```python
@@ -199,8 +204,6 @@ agent tools. Keep view-only interactions in local UI state.
 - Use a lowercase ASCII letter followed by lowercase letters or digits
   for the app id, up to 64 characters. Use short Python identifiers for
   action and parameter names. All arguments are required strings.
-- Only `read()` observes state without changing it. Other calls must save
-  a state and return it. For conflict detection, include a record version
-  in the arguments and check it in the reducer.
-- The worker runs in isolated QuickJS. It has no filesystem or network.
-  An external service call needs a separate host integration.
+- Check any record version in the server before returning a changed state.
+- Both modules run in Deno without filesystem, environment, network or
+  subprocess permissions. Each call has 30 seconds.

@@ -1,6 +1,7 @@
 import { type Dictation } from '../lib/dictation';
 import { useCallback, useEffect, useEffectEvent, useMemo, useRef, useState } from 'react';
 import type { GatewayConn } from '../lib/types';
+import type { PluginTarget } from '../lib/open-settings';
 import type { SettingLevel } from '../lib/wire.generated';
 import { nextOpenTarget, type OpenTarget } from '../lib/open-session';
 import { GatewayClient } from '../lib/gateway';
@@ -82,6 +83,7 @@ function useAppSettings(openTarget: OpenTarget | null) {
   const [settingsDestination, setSettingsDestination] = useState<{
     machines?: boolean;
     browser?: boolean;
+    plugins?: boolean;
     people?: boolean;
     providerMachineUrl?: string;
     /** The provider row that machine settings focus, from a Sign in button (#406). */
@@ -100,6 +102,15 @@ function useAppSettings(openTarget: OpenTarget | null) {
   // its providers, so its cog opens that machine instead of asking the question again.
   // A provider's own Sign in button also names that provider, so its row is focused (#406).
   const openSettings = useCallback(() => setSettingsDestination({}), []);
+  const session = useRef<PluginTarget | null>(null);
+  const plugins = useMemo(() => ({
+    session,
+    manage: () => setSettingsDestination({ plugins: true }),
+    bind(target: PluginTarget) {
+      session.current = target;
+      return () => { if (session.current === target) session.current = null; };
+    },
+  }), []);
   const openBrowserSettings = useCallback(() => setSettingsDestination({ browser: true }), []);
   const openProviderSettings = useCallback(
     (providerId?: string) =>
@@ -117,7 +128,7 @@ function useAppSettings(openTarget: OpenTarget | null) {
   }, []);
   return {
     settingsDestination, setSettingsDestination, scopedSettings, setScopedSettings,
-    openSettings, openBrowserSettings, openMachineSettings, openProviderSettings, openScopedSettings, applySettingsRoute,
+    openSettings, openBrowserSettings, plugins, openMachineSettings, openProviderSettings, openScopedSettings, applySettingsRoute,
   };
 }
 

@@ -1,21 +1,12 @@
 {
-  "name": "vis-plugin-sdk",
+  "name": "vis-sdk-ts-examples",
   "private": true,
   "type": "module",
-  "bin": {
-    "vis-plugin-build": "sdk/build.mjs"
-  },
-  "exports": {
-    "./plugin": "./sdk/plugin.ts",
-    "./frame": "./sdk/frame.tsx",
-    "./theme": "./sdk/theme.ts",
-    "./tsconfig.json": "./tsconfig.json"
-  },
   "engines": {
     "node": ">=24"
   },
   "scripts": {
-    "build": "node sdk/build.mjs kanban",
+    "build": "vis-sdk-ts-build kanban",
     "typecheck": "tsc -p tsconfig.json",
     "test": "npm run build && npm run typecheck && vitest run"
   },
@@ -32,7 +23,7 @@
     "jsdom": "31.0.1",
     "rolldown": "1.2.19",
     "typescript": "7.1.2",
-    "vis": "file:../apps/vis-companion",
+    "vis-sdk-ts": "file:..",
     "vitest": "5.1.1"
   }
 }

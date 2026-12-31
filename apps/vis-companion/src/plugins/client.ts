@@ -15,6 +15,7 @@ export type HostMessage =
 export function isPluginPackage(value: unknown): value is PluginPackage {
   if (!value || typeof value !== 'object' ||
     !('backend' in value) || typeof value.backend !== 'string' ||
+    ('worker' in value && typeof value.worker !== 'string') ||
     !('web' in value) || typeof value.web !== 'string' ||
     !('manifest' in value)) return false;
   const meta = value.manifest;
@@ -36,23 +37,34 @@ function isState(value: JsonValue): value is PluginState {
 }
 
 export function pluginClient(client: GatewayClient, manifest: PluginManifest) {
-  async function send(command: Omit<PluginCommand, 'id'>, signal?: AbortSignal) {
-    const { installed, state } = await client.plugin({ id: manifest.id, digest: manifest.digest, ...command }, signal);
+  function send(command: Omit<PluginCommand, 'id'>, signal?: AbortSignal) {
+    return client.plugin({ id: manifest.id, digest: manifest.digest, ...command }, signal);
+  }
+  async function stateFor(command: Omit<PluginCommand, 'id'>, signal?: AbortSignal) {
+    const { installed, state } = await send(command, signal);
     if (!installed) return null;
     if (!isState(state)) throw new Error('Invalid app state from gateway.');
     return state;
   }
   return {
-    read: (signal?: AbortSignal) => send({ operation: 'read' }, signal),
-    install: (pkg: PluginPackage) => send({ operation: 'install', package: pkg }),
-    uninstall: () => send({ operation: 'uninstall' }),
-    dispatch: (revision: number, action: PluginAction) => send({ operation: 'dispatch', revision, action }),
-    worker: (action: PluginAction, signal: AbortSignal) => send({ operation: 'worker', action }, signal),
+    read: (signal?: AbortSignal) => stateFor({ operation: 'read' }, signal),
+    install: async (pkg: PluginPackage) => { await send({ operation: 'install', package: pkg }); },
+    enable: async () => { await send({ operation: 'enable' }); },
+    disable: async () => { await send({ operation: 'disable' }); },
+    uninstall: async () => { await send({ operation: 'uninstall' }); },
+    dispatch: (revision: number, action: PluginAction) => stateFor({ operation: 'dispatch', revision, action }),
+    worker: (sid: string, action: PluginAction, signal: AbortSignal) => send({ operation: 'worker', sid, action }, signal),
   };
 }
 
-export async function workerCall(client: GatewayClient, manifest: PluginManifest, call: PluginCall, signal: AbortSignal) {
-  const state = await pluginClient(client, manifest).worker(parsePluginCall(manifest, call), signal);
-  if (!state) throw new Error('Install this app first.');
-  return state;
+export async function workerCall(
+  client: GatewayClient, sid: string, manifest: PluginManifest, call: PluginCall, signal: AbortSignal,
+  onState?: (state: PluginState) => void,
+) {
+  const reply = await pluginClient(client, manifest).worker(sid, parsePluginCall(manifest, call), signal);
+  if (!reply.installed) throw new Error('Install this app first.');
+  if (reply.result !== undefined) return reply.result;
+  if (!isState(reply.state)) throw new Error('Invalid app state from gateway.');
+  if (!signal.aborted) onState?.(reply.state);
+  return reply.state;
 }

@@ -1,9 +1,10 @@
-# Vis panel plugins
+# Vis TypeScript SDK and panel plugins
 
 A plugin is a single JSON file with the extension `.visplugin`. It contains a
-manifest, a synchronous backend and a React view with its own React runtime.
-The SDK builds the file independently. Installing it needs no Vis rebuild,
-Node installation or separate service.
+manifest, a server, an optional session worker and a React view.
+The SDK builds the file independently. Install Deno on the gateway host
+(`~/.deno/bin` or an absolute directory on its PATH). CI uses Deno 2.9.10.
+A phone or desktop only needs Companion.
 
 Start with [a working panel and a custom agent tool](PANEL.md).
 The example shows how an editor button and `await notice.set(text="Ready")`
@@ -13,22 +14,55 @@ change the same state.
 
 | Import | Purpose |
 | --- | --- |
-| `vis/components/Button`, `vis/lib/utils`, `vis/hooks/…` | Companion source and TypeScript types for the app view. |
-| `vis/styles.css` | Companion typography, tokens and utility styles. |
-| `vis-plugin-sdk/plugin` | `definePlugin` validates calls and runs the app's synchronous worker on the gateway. |
-| `vis-plugin-sdk/frame` | The build calls `mount` for you. Views can call `useReviewDraft` to request a user review. |
-| `vis-plugin-sdk/theme` | Theme names and the `theme` CSS helper. |
-| `vis-plugin-sdk/tsconfig.json` | Base TypeScript configuration for external apps. |
+| `vis-sdk-ts` | Typed gateway client for host applications. |
+| `vis-sdk-ts/contract` | Generated Vis wire types shared by the client and plugin helpers. |
+| `vis-sdk-ts/components/Button`, `vis-sdk-ts/lib/utils`, `vis-sdk-ts/hooks/…` | Companion source and TypeScript types for the app view. |
+| `vis-sdk-ts/styles.css` | Companion typography, tokens and utility styles. |
+| `vis-sdk-ts/plugin` | `defineServer` and `defineWorker` validate synchronous and async handlers. |
+| `vis-sdk-ts/frame` | The build calls `mount` for you. Views can call `useReviewDraft` to request a user review. |
+| `vis-sdk-ts/theme` | Theme names and the `theme` CSS helper. |
+| `vis-sdk-ts/tsconfig.json` | Base TypeScript configuration for external apps. |
 
-The `vis` and `vis-plugin-sdk` dependencies have separate export maps.
-[`sdk/ui.test.ts`](sdk/ui.test.ts) tests both maps. The builder collects
-the app's actions from `contract.json`. Adding a tool needs no SDK export.
+One local package exposes [these entry points](../package.json). Go to
+Definition opens the source in your Vis checkout. The builder collects
+actions from `contract.json`. Adding a tool needs no SDK export.
+
+## One gateway contract
+
+The [gateway schema](../contract/schema/gateway.json) defines each command,
+route and reply. `cargo run --bin vis-gen` writes the Rust, Python and
+TypeScript types together. The TypeScript client accepts JSON routes with
+one response shape. A separate transport handles streaming and binary data
+in Companion. The generated types describe wire values at compile time.
+
+Trusted host applications can connect directly. Keep credentials on the host.
+Never put a gateway token in a plugin, frame or public bundle.
+
+```ts
+import { createVisClient } from 'vis-sdk-ts';
+
+const vis = createVisClient({ url, token });
+const catalog = await vis.plugins();
+const item = catalog.plugins.find(item => item.id === 'notice');
+if (item && !item.disabled) {
+  const snapshot = await vis.plugin({ id: item.id, digest: item.digest, operation: 'read' });
+  console.log(snapshot.state);
+}
+const session = await vis.request('GET /v1/sessions/:sid', { params: { sid } });
+```
+
+The Python SDK uses the same endpoints through `client.routes.get_plugins()`
+and `client.routes.post_plugins_run(body=command)`. The plugin author declares
+each action once. The active session gets a standard client extension.
+Python calls `await notice.set(text="Ready")`. Babashka calls
+`@(notice/set "Ready")`. All declared parameters are strings, including ids.
+A plugin runs its logic on the gateway regardless of the session language.
 
 ## Install a plugin
 
 1. Save a package such as [kanban.visplugin](kanban/kanban.visplugin) on a phone or desktop.
-2. Open a session as the gateway owner. In the right sidebar choose
-   **Group actions → Install plugin…** and select the file.
+2. As the gateway owner, choose **Settings → Plugins → Install from file**
+   or **Group actions → Install plugin…** in a session sidebar.
 3. Review the package details and confirm installation. Choose the plugin
    from **Group actions** on other owner devices paired to this gateway.
 
@@ -37,11 +71,15 @@ gateway. Uninstall removes the package but keeps the state. A package with
 the same id can read that state. Installing over a live package requires the
 current digest. The new implementation must read existing state unchanged.
 
-Agent access starts disabled. Press **Agent** in an idle session. In a Python
-session with the example open, try `print(await kanban.read())` or
-`await kanban.add(title="Review the release")`. Keep the session visible.
-Press **Agent** again to revoke access. Switching session, gateway or package
-revokes the grant. Browser control shares the client extension slot.
+Manage installed packages in **Settings → Plugins** or **Group actions →
+Manage plugins…**. Updating a disabled plugin leaves it disabled.
+
+Agent access starts disabled. Open the panel in an active, idle session
+and press **Agent**. In a Python session try `print(await kanban.read())`
+or `await kanban.add(title="Review the release")`. Keep the session visible.
+Press **Agent** again to revoke access. Browser control shares the client
+extension slot. Without a session on the selected machine, **Open** in
+Settings opens the view alone.
 
 ## Build and test
 
@@ -60,24 +98,32 @@ and runs the tests. Run `npm run build` for the example alone.
 
 Keep the source, tests, dependencies and generated package together in
 `~/.vis/plugins/<id>/` outside this checkout. Give the directory owner-only
-permissions. For a checkout at `~/vis`, add these local dependencies to
-the app's private `package.json` alongside React and React DOM.
+permissions. For a checkout at `~/vis`, use this private `package.json`.
+The SDK uses the React runtime from the prepared checkout.
 
 ```json
 {
   "private": true,
   "type": "module",
-  "scripts": { "build": "vis-plugin-build ." },
+  "scripts": { "build": "vis-sdk-ts-build ." },
   "devDependencies": {
-    "vis": "file:../../../vis/apps/vis-companion",
-    "vis-plugin-sdk": "file:../../../vis/plugins"
+    "vis-sdk-ts": "file:../../../vis"
   }
 }
 ```
 
-Import `definePlugin` from `vis-plugin-sdk/plugin` and theme helpers from
-`vis-plugin-sdk/theme`. Extend `vis-plugin-sdk/tsconfig.json` and set
-`include` to your own sources and Companion's `src/*.d.ts`.
+Extend the shared configuration in the app's `tsconfig.json`.
+
+```json
+{
+  "extends": "vis-sdk-ts/tsconfig.json",
+  "include": ["**/*.ts", "**/*.tsx"]
+}
+```
+
+Keep npm's default link for local directories. The build reads the current
+Companion sources and bundles React, the CSS and any required fonts.
+
 Run `npm install` and `npm run build` in the app directory after the
 SDK setup above. Install the resulting file through Companion.
 
@@ -87,14 +133,14 @@ compiled code. Keep secrets out of the bundle.
 
 ## Use Companion components
 
-The local `vis` dependency links to Companion. Import the component by
-name in `web.tsx`. Go to definition opens the current TypeScript source.
+Import the stylesheet directly from `web.tsx`. This lets Tailwind scan the
+plugin's own files for utility classes. A nested CSS import misses this step.
 
 ```tsx
-import 'vis/styles.css';
+import 'vis-sdk-ts/styles.css';
 import type { ComponentProps } from 'react';
-import { Button } from 'vis/components/Button';
-import { cn } from 'vis/lib/utils';
+import { Button } from 'vis-sdk-ts/components/Button';
+import { cn } from 'vis-sdk-ts/lib/utils';
 
 type Props = ComponentProps<typeof Button>;
 
@@ -103,10 +149,9 @@ export function Save({ className, ...props }: Props) {
 }
 ```
 
-Use `vis/lib/<name>` and `vis/hooks/<name>` for helpers and hooks.
+Use `vis-sdk-ts/lib/<name>` and `vis-sdk-ts/hooks/<name>` for helpers and hooks.
 Only use code that can run in a sandboxed frame. Imports do not grant
-access to host services. The build bundles the selected code, styles
-and fonts. Rebuild and reinstall the package to pick up source changes.
+access to host services. Rebuild and reinstall to pick up source changes.
 The host sends theme changes to running plugins.
 
 ## Build reference
@@ -114,35 +159,53 @@ The host sends theme changes to running plugins.
 See [the panel walkthrough](PANEL.md) for a minimal app and
 [Kanban](kanban/) for a larger one with separate server and worker files.
 
-- In `contract.json`, change the id constant in `$defs.invocation`, title,
-  description and `x-plugin` metadata. The id starts with a lowercase ASCII
-  letter and uses lowercase letters and digits. Include the sidebar surface.
-  Define the state with an integer revision, a read request and discriminated
-  actions. Keep the read variant first in `request.oneOf`. The generator
-  supports closed objects with required fields, strings, string enums, safe
-  integers, arrays and local references. Tool arguments are required strings.
-- In `plugin.ts`, default-export the result of `definePlugin`. Return initial
-  state at revision zero. Handle requests in the worker and delegate writes
-  to the reducer. Each mutation returns a new state at the next revision.
-  Keep the backend synchronous. The gateway runs each
-  invocation in fresh QuickJS with no Node APIs or host bindings. Ordinary
-  snapshot reads use stored state directly.
+- In `contract.json`, set the title, description and `x-plugin` metadata.
+  `x-plugin.id` names the tool namespace. Start with a lowercase ASCII letter
+  and use lowercase letters and digits. Include the sidebar surface.
+  `x-plugin.state` names the state object in `$defs`. Give it an integer
+  revision. `x-plugin.read` describes what the read tool returns.
+  Define writes in `$defs.action.oneOf`. Tool arguments are required strings.
+  The generator supports closed objects with required fields, strings,
+  string enums, safe integers, arrays and local references.
+- The builder generates `request` and `invocation` for you. It specializes
+  [the gateway contract](../contract/schema/gateway.json) with your id,
+  state and actions. Session tools also receive `sid`. Keep both reserved
+  names out of `$defs`. See [the Kanban schema](kanban/contract.json).
+- In `server.ts`, default-export `defineServer({ initial, isState, isInvocation, handle })`.
+  Start at revision zero. The server receives `handle(state, request, sid)`.
+  Return the current state on read and a new state at the next revision on
+  a write. The gateway checks the revision before storing the change.
+- Optionally add `worker.ts`. Default-export
+  `defineWorker({ isInvocation, isAction, handle })`. Session tools call
+  `handle({ id, state, request, sid })`. Return `{ kind: 'reply', result }` with
+  any JSON value to leave state unchanged. To save a change, return
+  `{ kind: 'dispatch', action }`. The action must have the same kind as the
+  request. A read can only reply. Panel actions go directly to the server.
+  Both handlers may return a value or a promise.
 - In `web.tsx`, default-export a React view with the generated props
   `state`, `busy` and `dispatch`. It runs in a sandboxed frame. The SDK
   uses a MessageChannel for state, actions and theme changes. Use
-  `theme('palette-fg')` from `vis-plugin-sdk/theme` or `var(--palette-fg)` in CSS.
+  `theme('palette-fg')` from `vis-sdk-ts/theme` or `var(--palette-fg)` in CSS.
   Vis maintainers refresh the public theme types with
   `npm run gen:plugin-theme` in `apps/vis-companion`.
 
 The build generates `contract.ts` with types, validators and limits, plus
 `plugin.json` and the distributable package. Agent tool declarations are
-derived from the installed manifest. The gateway limits the backend to
-512 KiB, the view to 2 MiB, a request to 64 KiB and state to 1 MiB.
-Each invocation has 32 MiB of runtime memory and a 300 ms deadline.
+derived from the installed manifest. Each server and worker bundle exposes
+`globalThis.invoke(input)`. The package stores them in `backend` and `worker`.
+Without `worker.ts`, the builder omits `worker`.
+
+The gateway runs the modules in Deno with filesystem, environment, network
+and subprocess access disabled. Keep durable state in the server result.
+The gateway keeps up to four processes warm. It releases them after 60
+idle seconds or under pressure. A process call has a 30 second deadline.
+Dispatch and worker requests share a 28 second total budget per request,
+including the queue and both calls. The gateway limits each module to 512 KiB, the
+view to 2 MiB, an action to 64 KiB and the entire response to 1 MiB.
 
 ## Theme migration
 
-The SDK exports `globalProperties` and `semanticProperties` from `sdk/theme`. Global properties are
+The SDK exports `globalProperties` and `semanticProperties` from `vis-sdk-ts/theme`. Global properties are
 base colours and scales. Semantic properties describe UI roles such as `--palette-dialog-hint`
 and `--control-radius`. Use `theme('edge', 'space-md')` for an optional inset. The host omits
 unset values such as `edge`, `row-gap`, `section-gap`, `control-min-width` and `disabled-opacity`.

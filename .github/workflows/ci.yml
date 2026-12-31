@@ -53,6 +53,9 @@ jobs:
       CARGO_PROFILE_TEST_DEBUG: 0
     steps:
       - uses: actions/checkout@v6
+      - uses: denoland/setup-deno@v2
+        with:
+          deno-version: v2.9.10
       - uses: Swatinem/rust-cache@v2
       # The `vis-agent` jobs run the tests of that crate. `schedules`, `simulation` and
       # `identity_pairing` test models for the future federation. Do not remove them
@@ -67,6 +70,9 @@ jobs:
       CARGO_PROFILE_TEST_DEBUG: 0
     steps:
       - uses: actions/checkout@v6
+      - uses: denoland/setup-deno@v2
+        with:
+          deno-version: v2.9.10
       - uses: Swatinem/rust-cache@v2
       - run: >-
           cargo test --locked -p vis-crypto -p vis-store-sqlite -p vis-gateway-server
@@ -243,6 +249,9 @@ jobs:
           cache: npm
           cache-dependency-path: apps/vis-companion/package-lock.json
       - run: npm ci
+      - name: Test the TypeScript SDK and build the example plugin
+        working-directory: plugins
+        run: npm ci && npm test
       - name: Test Companion license checks
         id: use_fixtures
         run: npm test -- scripts/license-check.test.mjs

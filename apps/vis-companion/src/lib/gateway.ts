@@ -5,6 +5,7 @@
 // we send it on every request. A 401 surfaces as GatewayError so the UI can
 // prompt a re-pair.
 
+import { gatewayRoutes } from './vis-sdk';
 import { normalizeBase } from './gateway-base';
 import { browserExtensions, type BrowserClient } from './browser-control';
 import type { ClientCalls, ClientLease, ClientExtensions, PluginCatalog, PluginCommand, PluginPackage, PluginSnapshot } from './wire.generated';
@@ -2321,16 +2322,19 @@ export class GatewayClient {
     return (await this.requestFull<T>(method, path, body, signal, undefined, urgent)).data as T;
   }
 
+  private readonly sdk = gatewayRoutes(<T>(method: string, path: string, body?: unknown, signal?: AbortSignal) =>
+    this.request<T>(method, path, body, signal));
+
   plugins(signal?: AbortSignal): Promise<PluginCatalog> {
-    return this.request('GET', '/v1/plugins', undefined, signal);
+    return this.sdk.plugins(signal);
   }
 
   pluginPackage(id: string, signal?: AbortSignal): Promise<PluginPackage> {
-    return this.request('GET', '/v1/plugins/' + encodeURIComponent(id), undefined, signal);
+    return this.sdk.pluginPackage(id, signal);
   }
 
   plugin(command: PluginCommand, signal?: AbortSignal): Promise<PluginSnapshot> {
-    return this.request('POST', '/v1/plugins/actions/run', command, signal);
+    return this.sdk.plugin(command, signal);
   }
 
   browser(sid: string, extensions: ClientExtensions = browserExtensions): BrowserClient {

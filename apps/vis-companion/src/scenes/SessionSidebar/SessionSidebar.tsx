@@ -4,12 +4,13 @@ import { change, dock, initial, position, groups, layout, isPanelTool, isPlugin,
 import { DropdownMenu } from '@/components/DropdownMenu/DropdownMenu';
 import { WorkspaceDivider } from '@/components/WorkspaceDivider/WorkspaceDivider';
 
+import { PluginNavigation } from '@/lib/open-settings';
 import { BrowserContext } from '@/lib/browser-control';
 import { browserScope } from '@/lib/browser-profile';
 import { lazy, Suspense, useContext, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from 'react';
 import type { GatewayClient } from '@/lib/gateway';
 import { cn } from '@/lib/utils';
-import { CloseIcon, MoreIcon, PluginIcon, UploadIcon, SideBySideIcon, SidebarTabIcon, StackedIcon } from '@/components/Icons/Icons';
+import { CloseIcon, MoreIcon, PluginIcon, SettingsIcon, UploadIcon, SideBySideIcon, SidebarTabIcon, StackedIcon } from '@/components/Icons/Icons';
 import { iconSize } from '@/lib/ui/classes';
 import { BrowserPanel } from '@/scenes/BrowserPanel/BrowserPanel';
 import { FileFinder } from '@/scenes/FileFinder/FileFinder';
@@ -69,7 +70,10 @@ type WorkspaceProps = Pick<Props, 'selected' | 'onSelect' | 'onClose' | 'sid' | 
 function Workspace({ fileGroup, plugins, storage, scope, sid, kinds: builtins, selected, onSelect, onClose, panels }: WorkspaceProps) {
   const control = useContext(BrowserContext);
   const catalog = usePluginCatalog(plugins, control?.visible ?? true, onSelect);
-  const kinds = [...builtins, ...catalog.entries.keys()];
+  const navigation = useContext(PluginNavigation);
+  const kinds = [...builtins];
+  for (const [id, item] of catalog.entries) if (!item.disabled) kinds.push(id);
+  const catalogReady = catalog.loaded && !catalog.failure;
   const title = (kind: Kind) => isPlugin(kind) ? catalog.entries.get(kind)!.title : titles[kind];
   const icon = (kind: Kind) => isPlugin(kind)
     ? <PluginIcon name={catalog.entries.get(kind)!.icon} className={iconSize.row} />
@@ -91,6 +95,17 @@ function Workspace({ fileGroup, plugins, storage, scope, sid, kinds: builtins, s
   useLayoutEffect(() => {
     let next = tree;
     const requested = kinds.find(kind => kind === selected) ?? 'files';
+    if (catalogReady) {
+      // Disabled and removed plugins must not reappear after an enable or reinstall.
+      for (const group of groups(tree)) {
+        for (const tab of group.tabs) {
+          if (isPlugin(tab.kind) && !kinds.includes(tab.kind)) {
+            next = remove(next, tab.id) ?? initial(builtins.filter(kind => !isPanelTool(kind)), 'files');
+          }
+        }
+      }
+      if (selected.startsWith('plugin:') && requested === 'files' && control?.visible !== false) onSelect('files');
+    }
     for (const kind of kinds) {
       if (isPanelTool(kind) || previous.current.split(',').includes(kind)) continue;
       if (!groups(next).some(group => group.tabs.some(tab => tab.kind === kind))) {
@@ -111,7 +126,7 @@ function Workspace({ fileGroup, plugins, storage, scope, sid, kinds: builtins, s
       setFocus(first.id);
     }
     setTree(next);
-  }, [selected, available]);
+  }, [selected, available, catalogReady]);
 
   function activate(next: Tree, id: string) {
     const rendered = visible(next, kinds);
@@ -234,6 +249,7 @@ function Workspace({ fileGroup, plugins, storage, scope, sid, kinds: builtins, s
               <DropdownMenu label="Group actions" icon={<MoreIcon />} align="end" items={[
                 ...kinds.map(kind => ({ id: kind, label: title(kind), icon: icon(kind) })),
                 ...(plugins ? [{ id: 'install', label: 'Install plugin…', icon: <UploadIcon className={iconSize.row} /> }] : []),
+                ...(plugins && navigation ? [{ id: 'manage', label: 'Manage plugins…', icon: <SettingsIcon className={iconSize.row} /> }] : []),
                 { id: 'actions', label: '', isSeparator: true },
                 { id: 'right', label: 'Split right', icon: <SideBySideIcon className={iconSize.row} /> },
                 { id: 'down', label: 'Split down', icon: <StackedIcon className={iconSize.row} /> },
@@ -241,6 +257,7 @@ function Workspace({ fileGroup, plugins, storage, scope, sid, kinds: builtins, s
                 { id: 'close', label: 'Close tab', icon: <CloseIcon className={iconSize.row} /> },
               ]} onSelect={id => {
                 if (id === 'install') return catalog.choose();
+                if (id === 'manage') return navigation?.manage();
                 if (id === 'right') return split('right');
                 if (id === 'down') return split('bottom');
                 if (id === 'close') return close(group, current.id);

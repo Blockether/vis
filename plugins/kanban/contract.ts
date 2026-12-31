@@ -6,7 +6,7 @@ export type KanbanCard = { id: KanbanId; title: KanbanTitle; column: KanbanColum
 export type KanbanBoard = { revision: number; cards: Array<KanbanCard>; };
 export type KanbanAction = { kind: "add"; title: KanbanTitle; } | { kind: "move"; id: KanbanId; column: KanbanColumn; } | { kind: "edit"; id: KanbanId; title: KanbanTitle; } | { kind: "delete"; id: KanbanId; };
 export type KanbanRequest = { kind: "read"; } | KanbanAction;
-export type KanbanInvocation = { id: "kanban"; state: KanbanBoard | null; request: KanbanRequest; };
+export type KanbanInvocation = { id: "kanban"; sid?: string; state: KanbanBoard | null; request: KanbanRequest; };
 
 export const manifest = {
   "id": "kanban",
@@ -124,8 +124,9 @@ export function isRequest(value: unknown): value is KanbanRequest {
 
 export function isInvocation(value: unknown): value is KanbanInvocation {
   return typeof value === 'object' && value !== null && !Array.isArray(value) &&
-    Object.keys(value).length === 3 &&
+    Object.keys(value).length === 3 + Number('sid' in value) &&
     'id' in value && value.id === "kanban" &&
+    (!('sid' in value) || typeof value.sid === 'string' && [...value.sid].length >= 1 && [...value.sid].length <= 128) &&
     'state' in value && (isBoard(value.state) || value.state === null) &&
     'request' in value && isRequest(value.request);
 }

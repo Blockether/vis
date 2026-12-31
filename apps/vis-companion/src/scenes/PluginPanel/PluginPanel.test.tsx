@@ -161,3 +161,35 @@ it('allows embedded fonts and keeps the selected appearance in the isolated view
     else delete document.documentElement.dataset.style;
   }
 });
+
+it('does not read or execute a disabled plugin, including on an already mounted tab', async () => {
+  const gateway = mockGateway({ pluginPackage: pkg, runPlugin: installed });
+  const client = new GatewayClient({ url: 'https://gateway.test', token: 'test-token' });
+  const panel = (disabled: boolean) => <PluginPanel client={client} sid="notes" manifest={{ ...manifest, disabled }} active onUninstalled={vi.fn()} />;
+  const view = render(panel(true));
+  expect(gateway.to('runPlugin')).toHaveLength(0);
+  expect(gateway.to('pluginPackage')).toHaveLength(0);
+  view.rerender(panel(false));
+  const frame = await screen.findByTitle('Notes');
+  view.rerender(panel(true));
+  expect(frame).not.toBeInTheDocument();
+  expect(gateway.to('runPlugin')).toHaveLength(1);
+  expect(gateway.to('pluginPackage')).toHaveLength(1);
+});
+
+it('renders an agent write in the same frame immediately without polling', async () => {
+  const calls = [{ id: 'one', name: 'notes.add', args: [], kwargs: { title: 'Ship' } }];
+  const gateway = mockGateway({
+    pluginPackage: pkg, runPlugin: inOrder(installed, edited),
+    clientLease: { client_id: 'owner' }, clientRelease: { released: true }, clientExtensions: {},
+    clientCalls: () => ({ calls }), clientResult: () => { calls.pop(); return {}; },
+  });
+  open();
+  const frame = await screen.findByTitle<HTMLIFrameElement>('Notes');
+  const { responses } = connect(frame.contentWindow);
+  click('Agent');
+  await waitFor(() => expect(gateway.to('clientResult')).toHaveLength(1));
+  await waitFor(() => expect(responses).toContainEqual(expect.objectContaining({ kind: 'render', state: edited.state })));
+  expect(gateway.to('runPlugin')).toHaveLength(2);
+  expect(screen.getByTitle('Notes')).toBe(frame);
+});
