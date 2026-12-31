@@ -1,9 +1,12 @@
 import { sharedBindings } from './theme-bindings';
 import { expect, it } from 'vitest';
 import { properties } from './properties';
-import { componentRoles, directoryNames, source } from './tokens';
+import { directoryNames } from './tokens';
+import { designMetadata } from '../../scripts/design-metadata';
 import { globalProperties, semanticProperties, themeProperties } from '../../../../plugins/sdk/theme.generated';
 import { readFileSync } from 'node:fs';
+
+const { componentRoles, source } = designMetadata(process.cwd());
 
 it('reads each public property once across themes and ignores references and comments', () => {
   expect(properties('/* --demo: initial; */ @layer base { :root { --one: var(--unused); } }',

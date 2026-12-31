@@ -1,3 +1,4 @@
+import { designMetadataPlugin } from './scripts/design-metadata.ts';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { constants, deflateRawSync } from 'node:zlib';
@@ -169,6 +170,7 @@ export default defineConfig(async ({ command, mode }) => {
     plugins: [
       componentCheck(),
       designServer(),
+      designMetadataPlugin(),
       katexFonts(),
       mode !== 'export' && {
         name: 'vis-browser-script',

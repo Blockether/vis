@@ -1,4 +1,4 @@
-import { useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from 'react';
+import { useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { CodeIcon, PaletteIcon, PluginIcon, SidebarIcon } from '@/components/Icons/Icons';
 import { Button } from '@/components/Button/Button';
 import { iconSize } from '@/lib/ui/classes';
@@ -32,27 +32,55 @@ function ReferenceLinks({ section, theme }: { section: Reference; theme: string 
   </div>;
 }
 
-type NavigationProps = Pick<LayoutProps, 'section' | 'entries' | 'current' | 'sections' | 'sdkEntries'> & {
+type NavigationProps = Pick<ReferencePage, 'section' | 'entries' | 'current' | 'sections' | 'sdkEntries'> & {
   theme: string;
   close: () => void;
+  open: () => void;
 };
 
-function Navigation({ section, theme, entries, current, close, sections, sdkEntries }: NavigationProps) {
+function useNavigation({ section, theme, entries, current, close, sections, sdkEntries, open }: NavigationProps) {
   const [expandedGroups, setExpandedGroups] = useState<string[]>([]);
   const [query, setQuery] = useState('');
   const [design] = useState(designEntries);
   const [docs, setDocs] = useState<Entry[]>();
-  const [sdk, setSdk] = useState(sdkEntries);
+  const [remoteSdk, setSdk] = useState<Entry[]>();
+  const sdk = sdkEntries ?? remoteSdk;
   const [errors, setErrors] = useState<string[]>([]);
-  const started = useRef(false);
+  const [started, start] = useState(false);
   const offline = location.protocol === 'file:';
   const term = query.trim().toLowerCase();
-  const load = () => {
-    if (offline || started.current) return;
-    started.current = true;
-    void manualEntries().then(setDocs, () => setErrors(previous => [...previous, 'Docs']));
-    if (!sdk) void pluginEntries().then(setSdk, () => setErrors(previous => [...previous, 'Plugin SDK']));
-  };
+  const load = () => { if (!offline) start(true); };
+  useLayoutEffect(() => {
+    if (!started) return;
+    let docsRevision = 0;
+    let sdkRevision = 0;
+    const refreshDocs = () => {
+      const revision = ++docsRevision;
+      void manualEntries().then(value => {
+        if (revision !== docsRevision) return;
+        setDocs(value);
+        setErrors(previous => previous.filter(error => error !== 'Docs'));
+      }, () => { if (revision === docsRevision) setErrors(previous => [...previous, 'Docs']); });
+    };
+    const refreshSdk = () => {
+      const revision = ++sdkRevision;
+      void pluginEntries().then(value => {
+        if (revision !== sdkRevision) return;
+        setSdk(value);
+        setErrors(previous => previous.filter(error => error !== 'Plugin SDK'));
+      }, () => { if (revision === sdkRevision) setErrors(previous => [...previous, 'Plugin SDK']); });
+    };
+    refreshDocs();
+    refreshSdk();
+    window.addEventListener('reference-docs', refreshDocs);
+    window.addEventListener('reference-sdk', refreshSdk);
+    return () => {
+      docsRevision++;
+      sdkRevision++;
+      window.removeEventListener('reference-docs', refreshDocs);
+      window.removeEventListener('reference-sdk', refreshSdk);
+    };
+  }, [started]);
   const all = !term ? entries : offline ? matches(entries, term)
     : results({ design: section === 'design' ? entries : design, sdk, docs }, term, section, theme);
   const counts = new Map<string, number>();
@@ -68,18 +96,17 @@ function Navigation({ section, theme, entries, current, close, sections, sdkEntr
     if (term) list.current!.scrollTop = 0;
     else active.current?.scrollIntoView({ block: 'nearest' });
   }, [current, term]);
-  return <>
-    <SearchInput placeholder={offline ? 'Search this page' : 'Search all sections'} aria-label={offline ? 'Search ' + sections : 'Search docs, SDK and design'}
+  const search = <SearchInput placeholder={offline ? 'Search this page' : 'Search all sections'} aria-label={offline ? 'Search ' + sections : 'Search docs, SDK and design'}
       value={query} onClear={() => setQuery('')} clearOnEscape onFocus={load}
-      onChange={event => { load(); setExpandedGroups([]); setQuery(event.target.value); }}
+      onChange={event => { load(); open(); setExpandedGroups([]); setQuery(event.target.value); }}
       onKeyDown={event => {
         if (!term) return;
         const first = list.current?.querySelector('a');
         if (event.key === 'Enter' && !event.nativeEvent.isComposing) first?.click();
         if (event.key === 'ArrowDown') { event.preventDefault(); first?.focus(); }
         if (event.key === 'Escape') event.stopPropagation();
-      }} />
-    <nav ref={list} aria-label={sections} className="min-h-0 flex-1 overflow-auto pb-(--layout-hero)">
+      }} />;
+  const links = <nav ref={list} aria-label={sections} className="min-h-0 flex-1 overflow-auto pb-(--layout-hero)">
       {term && errors.length > 0 && <p role="status" className="p-(--layout-md) text-dialog-hint">{errors.join(', ')} unavailable</p>}
       {loading && <p role="status" className="p-(--layout-md) text-dialog-hint">Searching…</p>}
       {!loading && !filtered.length && <p className="p-(--layout-md) text-dialog-hint">No matching sections</p>}
@@ -102,28 +129,100 @@ function Navigation({ section, theme, entries, current, close, sections, sdkEntr
             Show all {counts.get(group)} in {group}
           </Button>}
       </div>)}
-    </nav>
-  </>;
+    </nav>;
+  return { search, links, clear: () => setQuery('') };
 }
 
-type LayoutProps = {
+export type ReferencePage = {
   section: Reference;
   sdkEntries?: Entry[];
-  logo: string;
-  initial: string;
+  logo?: string;
+  title?: string;
   navigation: string;
   sections: string;
   entries: Entry[];
   current: string;
-  main: RefObject<HTMLElement | null>;
+  path: string;
+  restore?: number;
   children: ReactNode;
 };
 
-/** Reference pages share the gallery header, search, theme and mobile navigation. */
-export function DesignLayout({ section, sdkEntries, logo, initial, navigation, sections, entries, current, main, children }: LayoutProps) {
+/** Reference pages share the header, search, theme and mobile navigation. */
+export function DesignLayout({ page, initial }: { page: ReferencePage; initial: string }) {
+  const { section, navigation, children } = page;
+  const main = useRef<HTMLElement>(null);
+  const [examples, setExamples] = useState<Entry[]>([]);
+  const [visible, setVisible] = useState('');
   const title = references.find(item => item.id === section)!.title;
   const [theme, setTheme] = useState(initial);
   const [expanded, setExpanded] = useState(false);
+
+  const { search, links, clear } = useNavigation({
+    ...page, theme, entries: section === 'design' ? examples : page.entries,
+    current: section === 'design' ? visible : page.current,
+    open: () => setExpanded(true), close: () => setExpanded(false),
+  });
+
+  const [previous, setPrevious] = useState(page);
+  if (previous !== page) {
+    setPrevious(page);
+    if (page.restore === undefined) { setExpanded(false); clear(); }
+  }
+
+  useLayoutEffect(() => {
+    const node = main.current!;
+    node.scrollTop = page.restore ?? 0;
+    document.title = page.title ?? title;
+    if (section !== 'design') return;
+    const items = [...node.querySelectorAll<HTMLElement>('[data-group] > [data-example], [data-design-item]')];
+    setExamples(items.map(({ id, dataset, parentElement }) => ({
+      id: dataset.designItem ?? id, label: dataset.label ?? dataset.example!, group: parentElement!.dataset.group!,
+      keywords: [dataset.designItem ?? id, dataset.label ?? dataset.example, dataset.roles].join(' ').toLowerCase(),
+    })));
+    const track = () => {
+      const start = node.getBoundingClientRect().top + 40;
+      const item = items.find(item => item.getBoundingClientRect().bottom > start);
+      if (item) setVisible(item.dataset.designItem ?? item.id);
+    };
+    node.addEventListener('scroll', track);
+    track();
+    document.body.dataset.designReady = 'true';
+    return () => {
+      delete document.body.dataset.designReady;
+      node.removeEventListener('scroll', track);
+    };
+  }, [page, section, title]);
+
+  useLayoutEffect(() => {
+    if (section === 'sdk') return;
+    const node = main.current!;
+    // Keep an anchor in place as earlier examples replace their placeholders.
+    // Once the reader scrolls, never pull them back to the link.
+    const pin = new ResizeObserver(() => align());
+    const stop = () => pin.disconnect();
+    function align() {
+      const item = document.getElementById(location.hash.slice(1));
+      if (item && node.contains(item)) {
+        const delta = item.getBoundingClientRect().top - node.getBoundingClientRect().top;
+        if (Math.abs(delta) >= 1) node.scrollTop += delta;
+      }
+    }
+    const reveal = () => {
+      stop();
+      if (!location.hash) return;
+      align();
+      pin.observe(node.firstElementChild!);
+    };
+    if (page.restore === undefined) reveal();
+    const events = ['wheel', 'touchstart', 'pointerdown', 'keydown'];
+    for (const event of events) window.addEventListener(event, stop, { passive: true });
+    window.addEventListener('hashchange', reveal);
+    return () => {
+      stop();
+      for (const event of events) window.removeEventListener(event, stop);
+      window.removeEventListener('hashchange', reveal);
+    };
+  }, [page, section]);
 
   useLayoutEffect(() => {
     paintThemePref(theme);
@@ -138,19 +237,22 @@ export function DesignLayout({ section, sdkEntries, logo, initial, navigation, s
 
   return <div data-reference-layout={section} className="fixed inset-0 flex flex-col bg-ink face-app type-ui text-white"
     onKeyDown={event => { if (event.key === 'Escape') setExpanded(false); }}>
-    <header className="flex shrink-0 items-center gap-(--layout-md) border-b border-edge edge-start edge-end py-(--layout-md)">
-      <Button variant="ghost" size="icon" aria-label={navigation} aria-expanded={expanded}
-        className="md:hidden" onClick={() => setExpanded(!expanded)}><SidebarIcon className={iconSize.action} /></Button>
-      <img className="hidden size-(--layout-xxl) md:block" src={logo} alt="Vis" />
-      <h1 className="mr-auto min-w-0 truncate type-title emphasis-heading max-[365px]:sr-only">{title}</h1>
-      <div className="ml-auto flex min-w-0 items-center justify-end gap-(--layout-lg) [&>.picker-height]:min-w-0 [&>.picker-height]:w-36 sm:[&>.picker-height]:w-(--layout-settings-picker-width)">
+    <header className="grid shrink-0 grid-cols-[1fr_auto] items-center gap-x-(--layout-md) gap-y-(--layout-sm) border-b border-edge edge-start edge-end py-(--layout-md) md:grid-cols-[1fr_min(52vw,44rem)_1fr]">
+      <div className="flex min-w-0 items-center gap-(--layout-md)">
+        <Button variant="ghost" size="icon" aria-label={navigation} aria-expanded={expanded}
+          className="md:hidden" onClick={() => setExpanded(!expanded)}><SidebarIcon className={iconSize.action} /></Button>
+        <img className="hidden size-(--layout-xxl) md:block" src={page.logo ?? (import.meta.env.DEV ? '/vis-logo.png' : '/vis-cut-48.png')} alt="Vis" />
+        <h1 className="mr-auto min-w-0 truncate type-title emphasis-heading">{title}</h1>
+      </div>
+      <div className="col-span-full row-start-2 w-full min-w-0 justify-self-center [&>[data-slot=search-input]]:m-0 md:col-span-1 md:col-start-2 md:row-start-1">{search}</div>
+      <div className="ml-auto flex min-w-0 items-center justify-end gap-(--layout-xxl) pr-(--layout-xs)">
         <AppearancePickers theme={theme} onTheme={setTheme} />
       </div>
     </header>
     <div className="relative flex min-h-0 flex-1">
       <aside className={(expanded ? 'flex' : 'hidden') + ' absolute inset-0 z-10 flex-col border-r border-edge bg-ink md:static md:flex md:w-60 md:shrink-0'}>
         <ReferenceLinks section={section} theme={theme} />
-        <Navigation key={sections} section={section} theme={theme} sdkEntries={sdkEntries} sections={sections} entries={entries} current={current} close={() => setExpanded(false)} />
+        {links}
       </aside>
       <main ref={main} className="min-w-0 flex-1 overflow-auto">
         <div className="mx-auto max-w-5xl px-(--layout-lg) pb-(--layout-hero) sm:px-(--layout-action)">

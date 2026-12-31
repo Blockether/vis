@@ -5,10 +5,12 @@ import { buttonVariants } from '@/components/Button/button-variants';
 import { iconControlClass, iconSize } from '@/lib/ui/classes';
 import { declarations, properties, settings } from './design/properties';
 import { sharedBindings } from './design/theme-bindings';
-import { componentRoles, role } from './design/tokens';
+import { role } from './design/designIndex';
+import { designMetadata } from '../scripts/design-metadata';
 import { THEMES } from './lib/themes.generated';
 import { appStyles, isOwnSheet, ownSheets } from './test-styles';
 
+const { componentRoles } = designMetadata(process.cwd());
 const tokens = readFileSync('src/tokens.css', 'utf8');
 const palettes = readFileSync('src/lib/themes.generated.css', 'utf8');
 const names = (css: string) => new Set(properties(css));

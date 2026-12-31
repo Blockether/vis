@@ -31,7 +31,7 @@ export async function verifyDeployment(hostname) {
         ['/python-sdk-api/blockether/vis.html', 'id="Client"'],
         ['/python-sdk-api/search.js', 'pdocSearch'],
         ['/assets/theme.css', ':root'],
-        ['/assets/prism.min.js', 'Prism'],
+        ['/assets/article.css', '@scope'],
         ['/robots.txt', 'Sitemap:'],
         ['/sitemap.xml', '<sitemapindex'],
         ['/sitemap-docs.xml', '<urlset'],

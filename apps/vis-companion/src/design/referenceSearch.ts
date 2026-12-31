@@ -18,11 +18,32 @@ export async function manualEntries() {
   }));
 }
 
-export async function pluginEntries() {
+let catalog: Promise<Catalog> | undefined;
+export function invalidateCatalog() {
+  catalog = undefined;
+  document.getElementById('catalog')?.remove();
+}
+
+export function pluginCatalog(): Promise<Catalog> {
+  if (!catalog) {
+    const next = readCatalog();
+    catalog = next;
+    void next.catch(() => { if (catalog === next) catalog = undefined; });
+  }
+  return catalog;
+}
+
+async function readCatalog(): Promise<Catalog> {
+  const embedded = document.getElementById('catalog');
+  if (embedded) return JSON.parse(embedded.textContent);
   const response = await fetch('/sdk/');
   if (!response.ok) throw Error('SDK index unavailable');
   const html = new DOMParser().parseFromString(await response.text(), 'text/html');
-  const db: Catalog = JSON.parse(html.getElementById('catalog')!.textContent);
+  return JSON.parse(html.getElementById('catalog')!.textContent);
+}
+
+export async function pluginEntries() {
+  const db = await pluginCatalog();
   return [...directory(db, 'Plugin API').values(), ...directory(db, 'HTTP').values()].map(page => page.entry);
 }
 

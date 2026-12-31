@@ -42,7 +42,7 @@ test('Getting Started links to real steps and keeps advanced guides reachable', 
   }
 });
 
-test('the manual, plugin reference and gallery share the reference layout', () => {
+test('the manual, plugin reference and design system share the reference layout', () => {
   for (const [file, section] of [['index.html', 'docs'], ['sdk/index.html', 'sdk'], ['design/index.html', 'design']]) {
     const dom = new JSDOM(readFileSync('dist/' + file, 'utf8'));
     const doc = dom.window.document;
@@ -153,17 +153,9 @@ test('the canonical renderer builds documentation, with one exact CSS and no inl
       readFileSync('../../resources/vis-docs/assets/theme.css'),
     ),
   ).toBe(true);
-  expect(
-    readFileSync('dist/assets/prism.min.js').equals(
-      readFileSync('../../resources/vis-docs/assets/prism.min.js'),
-    ),
-  ).toBe(true);
-  expect(readFileSync('dist/assets/docs.js', 'utf8')).toContain('Prism.highlightAll()');
-  for (const name of ['select.js', 'select-init.js', 'search.js', 'search-init.js']) {
-    expect(readFileSync('dist/assets/' + name)).toEqual(
-      readFileSync('../../resources/vis-docs/assets/' + name),
-    );
-  }
+  expect(readdirSync('dist/assets').filter(name => name.endsWith('.js'))).toEqual([]);
+  const entry = new JSDOM(readFileSync('dist/design/index.html', 'utf8')).window.document
+    .querySelector('script[data-reference-entry]').getAttribute('src').replace(/^\.\.\//, '');
   for (const file of htmlFiles) {
     const dom = new JSDOM(readFileSync('dist/' + file, 'utf8'), {
       url: 'https://gateway.example.com/' + file,
@@ -176,9 +168,7 @@ test('the canonical renderer builds documentation, with one exact CSS and no inl
         ),
         file,
       ).toBeNull();
-      expect(
-        document.querySelector('script[type="module"][src="assets/select-init.js"]'),
-      ).not.toBeNull();
+      expect([...document.querySelectorAll('script[src]')].map(script => script.getAttribute('src'))).toEqual([entry]);
       for (const node of document.querySelectorAll('a[href], link[href], script[src], img[src]')) {
         const url = new URL(
           node.getAttribute('href') || node.getAttribute('src'),
@@ -384,11 +374,8 @@ test('Wrangler serves the home page, HTML paths and assets with production routi
       '/design/',
       '/assets/article.css',
       '/assets/vis-icon.svg',
-      '/assets/search.js',
       '/assets/search.json',
       '/assets/theme.css',
-      '/assets/docs.js',
-      '/assets/prism.min.js',
       '/assets/fonts/jetbrains-mono.woff2',
       '/assets/social-preview.png',
       '/favicon.ico',
@@ -496,4 +483,11 @@ test('Wrangler serves the home page, HTML paths and assets with production routi
   } finally {
     await site.close();
   }
+});
+
+test('the overview and search index omit the retired screenshot carousel', () => {
+  const overview = readFileSync('dist/index.html', 'utf8');
+  expect(overview.includes('data-screenshot-gallery')).toBe(false);
+  const { pages } = JSON.parse(readFileSync('dist/assets/search.json', 'utf8'));
+  expect(pages.some(page => page.href === 'index.html#gallery')).toBe(false);
 });

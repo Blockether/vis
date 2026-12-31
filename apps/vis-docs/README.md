@@ -1,26 +1,26 @@
 # Vis docs
 
-Cloudflare serves Vis Docs, Vis Plugin SDK, Vis Design System and the generated Python reference. The site needs no running gateway.
+Cloudflare serves Docs, Plugin SDK, Design System and the generated Python reference. The site needs no running gateway.
 Open [the manual](https://vis.blockether.com/) or [the API reference](https://vis.blockether.com/python-sdk-api/).
 
 ## Reference pages
 
 Install dependencies with `npm ci` in both `apps/vis-companion` and `apps/vis-docs`.
 For live edits, use the [Companion dev server](../../docs/dev/DEV.md) on port 15274.
-Its watcher serves [Docs](http://127.0.0.1:15274/docs/), [Vis Plugin SDK](http://127.0.0.1:15274/sdk/)
-and [Vis Design System](http://127.0.0.1:15274/design/). Docs reuse `vis-manual` and rebuild
-the search index on save. Cargo builds the renderer if it is missing or out of date.
+Its watcher serves [Docs](http://127.0.0.1:15274/docs/), [Plugin SDK](http://127.0.0.1:15274/sdk/)
+and [Design System](http://127.0.0.1:15274/design/). On save, `vis-manual` renders the edited page and updates its search entries.
+Changes to the navigation or renderer rebuild the manual. Cargo builds the renderer if it is missing or out of date.
 
 Run `npm run build` in `apps/vis-docs` for the public site. The manual, `/sdk/` and `/design/` share Companion's
-`DesignLayout` and the manual fonts. Only the gallery loads the component examples.
-The SDK page reads the same catalog as the offline generator. The public gallery shows source and
-variables for demos that require frames, blob images or inline SVG styles. Use the local gallery for
+`DesignLayout` and the manual fonts. One React root renders all three sections. Design System imports examples as they approach the viewport.
+The SDK page reads the same catalog as the offline generator. The public Design System shows source and
+variables for demos that require frames, blob images or inline SVG styles. Use the local Design System for
 those live previews.
 
 ## Manual renderer
 
 `build.mjs` renders the manual Markdown with `cargo run --bin vis-manual -- --public`.
-It copies the stylesheet, font and highlighter byte-for-byte. [Documentation stylesheet](../../resources/vis-docs/assets/theme.css)
+Vite compiles the portal from TypeScript, including search, navigation and syntax highlighting. [Documentation stylesheet](../../resources/vis-docs/assets/theme.css)
 
 | Part | Behavior |
 | --- | --- |

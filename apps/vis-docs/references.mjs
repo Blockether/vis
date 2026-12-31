@@ -33,7 +33,7 @@ export async function buildPortal(dist) {
     document.head.append(style);
     const script = document.createElement('script');
     script.type = 'module';
-    script.src = prefix + 'reference/' + assets[section];
+    script.src = prefix + 'reference/' + assets.portal;
     script.dataset.referenceEntry = '';
     document.body.append(script);
   }

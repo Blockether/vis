@@ -18,7 +18,7 @@ if (values.stdout && (values.open || values.out !== undefined)) {
 const { catalogJson, routes, signatures, methods } = readCatalog();
 process.env.NODE_ENV = 'production';
 const { pluginView } = await import('../../apps/vis-companion/scripts/plugin-view.mjs');
-const bundle = await pluginView(resolve(root, src, 'design'), "import '@/design/SdkMap';");
+const bundle = await pluginView(resolve(root, src, 'design'), "import '@/design/standalone';");
 const licenses = ['hanken-grotesk', 'jetbrains-mono'].map(name =>
   read('resources/vis-docs/assets/fonts/LICENSE-' + name + '.txt')).join('\n');
 const page = read('plugins/map/index.html')

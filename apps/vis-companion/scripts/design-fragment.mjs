@@ -1,3 +1,4 @@
+import { loadDesign } from './load-design.mjs';
 // Export a specimen from the local design system. No gateway or live session.
 import assert from 'node:assert/strict';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
@@ -16,6 +17,7 @@ export async function openDesign(page, { page: name, state, theme }) {
   if (state) url.searchParams.set('state', state);
   await page.goto(url.href);
   await page.waitForSelector(name ? 'body[data-page-ready]' : 'body[data-design-ready]');
+  if (!name) await loadDesign(page);
   await page.evaluate(() => document.fonts.ready);
 }
 

@@ -1,4 +1,6 @@
-import type { ComponentType } from 'react';
+import { lazy, type ComponentType } from 'react';
+import examples from 'virtual:vis-examples';
+import { role } from './designIndex';
 
 /** The sections of the page, in order. An example names its own: `export const group = 'Controls'`. */
 export const groups = [
@@ -6,11 +8,11 @@ export const groups = [
   'Settings', 'Spaces',
 ] as const;
 
-type Demo = { default: ComponentType; group: typeof groups[number] };
-
-// `scripts/component-lint.ts` keeps this complete: each folder of components has its example.
-const demos = Object.entries(import.meta.glob<Demo>('../components/*/*.example.tsx', { eager: true }));
-
+const modules = import.meta.glob<{ default: ComponentType }>('../components/*/*.example.tsx');
+export const variables = new Map(examples.map(item => [item.name, item.variables]));
 export const sections = groups.map(name => ({
-  name, demos: demos.filter(([, demo]) => demo.group === name).map(([path, demo]) => ({ path, Demo: demo.default })),
+  name,
+  demos: examples.filter(item => item.group === name).map(({ name }) => ({
+    id: role(name), label: name, Demo: lazy(modules[`../components/${name}/${name}.example.tsx`]),
+  })),
 })).filter(section => section.demos.length);

@@ -1,3 +1,4 @@
+import { designMetadataPlugin } from './design-metadata.ts';
 import { join, resolve } from 'node:path';
 import { build } from 'vite';
 import tailwindcss from '@tailwindcss/vite';
@@ -34,16 +35,12 @@ export async function buildReferences(outDir) {
       __VIS_APP_BUILD_NUMBER__: '"reference"',
       __VIS_APP_BUILD_COMMIT__: '"reference"',
     },
-    plugins: [gallerySamples(root), tailwindcss()],
+    plugins: [designMetadataPlugin(), gallerySamples(root), tailwindcss()],
     build: {
       outDir, emptyOutDir: true, assetsInlineLimit: 0, cssCodeSplit: false,
       license: { fileName: 'licenses.md' },
       rolldownOptions: {
-        input: {
-          docs: join(root, 'src/design/Manual.tsx'),
-          sdk: join(root, 'src/design/SdkMap.tsx'),
-          design: join(root, 'src/design/main.tsx'),
-        },
+        input: { portal: join(root, 'src/design/main.tsx') },
       },
     },
   });
@@ -52,7 +49,7 @@ export async function buildReferences(outDir) {
     if (asset.type === 'chunk' && asset.isEntry) result[asset.name] = asset.fileName;
     if (asset.fileName.endsWith('.css')) result.css = asset.fileName;
   }
-  for (const name of ['docs', 'sdk', 'design', 'css']) {
+  for (const name of ['portal', 'css']) {
     if (!result[name]) throw Error('Missing reference asset: ' + name);
   }
   return result;

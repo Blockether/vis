@@ -1,45 +1,35 @@
-import { useLayoutEffect, useRef, useState } from 'react';
-import { DesignLayout, type Entry } from './DesignLayout';
+import { Suspense, useEffect, useRef, useState } from 'react';
 import { Foundations } from './Foundations';
-import { sections } from './groups';
+import { sections, variables } from './groups';
 
-export function Design({ initial }: { initial: string }) {
-  const [entries, setEntries] = useState<Entry[]>([]);
-  const [current, setCurrent] = useState('');
-  const main = useRef<HTMLElement>(null);
-
-  useLayoutEffect(() => {
-    const node = main.current!;
-    const items = [...node.querySelectorAll<HTMLElement>('[data-example]')];
-    setEntries(items.map(({ id, dataset, parentElement }) => ({
-      id, label: dataset.example!, group: parentElement!.dataset.group!,
-      keywords: [id, dataset.example, dataset.roles].join(' ').toLowerCase(),
-    })));
-    const track = () => {
-      const start = node.getBoundingClientRect().top + 40;
-      const item = items.find(item => item.getBoundingClientRect().bottom > start);
-      if (item) setCurrent(item.id);
-    };
-    node.addEventListener('scroll', track);
-    const reveal = () => {
-      const item = items.find(item => '#' + item.id === location.hash);
-      item?.scrollIntoView();
-      track();
-    };
-    window.addEventListener('hashchange', reveal);
-    reveal();
-    document.body.dataset.designReady = 'true';
-    return () => {
-      node.removeEventListener('scroll', track);
-      window.removeEventListener('hashchange', reveal);
-    };
+export function Design() {
+  const container = useRef<HTMLDivElement>(null);
+  const [shown, setShown] = useState(() => new Set([location.hash.slice(1)]));
+  useEffect(() => {
+    const node = container.current!;
+    const observer = new IntersectionObserver(records => {
+      const nearby = records.filter(record => record.isIntersecting);
+      if (!nearby.length) return;
+      const ids = nearby.map(({ target }) => {
+        observer.unobserve(target);
+        return target.getAttribute('data-design-item')!;
+      });
+      setShown(previous => new Set([...previous, ...ids]));
+    }, { root: node.closest('main'), rootMargin: '600px 0px' });
+    for (const slot of node.querySelectorAll('[data-design-item]')) observer.observe(slot);
+    return () => observer.disconnect();
   }, []);
-
-  return <DesignLayout section="design" logo="/vis-logo.png" initial={initial} navigation="Design navigation"
-    sections="Design sections" entries={entries} current={current} main={main}>
+  return <div ref={container}>
     <section data-group="Foundations"><Foundations /></section>
     {sections.map(({ name, demos }) => <section key={name} data-group={name}>
-      {demos.map(({ path, Demo }) => <Demo key={path} />)}
+      {demos.map(({ id, label, Demo }) => {
+        const placeholder = <div id={id} aria-busy="true" className="min-h-64 border-b border-edge py-(--layout-xxl)">
+          <h3 className="type-subhead emphasis-heading">{label}</h3>
+        </div>;
+        return <div key={id} data-design-item={id} data-label={label} data-roles={variables.get(label)?.join(' ')}>
+          {shown.has(id) ? <Suspense fallback={placeholder}><Demo /></Suspense> : placeholder}
+        </div>;
+      })}
     </section>)}
-  </DesignLayout>;
+  </div>;
 }

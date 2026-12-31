@@ -1,3 +1,4 @@
+import { loadDesign } from './load-design.mjs';
 import { checkReferenceSearch } from './check-reference-search.mjs';
 // Check the design system in the running dev server. Never start a second Vite.
 // `node scripts/check-design.mjs Button SessionRow` checks only these sections.
@@ -503,6 +504,7 @@ try {
       assert(response?.ok(), 'Open the dev server first');
       assert(!(await response.text()).includes('CapacitorStorage.'), 'The catalogue must not seed gateway storage');
       await page.waitForSelector('body[data-design-ready]');
+      await loadDesign(page);
       await page.evaluate(() => document.fonts.ready);
       for (const face of ['Hanken Grotesk', 'JetBrains Mono']) {
         assert(await page.evaluate(async family => (await document.fonts.load('14px "' + family + '"')).length > 0, face), face);

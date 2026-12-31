@@ -1,20 +1,13 @@
-import { useLayoutEffect, useRef, useState } from 'react';
-import { createRoot } from 'react-dom/client';
 import { ToggleGroup, ToggleGroupItem } from '@/components/ToggleGroup/ToggleGroup';
-import { normalizeThemePref } from '@/lib/storage';
-import { followSystemTheme, paintThemePref } from '@/lib/theme';
-import { DesignLayout } from './DesignLayout';
 import { heading, jump, overview, routeId, section, title, type Catalog } from './SdkCatalog';
-import { directory, httpIndex, type Page } from './sdkDirectory';
+import { httpIndex, type Page } from './sdkDirectory';
 import { CommandView, Overview, Permissions, ReadExample } from './SdkFlow';
 import { ExportView, MethodView, RouteView } from './SdkReference';
 import { SessionIndex, SessionView } from './SdkSession';
-import '../index.css';
 
-const db: Catalog = JSON.parse(document.getElementById('catalog')!.textContent!);
-function renderPage(body: Page) {
+function renderPage(db: Catalog, body: Page) {
   switch (body.kind) {
-    case 'http': return <HttpIndex />;
+    case 'http': return <HttpIndex db={db} />;
     case 'route': return <RouteView db={db} item={body.item} />;
     case 'overview': return <Overview db={db} />;
     case 'read': return <ReadExample db={db} />;
@@ -27,7 +20,7 @@ function renderPage(body: Page) {
   }
 }
 
-function HttpIndex() {
+function HttpIndex({ db }: { db: Catalog }) {
   const groups = new Map<string, typeof db.routes>();
   for (const route of db.routes) {
     const items = groups.get(route.section) ?? [];
@@ -57,34 +50,8 @@ function HttpIndex() {
   </>;
 }
 
-const sdk = directory(db, 'Plugin API');
-const http = directory(db, 'HTTP');
-const entries = {
-  'Plugin API': [...sdk.values()].map(item => item.entry),
-  HTTP: [...http.values()].map(item => item.entry),
-};
-const sdkEntries = [...entries['Plugin API'], ...entries.HTTP];
-const current = () => {
-  const id = location.hash.slice(1);
-  return http.get(id) ?? sdk.get(id) ?? sdk.get(overview)!;
-};
-const theme = normalizeThemePref(new URLSearchParams(location.search).get('theme'));
-
-function SdkMap() {
-  const [page, setPage] = useState(current);
-  const main = useRef<HTMLElement>(null);
-  useLayoutEffect(() => {
-    const change = () => setPage(current());
-    window.addEventListener('hashchange', change);
-    return () => window.removeEventListener('hashchange', change);
-  }, []);
-  useLayoutEffect(() => {
-    main.current!.scrollTop = 0;
-    document.title = page.entry.label + ' · Vis Plugin SDK';
-  }, [page]);
-  return <DesignLayout section="sdk" logo={db.logo} initial={theme}
-    navigation={page.mode + ' navigation'} sections={page.mode + ' sections'}
-    entries={entries[page.mode]} sdkEntries={sdkEntries} current={page.entry.id} main={main}>
+export function SdkMap({ db, page }: { db: Catalog; page: { mode: 'Plugin API' | 'HTTP'; entry: { id: string }; body: Page } }) {
+  return <>
     <div className="sticky top-0 flex items-center gap-(--layout-lg) border-b border-edge bg-ink py-(--layout-md)">
       <ToggleGroup type="single" variant="segments" aria-label="Reference" value={page.mode}
         onValueChange={value => { if (value) location.hash = value === 'HTTP' ? httpIndex : overview; }}>
@@ -93,11 +60,7 @@ function SdkMap() {
       </ToggleGroup>
     </div>
     <article key={page.entry.id} className="min-w-0 space-y-(--layout-lg) wrap-anywhere py-(--layout-xxl) type-body">
-      {renderPage(page.body)}
+      {renderPage(db, page.body)}
     </article>
-  </DesignLayout>;
+  </>;
 }
-
-paintThemePref(theme);
-followSystemTheme();
-createRoot(document.getElementById('root')!).render(<SdkMap />);

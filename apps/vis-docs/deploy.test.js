@@ -23,7 +23,7 @@ const paths = [
   '/python-sdk-api/blockether/vis.html',
   '/python-sdk-api/search.js',
   '/assets/theme.css',
-  '/assets/prism.min.js',
+  '/assets/article.css',
   '/robots.txt',
   '/sitemap.xml',
   '/sitemap-docs.xml',

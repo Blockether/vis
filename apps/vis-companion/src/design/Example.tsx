@@ -6,7 +6,8 @@ import { CodeIcon, ViewOptionsIcon } from '@/components/Icons/Icons';
 import { iconSize } from '@/lib/ui/classes';
 import { ButtonBase } from '@/components/Button/Button';
 import { Tabs } from '@/components/Tabs/Tabs';
-import { componentRoles, role, source } from './tokens';
+import { role } from './designIndex';
+import { variables as roles } from './groups';
 
 const copySize = 'size-(--icon-chip) [&_svg]:size-(--icon-chip)';
 
@@ -65,7 +66,7 @@ type Body = {
 
 /** The section of one folder in `src/components/`. It links to `#<name>`. */
 export function Example({ component, ...body }: Body & { component: string }) {
-  return <Section id={role(component)} title={component} source={component} variables={componentRoles(component)} {...body} />;
+  return <Section id={role(component)} title={component} source={component} variables={roles.get(component)} {...body} />;
 }
 
 // The static manual disallows executable frames, blob images and inline SVG
@@ -91,7 +92,7 @@ export function Section({ id, title, source: name, summary, children, variables 
       {name && action('Script')}
     </div>
   );
-  const local = document.documentElement.dataset.reference === 'design' && name && localPreviews.has(name);
+  const local = document.documentElement.dataset.reference && name && localPreviews.has(name);
   const preview = <>
     <div hidden={!!detail}>
       <div data-preview className={'@container/preview flex min-w-0 flex-wrap items-center gap-(--layout-lg) p-(--layout-lg)' +
@@ -101,15 +102,7 @@ export function Section({ id, title, source: name, summary, children, variables 
     </div>
     <div id={id + '-detail'} hidden={!detail} className="min-w-0 p-(--layout-lg)">
       {detail === 'Variables' && <Variables names={variables} />}
-      {detail === 'Script' && name && <div>
-        <div className="flex items-center justify-between gap-(--layout-sm) pb-(--layout-sm)">
-          <code className="min-w-0 break-all emphasis-strong">src/components/{name}/{name}.tsx</code>
-          <Button size="sm" className={copySize} label={'Copy ' + name + ' script'} copy={source(name)} />
-        </div>
-        <div className="max-h-[60dvh] overflow-auto border border-edge bg-code">
-          <SyntaxCodeBlock language="tsx" value={source(name)} startLine={1} compact={false} bare frameless />
-        </div>
-      </div>}
+      {detail === 'Script' && name && <Script name={name} />}
     </div>
   </>;
   return <article id={id} data-example={title} data-component={name} data-roles={variables.join(' ')}
@@ -128,4 +121,26 @@ export function Section({ id, title, source: name, summary, children, variables 
       </Tabs> : preview}
     </div>
   </article>;
+}
+
+const files = import.meta.glob<string>(['../components/*/*.tsx', '!../components/*/*.{test,example}.tsx'], { query: '?raw', import: 'default' });
+
+function Script({ name }: { name: string }) {
+  const [text, setText] = useState<string>();
+  useLayoutEffect(() => {
+    let current = true;
+    void files[`../components/${name}/${name}.tsx`]().then(code => { if (current) setText(code); }, () => { if (current) setText(''); });
+    return () => { current = false; };
+  }, [name]);
+  if (text === undefined) return <p role="status">Loading script…</p>;
+  if (!text) return <p role="alert">Could not load this script.</p>;
+  return <div>
+    <div className="flex items-center justify-between gap-(--layout-sm) pb-(--layout-sm)">
+      <code className="min-w-0 break-all emphasis-strong">src/components/{name}/{name}.tsx</code>
+      <Button size="sm" className={copySize} label={'Copy ' + name + ' script'} copy={text} />
+    </div>
+    <div className="max-h-[60dvh] overflow-auto border border-edge bg-code">
+      <SyntaxCodeBlock language="tsx" value={text} startLine={1} compact={false} bare frameless />
+    </div>
+  </div>;
 }
