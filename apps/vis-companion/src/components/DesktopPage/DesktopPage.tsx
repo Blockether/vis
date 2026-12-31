@@ -25,6 +25,7 @@ type Props = {
   scope: string;
   invoke: HostInvoke;
   active: boolean;
+  menuPreview?: boolean;
   userAgent: string | null;
   scale: number;
   url: string;
@@ -46,12 +47,13 @@ function pageChannel(handler: (page: PageEvent) => void) {
   return new Channel(handler);
 }
 
-export function DesktopPage({ ref, session, scope, invoke, active, url, userAgent, scale, onPage, onError }: Props) {
+export function DesktopPage({ ref, session, scope, invoke, active, menuPreview, url, userAgent, scale, onPage, onError }: Props) {
   const { tab: { panel, enqueue }, profile } = nativeTab(session, scope);
   const slot = useRef<HTMLDivElement>(null);
+  const preview = useRef<HTMLImageElement>(null);
   const position = useRef<() => void>(() => {});
   const route = useSyncExternalStore(watchPrivateLinks, currentPrivateRoute);
-  const current = useEffectEvent(() => ({ active, url, route, scale, onPage, onError }));
+  const current = useEffectEvent(() => ({ active, menuPreview, url, route, scale, onPage, onError }));
   const attached = useRef(false);
   const visible = useRef(false);
   const installed = useRef(false);
@@ -132,13 +134,33 @@ export function DesktopPage({ ref, session, scope, invoke, active, url, userAgen
     let lastScale = 1;
     const failed = () => { if (!disposed) current().onError(); };
     const update = (action: Action) => enqueue(() => invoke('browser_panel_update', { panel, action }), failed, action.kind === 'close');
+    // Keep the frame local to this tab while its toolbar menu covers the native view.
+    const image = preview.current!;
+    const toolbarOpen = () => current().active && current().menuPreview && !document.hidden &&
+      node.closest('[data-browser-panel]')?.querySelector('form [aria-haspopup="menu"][aria-expanded="true"]');
+    const freeze = async () => {
+      if (disposed || !toolbarOpen()) return;
+      // A slow WebKit snapshot must not block menu interaction.
+      const frame = await Promise.race([
+        invoke('browser_panel_update', { panel, action: { kind: 'screenshot' } }),
+        new Promise(resolve => setTimeout(resolve, 200)),
+      ]);
+      if (!disposed && toolbarOpen() && typeof frame === 'string' && frame.startsWith('data:image/png;base64,')) {
+        image.src = frame;
+      }
+    };
     const place = () => {
       // A native child sits above the HTML layer, including menus and dialogs.
       const covered = browserCovered();
       const bounds = current().active && !covered ? measure(node) : null;
       visible.current = !!bounds;
+      const showPreview = covered && toolbarOpen();
+      if (!showPreview) image.removeAttribute('src');
       if (!bounds) {
-        if (previous) update({ kind: 'hide' });
+        if (previous) {
+          if (showPreview) enqueue(freeze, () => undefined);
+          update({ kind: 'hide' });
+        }
       } else if (!attached.current) {
         attached.current = true;
         connected.current = current().route;
@@ -175,6 +197,7 @@ export function DesktopPage({ ref, session, scope, invoke, active, url, userAgen
     place();
     return () => {
       disposed = true;
+      image.removeAttribute('src');
       visible.current = false;
       resize.disconnect();
       overlays.disconnect();
@@ -193,5 +216,9 @@ export function DesktopPage({ ref, session, scope, invoke, active, url, userAgen
     enqueue(() => invoke('browser_panel_update', { panel, action }), onError);
   }, [invoke, route, onError, panel, enqueue]);
   useLayoutEffect(() => position.current());
-  return <div ref={slot} className="min-h-0 flex-1" />;
+  return (
+    <div ref={slot} className="relative min-h-0 flex-1">
+      <img ref={preview} alt="" draggable={false} className="pointer-events-none absolute inset-0 h-full w-full [&:not([src])]:hidden" />
+    </div>
+  );
 }

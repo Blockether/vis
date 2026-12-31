@@ -382,7 +382,7 @@ export function BrowserPanel({ slot, active, session, scope, focused = true }: {
 
   if (!active && !url) return null;
   return (
-    <section aria-label="Browser" hidden={!active} className="@container flex min-h-0 flex-1 flex-col hidden:hidden">
+    <section data-browser-panel aria-label="Browser" hidden={!active} className="@container flex min-h-0 flex-1 flex-col hidden:hidden">
       <form inert={clearing} className="flex min-h-[calc(var(--layout-touch-target)+var(--layout-pixel))] shrink-0 items-center icon-row border-b border-edge edge-start edge-end"
         onSubmit={(event) => {
           event.preventDefault();
@@ -482,7 +482,7 @@ export function BrowserPanel({ slot, active, session, scope, focused = true }: {
             )}
           </div>
         ) : invoke ? (
-          <DesktopPage session={session} scope={scope} key={reload} ref={native} invoke={invoke} active={active && !showHistory && !sheet} url={url} onPage={pageChanged}
+          <DesktopPage menuPreview={!privatePage && focused} session={session} scope={scope} key={reload} ref={native} invoke={invoke} active={active && !showHistory && !sheet} url={url} onPage={pageChanged}
             userAgent={agent} scale={(fit?.scale ?? 1) * zoom}
             onError={() => { setLoading(false); setError('Could not open this page. Try opening it in your browser.'); }} />
         ) : (

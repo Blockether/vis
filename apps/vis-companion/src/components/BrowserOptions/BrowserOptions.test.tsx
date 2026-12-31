@@ -375,3 +375,34 @@ it('limits cache deletion to the selected time and drops a previous all-time pas
   }));
   expect(invoke).toHaveBeenCalledOnce();
 });
+
+it.each(['Page tools', 'Browser options'])('keeps the page visible behind %s until Escape', async (name) => {
+  class Channel { constructor(_handler: (event: PageEvent) => void) {} }
+  let image: string | undefined = 'data:image/png;base64,AAAA';
+  const invoke = vi.fn(async (_command: string, payload: { action?: { kind: string } }) =>
+    payload.action?.kind === 'screenshot' ? image : undefined);
+  vi.stubGlobal('__TAURI__', { core: { invoke, Channel } });
+  vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} });
+  vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockReturnValue(new DOMRect(100, 50, 400, 300));
+  open('menu-' + name);
+  await waitFor(() => expect(invoke).toHaveBeenCalledWith('browser_panel_open', expect.anything()));
+  fireEvent.click(screen.getByRole('button', { name }));
+  const menu = screen.getByRole('menu', { name });
+  const actions = () => invoke.mock.calls.flatMap(([, args]) => args?.action?.kind ?? []);
+  await waitFor(() => expect(actions()).toContain('hide'));
+  expect(actions().slice(-2)).toEqual(['screenshot', 'hide']);
+  const preview = screen.getByLabelText('Browser').querySelector('img');
+  expect(preview).toHaveAttribute('src', image);
+  fireEvent.keyDown(menu, { key: 'Escape' });
+  await waitFor(() => expect(actions().at(-1)).toBe('place'));
+  expect(preview).not.toHaveAttribute('src');
+
+  // A missing frame must never obscure the menu or leave the native page hidden.
+  image = undefined;
+  fireEvent.click(screen.getByRole('button', { name }));
+  await waitFor(() => expect(actions().at(-1)).toBe('hide'));
+  expect(preview).not.toHaveAttribute('src');
+  fireEvent.keyDown(screen.getByRole('menu', { name }), { key: 'Escape' });
+  await waitFor(() => expect(actions().at(-1)).toBe('place'));
+  expect(invoke.mock.calls.filter(([name]) => name === 'browser_panel_open')).toHaveLength(1);
+});
