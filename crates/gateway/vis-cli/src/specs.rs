@@ -7,7 +7,7 @@ use super::{
 
 const PANEL: Arg = Arg {
     name: Name::Panel,
-    doc: "Select gateway panels. Use for ambiguous panel URLs such as .json.",
+    doc: "Select panels installed on the gateway.",
     kind: Kind::Bool,
     flag: true,
     required: false,
@@ -2274,15 +2274,14 @@ pub(super) const SPECS: &[Spec] = &[
         path: &["plugin", "install"],
         doc: "Install a panel, runtime or native plugin. Unattended native installs require --sha256.",
         usage: Some(
-            "vis-agent plugin install SOURCE --trust [--panel] [--allow-http] [--save] [--subdirectory PATH] [--revision SHA | --sha256 DIGEST] [--project | --global]",
+            "vis-agent plugin install SOURCE --trust [--allow-http] [--save] [--subdirectory PATH] [--revision SHA | --sha256 DIGEST] [--project | --global]",
         ),
         raw: false,
         run: Some(Run::Local(LocalCommand::Plugin(Plugin::Install))),
         args: &[
-            PANEL,
             Arg {
                 name: Name::Source,
-                doc: "Local .visplugin or direct HTTPS panel URL, directory, GitHub owner/repository[/folder] with --revision, HTTPS archive or native release link.",
+                doc: "Local file or direct HTTPS URL (format detected from content), directory, GitHub owner/repository[/folder] with --revision, or native release link.",
                 kind: Kind::Text,
                 flag: false,
                 required: true,
@@ -2428,15 +2427,14 @@ pub(super) const SPECS: &[Spec] = &[
         path: &["plugin", "update"],
         doc: "Replace an installed plugin from a reviewed source. Unattended native installs require --sha256.",
         usage: Some(
-            "vis-agent plugin update SOURCE --trust [--panel] [--allow-http] [--subdirectory PATH] [--revision SHA | --sha256 DIGEST] [--project | --global]",
+            "vis-agent plugin update SOURCE --trust [--allow-http] [--subdirectory PATH] [--revision SHA | --sha256 DIGEST] [--project | --global]",
         ),
         raw: false,
         run: Some(Run::Local(LocalCommand::Plugin(Plugin::Update))),
         args: &[
-            PANEL,
             Arg {
                 name: Name::Source,
-                doc: "Local .visplugin or direct HTTPS panel URL, directory, GitHub owner/repository[/folder] with --revision, HTTPS archive or native release link.",
+                doc: "Local file or direct HTTPS URL (format detected from content), directory, GitHub owner/repository[/folder] with --revision, or native release link.",
                 kind: Kind::Text,
                 flag: false,
                 required: true,

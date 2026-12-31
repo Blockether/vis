@@ -1,9 +1,34 @@
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { execFile } from 'node:child_process';
-import { createServer } from 'node:http';
-import { resolve } from 'node:path';
+import { readFile } from 'node:fs/promises';
+import { createServer, type ServerResponse } from 'node:http';
+import { extname, resolve, sep } from 'node:path';
 import { promisify } from 'node:util';
 import type { Plugin } from 'vite';
+
+const types: Record<string, string> = {
+  '.html': 'text/html', '.css': 'text/css', '.js': 'text/javascript', '.json': 'application/json',
+  '.md': 'text/markdown', '.svg': 'image/svg+xml', '.png': 'image/png', '.ico': 'image/x-icon',
+  '.webm': 'video/webm', '.wav': 'audio/wav', '.txt': 'text/plain',
+  '.jpg': 'image/jpeg', '.webp': 'image/webp', '.woff2': 'font/woff2',
+};
+
+// Serve the same rendered articles and search index as the public site.
+async function manual(root: string, path: string, response: ServerResponse) {
+  const dist = resolve(root, '../vis-docs/dist');
+  const file = resolve(dist, path.endsWith('/') ? path + 'index.html' : path);
+  const type = types[extname(file)];
+  if (!file.startsWith(dist + sep) || !type) {
+    response.writeHead(404).end();
+    return;
+  }
+  try {
+    const body = await readFile(file);
+    response.writeHead(200, { 'Content-Type': type, 'Cache-Control': 'no-store' }).end(body);
+  } catch {
+    response.writeHead(404).end('Missing manual page. Run npm --prefix apps/vis-docs run build.');
+  }
+}
 
 // Include SPA fallback requests when suppressing the web origin's gateway bootstrap.
 export const designRequest = new AsyncLocalStorage<boolean>();
@@ -39,7 +64,15 @@ export function designServer(): Plugin {
           });
           return;
         }
-        if (path === '/') request.url = '/design.html' + request.url!.slice(1);
+        if (path === '/docs') {
+          response.writeHead(302, { Location: '/docs/' + request.url!.slice(path.length) }).end();
+          return;
+        }
+        if (path?.startsWith('/docs/')) {
+          void manual(server.config.root, path.slice('/docs/'.length) || 'index.html', response);
+          return;
+        }
+        if (path === '/' || path === '/design/' || path === '/design') request.url = '/design.html' + request.url!.slice(path.length);
         else if (path === '/index.html' || path?.startsWith('/v1/')) {
           response.writeHead(404).end();
           return;

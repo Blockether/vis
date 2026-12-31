@@ -1,4 +1,4 @@
-import type { PluginNetworkRule } from 'vis-sdk-ts/contract';
+import type { PluginNetworkRule } from '../../apps/vis-companion/src/lib/wire.generated.ts';
 
 function endpoint(url: string) {
   if (url.length > 512 || !url.startsWith('https://')) return false;

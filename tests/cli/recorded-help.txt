@@ -719,20 +719,19 @@ DESCRIPTION
   List native and runtime plugins. Use --panel for gateway panels.
 
 FLAGS
-  --panel             Select gateway panels. Use for ambiguous panel URLs such as .json.
+  --panel             Select panels installed on the gateway.
 
 @@ plugin install
 USAGE
-  vis-agent plugin install SOURCE --trust [--panel] [--allow-http] [--save] [--subdirectory PATH] [--revision SHA | --sha256 DIGEST] [--project | --global]
+  vis-agent plugin install SOURCE --trust [--allow-http] [--save] [--subdirectory PATH] [--revision SHA | --sha256 DIGEST] [--project | --global]
 
 DESCRIPTION
   Install a panel, runtime or native plugin. Unattended native installs require --sha256.
 
 ARGUMENTS
-  <source>        Local .visplugin or direct HTTPS panel URL, directory, GitHub owner/repository[/folder] with --revision, HTTPS archive or native release link.
+  <source>        Local file or direct HTTPS URL (format detected from content), directory, GitHub owner/repository[/folder] with --revision, or native release link.
 
 FLAGS
-  --panel                      Select gateway panels. Use for ambiguous panel URLs such as .json.
   --trust                      Trust this package after reviewing its source.
   --allow-http                 Allow HTTP for a native release link. Use only on trusted local networks.
   --subdirectory SUBDIRECTORY  Project folder when the source names the repository only; defaults to its root.
@@ -753,7 +752,7 @@ ARGUMENTS
   <name>          Installed plugin name.
 
 FLAGS
-  --panel             Select gateway panels. Use for ambiguous panel URLs such as .json.
+  --panel             Select panels installed on the gateway.
   --project           Remove only the project installation.
   --global            Remove only the global installation (default).
 
@@ -774,16 +773,15 @@ FLAGS
 
 @@ plugin update
 USAGE
-  vis-agent plugin update SOURCE --trust [--panel] [--allow-http] [--subdirectory PATH] [--revision SHA | --sha256 DIGEST] [--project | --global]
+  vis-agent plugin update SOURCE --trust [--allow-http] [--subdirectory PATH] [--revision SHA | --sha256 DIGEST] [--project | --global]
 
 DESCRIPTION
   Replace an installed plugin from a reviewed source. Unattended native installs require --sha256.
 
 ARGUMENTS
-  <source>        Local .visplugin or direct HTTPS panel URL, directory, GitHub owner/repository[/folder] with --revision, HTTPS archive or native release link.
+  <source>        Local file or direct HTTPS URL (format detected from content), directory, GitHub owner/repository[/folder] with --revision, or native release link.
 
 FLAGS
-  --panel                      Select gateway panels. Use for ambiguous panel URLs such as .json.
   --trust                      Trust this package after reviewing its source.
   --allow-http                 Allow HTTP for a native release link. Use only on trusted local networks.
   --subdirectory SUBDIRECTORY  Project folder when the source names the repository only; defaults to its root.

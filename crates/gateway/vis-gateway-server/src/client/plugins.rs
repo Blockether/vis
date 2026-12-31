@@ -1,11 +1,11 @@
 //! Panel packages use the same owner API and digest checks as Companion.
 use super::{SLOW, attached, table, wire};
-use crate::{argument, plugin_download::Download};
-use hyper::{Method, Uri, http::uri::Scheme};
-use std::{
-    fs::File,
-    io::{self, Read},
+use crate::{
+    argument,
+    plugin_download::{self, PANEL_LIMIT},
 };
+use hyper::Method;
+use std::io;
 use vis_cli::{Arguments, Globals, Name, Output, Plugin};
 use vis_contract::extensions::{
     PluginCatalog, PluginCommand, PluginCommandOperation as Operation, PluginPackage,
@@ -13,82 +13,53 @@ use vis_contract::extensions::{
 };
 use vis_contract::package::Sha256;
 
-const LIMIT: usize = 16 * 1024 * 1024;
-
 pub(crate) fn command(globals: &Globals, op: Plugin, args: &Arguments) -> Option<Output> {
-    let source = args
-        .value(Name::Source)
-        .filter(|path| args.flag(Name::Panel) || (!args.flag(Name::Revision) && is_panel(path)));
-    if !args.flag(Name::Panel) && source.is_none() {
-        return None;
-    }
-    Some(execute(globals, op, args, source).unwrap_or_else(Output::user_error))
-}
-
-fn is_panel(source: &str) -> bool {
-    if !source.contains("://") {
-        return source.ends_with(".visplugin")
-            && !source.starts_with("github:")
-            && !source.starts_with("gitlab:");
-    }
-    let Ok(url) = source.parse::<Uri>() else {
-        return source.starts_with("https://") || source.ends_with(".visplugin");
+    let run = || -> io::Result<Output> {
+        if let Some(input) = args.value(Name::Source) {
+            let bytes = plugin_download::read_plugin(input, args, None)?.ok_or_else(|| {
+                argument("Install a native archive with vis-agent plugin install.")
+            })?;
+            return install_document(globals, op, args, &bytes);
+        }
+        check_scope(args)?;
+        execute(globals, op, args, None)
     };
-    if url.path().ends_with(".visplugin") {
-        return url.scheme_str() != Some("s3");
-    }
-    url.scheme() == Some(&Scheme::HTTPS)
-        && !url
-            .host()
-            .is_some_and(|host| host.eq_ignore_ascii_case("github.com"))
-        && ![".git", ".tar", ".zip", ".tgz", ".tar.gz", ".json"]
-            .iter()
-            .any(|ext| url.path().ends_with(ext))
-}
-
-fn download(source: &str) -> io::Result<Vec<u8>> {
-    let invalid = || argument("Use a direct HTTPS panel URL without credentials or a fragment.");
-    let url = source.parse::<Uri>().map_err(|_| invalid())?;
-    let authority = url.authority().ok_or_else(invalid)?;
-    if url.scheme() != Some(&Scheme::HTTPS)
-        || source.contains(['#', '\\'])
-        || authority.as_str().contains(['@', '%'])
-        || authority.host().is_empty()
-        || (authority.port_u16().is_none() && authority.as_str() != authority.host())
+    if args.flag(Name::Panel)
+        || !args.flag(Name::Revision)
+            && args
+                .value(Name::Source)
+                .is_some_and(plugin_download::direct_source)
     {
-        return Err(invalid());
+        return Some(run().unwrap_or_else(Output::user_error));
     }
-    let fetch = Download {
-        accept: "application/json, application/octet-stream",
-        limit: LIMIT,
-        unavailable: "Could not download the panel plugin over HTTPS.",
-        not_found: "The panel plugin was not found.",
-        too_large: "Plugin package exceeds 16 MiB.",
-    };
-    let http = vis_llm::native::NativeHttp::from_env()?;
-    tokio::runtime::Builder::new_current_thread()
-        .enable_all()
-        .build()?
-        .block_on(fetch.read(&http, source.to_owned()))
+    None
 }
 
-fn read_local(path: &str) -> io::Result<Vec<u8>> {
-    let file = File::open(path)?;
-    let meta = file.metadata()?;
-    let limit = u64::try_from(LIMIT).unwrap_or(u64::MAX);
-    if !meta.is_file() || meta.len() > limit {
-        return Err(argument("Choose a local .visplugin file up to 16 MiB."));
+/// Use the bytes already read by either CLI. Never fetch the URL a second time.
+pub fn install_document(
+    globals: &Globals,
+    op: Plugin,
+    args: &Arguments,
+    bytes: &[u8],
+) -> io::Result<Output> {
+    if !matches!(op, Plugin::Install | Plugin::Update) {
+        return Err(argument("Invalid panel command."));
     }
-    let mut buffer = Vec::new();
-    file.take(limit.saturating_add(1))
-        .read_to_end(&mut buffer)?;
-    if buffer.len() > LIMIT {
-        return Err(argument("Plugin package exceeds 16 MiB."));
+    let expected = plugin_download::review(args)?;
+    if plugin_download::is_ustar(bytes) {
+        if expected.is_none() {
+            return Err(argument("A runtime archive needs --sha256 DIGEST."));
+        }
+        return Ok(crate::plugin_command(globals, op, args, Some(bytes)));
     }
-    Ok(buffer)
+    check_scope(args)?;
+    execute(globals, op, args, Some(package(bytes, expected)?))
 }
 
 fn package(buffer: &[u8], expected: Option<Sha256>) -> io::Result<PluginPackage> {
+    if buffer.len() > PANEL_LIMIT {
+        return Err(argument("Plugin package exceeds 16 MiB."));
+    }
     if expected.is_some_and(|pin| pin.0 != vis_codec::etag::sha256(buffer)) {
         return Err(argument("The plugin does not match --sha256."));
     }
@@ -103,11 +74,7 @@ fn package(buffer: &[u8], expected: Option<Sha256>) -> io::Result<PluginPackage>
     Ok(package)
 }
 
-fn validate(
-    op: Plugin,
-    args: &Arguments,
-    source: Option<&str>,
-) -> io::Result<Option<PluginPackage>> {
+fn check_scope(args: &Arguments) -> io::Result<()> {
     if [
         Name::Project,
         Name::Global,
@@ -123,29 +90,7 @@ fn validate(
             "Panel plugins apply to the selected gateway. Omit runtime, archive and scope flags.",
         ));
     }
-    match (op, source) {
-        (Plugin::Install | Plugin::Update, Some(path)) => {
-            if !args.flag(Name::Trust) {
-                return Err(argument(
-                    "Review this plugin and pass --trust to vis-agent plugin install or update.",
-                ));
-            }
-            let expected = args
-                .value(Name::Sha256)
-                .map(str::parse)
-                .transpose()
-                .map_err(argument)?;
-            let bytes = if path.contains("://") || path.starts_with("//") || path.starts_with(r"\\")
-            {
-                download(path)?
-            } else {
-                read_local(path)?
-            };
-            package(&bytes, expected).map(Some)
-        }
-        (Plugin::List | Plugin::Remove, None) => Ok(None),
-        _ => Err(argument("Invalid panel command.")),
-    }
+    Ok(())
 }
 
 fn list(catalog: PluginCatalog) -> Output {
@@ -175,9 +120,8 @@ fn execute(
     globals: &Globals,
     op: Plugin,
     args: &Arguments,
-    source: Option<&str>,
+    package: Option<PluginPackage>,
 ) -> io::Result<Output> {
-    let package = validate(op, args, source)?;
     let endpoint = attached(globals, args)?;
     let catalog: PluginCatalog = endpoint.get("/v1/plugins")?;
     if op == Plugin::List {
@@ -238,6 +182,13 @@ mod tests {
         for op in [Plugin::Install, Plugin::Update] {
             for url in [
                 "https://example.invalid/demo.visplugin",
+                "https://example.invalid/demo.json?signature=secret",
+                "https://example.invalid/demo.zip?signature=secret",
+                "https://example.invalid/demo.tar",
+                "https://example.invalid/download.tar.gz",
+                "https://example.invalid/download.tgz",
+                "https://example.invalid/vis-extension-release.json",
+                "https://example.invalid/demo.git",
                 "https://example.invalid/demo.visplugin?signature=secret",
                 "https://example.invalid/download?item=secret",
                 "https://example.invalid/download",
@@ -254,27 +205,16 @@ mod tests {
     }
 
     #[test]
-    fn git_archives_and_indexes_stay_with_their_installers_unless_explicit() {
+    fn git_and_forge_releases_keep_their_resolvers() {
         for source in [
             "owner/tool",
-            "https://github.com/owner/tool",
-            "https://example.invalid/tool.git",
-            "https://example.invalid/tool.tar",
-            "https://example.invalid/tool.zip?token=secret",
-            "https://example.invalid/tool.tar.gz",
-            "https://example.invalid/tool.tgz",
-            "https://example.invalid/vis-extension-release.json",
-            "https://example.invalid/tool.json?key=secret",
             "s3://bucket/asset",
             "github:owner/tool",
             "gitlab:owner/tool",
         ] {
             let mut args = Arguments::default();
             args.give(Name::Source, Some(source.into()));
-            let install = |args: &Arguments| command(&Globals::default(), Plugin::Install, args);
-            assert!(install(&args).is_none(), "{source}");
-            args.give(Name::Panel, None);
-            assert!(install(&args).unwrap().stderr.contains("--trust"));
+            assert!(command(&Globals::default(), Plugin::Install, &args).is_none());
         }
         let mut args = Arguments::default();
         args.give(Name::Source, Some("owner/tool.visplugin".into()));
@@ -335,7 +275,12 @@ mod tests {
         assert!(install(&args).stderr.contains("--trust"));
         args.give(Name::Trust, None);
         args.give(Name::Project, None);
-        assert!(install(&args).stderr.contains("scope"));
+        assert!(
+            check_scope(&args)
+                .unwrap_err()
+                .to_string()
+                .contains("scope")
+        );
         assert!(command(&Globals::default(), Plugin::Install, &Arguments::default()).is_none());
     }
 }

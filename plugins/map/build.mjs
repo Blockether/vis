@@ -147,15 +147,11 @@ const catalog = {
 };
 
 const { values } = parseArgs({ options: {
-  out: { type: 'string' }, open: { type: 'boolean' }, stdout: { type: 'boolean' },
+  catalog: { type: 'boolean' }, out: { type: 'string' }, open: { type: 'boolean' }, stdout: { type: 'boolean' },
 } });
 if (values.stdout && (values.open || values.out !== undefined)) {
   throw new Error('Use --stdout without --open and --out.');
 }
-// The design server runs in development. Its child must bundle React's production JSX runtime.
-process.env.NODE_ENV = 'production';
-const { pluginView } = await import('../../apps/vis-companion/scripts/plugin-view.mjs');
-const bundle = await pluginView(resolve(root, src, 'design'), "import '@/index.css'; import '@/design/SdkMap';");
 // Update the public terminology only in prose. Keep paths, field names, enums
 // and inline protocol examples exactly as declared.
 function display(key, value) {
@@ -163,19 +159,31 @@ function display(key, value) {
   return value.replace(/`[^`]*`|\b(?:[Aa]n )?[Ee]xtensions?\b/g, word => word.startsWith('`') ? word
     : word.replace(/([Aa])n /, '$1 ').replace('Extension', 'Plugin').replace('extension', 'plugin'));
 }
-const page = read('plugins/map/index.html')
-  .replace('/* catalog */', () => JSON.stringify(catalog, display).replaceAll('<', '\\u003c'))
-  .replace('/* explorer */', () => bundle.replaceAll(/<\/script/gi, '<\\/script'));
-if (values.stdout) {
-  process.stdout.write(page);
+const catalogJson = JSON.stringify(catalog, display).replaceAll('<', '\\u003c');
+if (values.catalog) {
+  process.stdout.write(catalogJson);
 } else {
-  const target = resolve(values.out ?? resolve(root, 'plugins/node_modules/.cache/vis-sdk-map.html'));
-  if (!/\.html?$/i.test(target)) throw new Error('Choose an .html file for --out.');
-  mkdirSync(dirname(target), { recursive: true });
-  writeFileSync(target, page);
-  console.log(`SDK map · ${routes.length} routes · ${types.size} typed JSON calls · ${methods.length} methods\n${target}`);
-  if (values.open) {
-    const [command, ...args] = opener(target);
-    execFileSync(command, args, { stdio: 'inherit', shell: false });
+  // The design server runs in development. Its child must bundle React's production JSX runtime.
+  process.env.NODE_ENV = 'production';
+  const { pluginView } = await import('../../apps/vis-companion/scripts/plugin-view.mjs');
+  const bundle = await pluginView(resolve(root, src, 'design'), "import '@/index.css'; import '@/design/SdkMap';");
+  const licenses = ['hanken-grotesk', 'jetbrains-mono'].map(name =>
+    read('resources/vis-docs/assets/fonts/LICENSE-' + name + '.txt')).join('\n');
+  const page = read('plugins/map/index.html')
+    .replace('</head>', () => '<!--\n' + licenses + '\n-->\n</head>')
+    .replace('/* catalog */', () => catalogJson)
+    .replace('/* explorer */', () => bundle.replaceAll(/<\/script/gi, '<\\/script'));
+  if (values.stdout) {
+    process.stdout.write(page);
+  } else {
+    const target = resolve(values.out ?? resolve(root, 'plugins/node_modules/.cache/vis-sdk-map.html'));
+    if (!/\.html?$/i.test(target)) throw new Error('Choose an .html file for --out.');
+    mkdirSync(dirname(target), { recursive: true });
+    writeFileSync(target, page);
+    console.log(`Vis Plugin SDK · ${routes.length} routes · ${types.size} typed JSON calls · ${methods.length} methods\n${target}`);
+    if (values.open) {
+      const [command, ...args] = opener(target);
+      execFileSync(command, args, { stdio: 'inherit', shell: false });
+    }
   }
 }

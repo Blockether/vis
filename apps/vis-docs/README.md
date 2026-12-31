@@ -1,7 +1,16 @@
 # Vis docs
 
-Cloudflare serves the static Vis manual and Python SDK reference. The site needs no running gateway.
+Cloudflare serves Vis Docs, Vis Plugin SDK, Vis Design System and the generated Python reference. The site needs no running gateway.
 Open [the manual](https://vis.blockether.com/) or [the API reference](https://vis.blockether.com/python-sdk-api/).
+
+## Reference pages
+
+Install dependencies with `npm ci` in both `apps/vis-companion` and `apps/vis-docs`.
+Run `npm run build` in `apps/vis-docs`. The manual, `/sdk/` and `/design/` share Companion's
+`DesignLayout` and the manual fonts. Only the gallery loads the component examples.
+The SDK page reads the same catalog as the offline generator. The public gallery shows source and
+variables for demos that require frames, blob images or inline SVG styles. Use the local gallery for
+those live previews.
 
 ## Manual renderer
 
@@ -73,6 +82,7 @@ pdoc it uses a disposable uv environment with the pinned extra. [uv](https://doc
 Run from this directory.
 
 ```sh
+npm --prefix ../vis-companion ci
 npm ci
 npm test
 npm run dev

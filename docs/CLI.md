@@ -102,9 +102,15 @@ vis-agent plugin install https://example.org/notice.visplugin --trust
 vis-agent plugin update https://example.org/notice.visplugin --trust
 ```
 
-The URL can omit the file extension. Use `--panel` on install or update if the path matches
-another package type, as in `vis-agent plugin install https://example.org/notice.json --panel --trust`.
-List and remove take `--panel`. Omit project, global, save and Git flags for panels.
+The URL can omit the file extension. For `.json` files, install and update read the
+contents to distinguish a panel from a native release index.
+
+```bash
+vis-agent plugin install https://example.org/notice.json --trust
+vis-agent plugin update https://example.org/notice.json --trust
+```
+
+Use `--panel` only with `list` and `remove`. Omit project, global, save and Git flags for panels.
 Update requires the same ID. It clears network grants and keeps a disabled panel off.
 Removing a panel keeps its data.
 

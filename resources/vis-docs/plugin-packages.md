@@ -37,18 +37,24 @@ vis-agent plugin update https://example.org/notice.visplugin --trust
 To check the downloaded file, add `--sha256 DIGEST` to either command. Use the expected
 SHA-256 digest from a source you trust. A mismatch stops the operation.
 
-The URL can omit the file extension. When the path looks like another package type,
-such as a native release index ending in `.json`, add `--panel` to install or update.
-These are two alternative install commands.
+The URL can omit the file extension.
 
 ```bash
 vis-agent plugin install https://example.org/plugins/notice --trust
-vis-agent plugin install https://example.org/notice.json --panel --trust
+```
+
+For a `.json` file, Vis reads the contents to tell a panel from a native release
+index. Both install and update detect the panel.
+
+```bash
+vis-agent plugin install https://example.org/notice.json --trust
+vis-agent plugin update https://example.org/notice.json --trust
 ```
 
 ### Manage a panel
 
-A panel belongs to its gateway. Omit `--project`, `--global`, `--save`, and the Git flags.
+A panel belongs to its gateway. Use `--panel` only with `list` and `remove`.
+Omit `--project`, `--global`, `--save`, and the Git flags.
 The file supplies the plugin ID. Use that ID to remove it.
 
 | Task | How to do it |

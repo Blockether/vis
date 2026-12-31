@@ -9,7 +9,8 @@ use std::io::{Read, Write};
 use std::os::unix::fs::OpenOptionsExt;
 
 const BLOCK: usize = 512;
-const MAX_ARCHIVE: u64 = SOURCE_LIMIT.1 + (SOURCE_LIMIT.0 as u64 * 2 + 20) * BLOCK as u64;
+pub(crate) const MAX_ARCHIVE: u64 =
+    SOURCE_LIMIT.1 + (SOURCE_LIMIT.0 as u64 * 2 + 20) * BLOCK as u64;
 
 pub(super) struct Source<'a> {
     _scratch: Scratch,
@@ -38,32 +39,20 @@ impl<'a> Source<'a> {
         Self::unpack(text(&path)?.into(), folder, digest, &bytes)
     }
 
-    pub async fn download(
+    /// Reuse the reviewed bytes. A signed URL's query must not reach the receipt.
+    pub(super) fn received(
         input: &str,
         folder: Option<&'a str>,
+        user: &Path,
         digest: &'a str,
+        bytes: &[u8],
     ) -> io::Result<Self> {
-        let authority = input
-            .strip_prefix("https://")
-            .and_then(|url| url.split('/').next());
-        if authority.is_none_or(|a| a.is_empty() || a.contains(['@', '%']))
-            || input.contains(['?', '#', '\\'])
-        {
-            return Err(bad(
-                "Use an HTTPS archive URL without credentials, query or fragment.",
-            ));
-        }
-        let fetch = crate::plugin_download::Download {
-            accept: "application/x-tar",
-            limit: MAX_ARCHIVE as usize,
-            unavailable: "Could not download the plugin archive over HTTPS.",
-            not_found: "The plugin archive was not found.",
-            too_large: "Use an uncompressed ustar archive within the package limits.",
+        let location = if input.contains("://") {
+            input.split('?').next().unwrap_or(input).to_owned()
+        } else {
+            text(&expand(Path::new(input), user).canonical()?)?.to_owned()
         };
-        let bytes = fetch
-            .read(&vis_llm::native::NativeHttp::from_env()?, input.into())
-            .await?;
-        Self::unpack(input.into(), folder, digest, &bytes)
+        Self::unpack(location, folder, digest, bytes)
     }
 
     fn unpack(

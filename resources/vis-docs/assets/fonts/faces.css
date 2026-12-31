@@ -1,0 +1,12 @@
+@font-face {
+  font-family: 'Hanken Grotesk';
+  font-weight: 100 900;
+  font-display: swap;
+  src: url('./hanken-grotesk.woff2') format('woff2');
+}
+@font-face {
+  font-family: 'JetBrains Mono';
+  font-weight: 100 800;
+  font-display: swap;
+  src: url('./jetbrains-mono.woff2') format('woff2');
+}

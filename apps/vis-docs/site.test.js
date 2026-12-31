@@ -25,9 +25,10 @@ test('Getting Started links to real steps and keeps advanced guides reachable', 
   try {
     const nav = home.window.document.querySelector('.nav');
     expect([...nav.querySelectorAll(':scope > a')].map((a) => a.textContent)).toEqual([
-      'Overview', 'Installation', 'First session', 'Connect Companion', 'Plugins',
+      'Overview', 'Installation', 'First session', 'Connect Companion',
     ]);
-    expect(nav.querySelector('a[href="plugin-packages.html"]')?.textContent).toBe('Plugins');
+    expect(nav.querySelector(':scope > a[href="plugin-packages.html"]')).toBeNull();
+    expect(nav.querySelector('.nav-grp a[href="plugin-packages.html"]').textContent).toBe('Install plugins');
     for (const step of nav.querySelectorAll('[data-step]')) {
       const [page, id] = step.getAttribute('href').split('#');
       expect(page).toBe('quickstart.html');
@@ -41,6 +42,22 @@ test('Getting Started links to real steps and keeps advanced guides reachable', 
   }
 });
 
+test('the manual, plugin reference and gallery share the reference layout', () => {
+  for (const [file, section] of [['index.html', 'docs'], ['sdk/index.html', 'sdk'], ['design/index.html', 'design']]) {
+    const dom = new JSDOM(readFileSync('dist/' + file, 'utf8'));
+    const doc = dom.window.document;
+    try {
+      expect(doc.documentElement.dataset.reference, file).toBe(section);
+      const links = [...doc.querySelectorAll('[data-reference-links] a')];
+      expect(links.map(link => link.textContent)).toEqual(['Vis Docs', 'Vis Plugin SDK', 'Vis Design System']);
+      expect(doc.querySelector('script[type="module"][data-reference-entry]')?.src).toMatch(/reference\//);
+      expect(doc.querySelector('script:not([src]):not([type="application/ld+json"]):not([type="application/json"])')).toBeNull();
+      expect(doc.querySelector('link[data-reference-style]')?.href).toMatch(/reference\//);
+      if (section === 'sdk') expect(JSON.parse(doc.querySelector('#catalog').textContent).routes.length).toBeGreaterThan(100);
+    } finally { dom.window.close(); }
+  }
+});
+
 test('the plugin guide distinguishes gateway panels and pinned Git sources', () => {
   const guide = readFileSync('dist/plugin-packages.md', 'utf8');
   for (const command of [
@@ -49,7 +66,8 @@ test('the plugin guide distinguishes gateway panels and pinned Git sources', () 
     'vis-agent plugin install https://example.org/notice.visplugin --trust',
     'vis-agent plugin update https://example.org/notice.visplugin --trust',
     'vis-agent plugin install https://example.org/plugins/notice --trust',
-    'vis-agent plugin install https://example.org/notice.json --panel --trust',
+    'vis-agent plugin install https://example.org/notice.json --trust',
+    'vis-agent plugin update https://example.org/notice.json --trust',
     'vis-agent plugin list --panel',
     'vis-agent plugin remove notice --panel',
   ]) expect(guide).toContain(command);
@@ -362,6 +380,10 @@ test('Wrangler serves the home page, HTML paths and assets with production routi
       '/',
       '/index.html',
       '/quickstart.html',
+      '/sdk/',
+      '/design/',
+      '/assets/article.css',
+      '/assets/vis-icon.svg',
       '/assets/search.js',
       '/assets/search.json',
       '/assets/theme.css',
@@ -422,6 +444,8 @@ test('Wrangler serves the home page, HTML paths and assets with production routi
     const sdkIndex = '/python-sdk-api/blockether/vis.html';
     for (const method of ['GET', 'HEAD']) {
       for (const [path, target] of [
+        ['/sdk', '/sdk/'],
+        ['/design', '/design/'],
         ['/gateway', '/quickstart.html'],
         ['/gateway.html', '/quickstart.html'],
         ['/gateway.md', '/quickstart.md'],

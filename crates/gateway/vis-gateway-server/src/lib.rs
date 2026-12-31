@@ -636,10 +636,12 @@ pub mod runtime_store {
 ))]
 /// Native plugin operations used by the selected `vis-agent` engine.
 pub mod native_extension {
+    pub use crate::client::plugins::install_document;
     pub use crate::host::extensions::package::Change;
     pub use crate::host::extensions::package::native::{
         ArchiveReview, Review, inspect, inspect_directory, is_supported, publish, release_identity,
     };
+    pub use crate::plugin_download::{direct_source, read_plugin};
 }
 pub use vis_cli;
 
@@ -758,7 +760,7 @@ impl<F: FnMut(&std::path::Path, IdentityMode, KeyStore) -> io::Result<()>> vis_c
             LocalCommand::Projects(command) => client::projects_command(globals, command, &args),
             LocalCommand::ShellAttach => attach_shell(globals, &args),
             LocalCommand::Plugin(command) => client::plugins::command(globals, command, &args)
-                .unwrap_or_else(|| plugin_command(globals, command, &args)),
+                .unwrap_or_else(|| plugin_command(globals, command, &args, None)),
             // The launcher runs them before the engine.
             LocalCommand::Runtime(_) => vis_cli::Output::unimplemented(),
         }
@@ -814,11 +816,12 @@ fn plugin_command(
     globals: &vis_cli::Globals,
     command: vis_cli::Plugin,
     args: &vis_cli::Arguments,
+    archive: Option<&[u8]>,
 ) -> vis_cli::Output {
     match Options::new(globals, args)
         .and_then(|options| host::runtime::store_cleanup::hold(&options.home))
     {
-        Ok(_store) => host::extensions::command(globals, command, args),
+        Ok(_store) => host::extensions::command(globals, command, args, archive),
         Err(error) => vis_cli::Output::user_error(error),
     }
 }
@@ -834,6 +837,7 @@ fn plugin_command(
     _: &vis_cli::Globals,
     _: vis_cli::Plugin,
     _: &vis_cli::Arguments,
+    _: Option<&[u8]>,
 ) -> vis_cli::Output {
     vis_cli::Output::unimplemented()
 }

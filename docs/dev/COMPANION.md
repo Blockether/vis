@@ -99,9 +99,11 @@ Plugins link the checkout root as `vis-sdk-ts`. Import source by name with `vis-
 `vis-sdk-ts/lib/utils` or `vis-sdk-ts/hooks/<name>`. Import `vis-sdk-ts/styles.css` directly in the plugin view.
 See the [plugin guide](../../plugins/README.md) for setup. Run `npm test` in `plugins/`
 to rebuild the public example and test the SDK. Keep personal plugins in `~/.vis/plugins/<id>/`.
-The [SDK map](http://127.0.0.1:15274/sdk/#flows/overview) shares the gallery layout, navigation and appearance controls.
-SDK opens first. Edit the notice to compare session calls and a React panel dispatch. Search by language
-for shared calls from `vis_lang::CALLS`, or enter an SDK method. Switch to [HTTP](http://127.0.0.1:15274/sdk/#http/index)
+[Vis Docs](http://127.0.0.1:15274/docs/), [Vis Plugin SDK](http://127.0.0.1:15274/sdk/) and the design system share
+`DesignLayout`, the manual fonts and the appearance controls. Run `npm --prefix apps/vis-docs run build` from
+the repository root to refresh the manual and its full-text search index.
+Plugin API opens first. Edit the notice to compare session calls and a React panel dispatch. Search by language
+for shared calls from `vis_lang::CALLS`, or enter a plugin method. Switch to [HTTP](http://127.0.0.1:15274/sdk/#http/index)
 to search gateway routes and wire types separately. Both modes support browser history.
 Each refresh reads the contracts and generated bindings. With Companion dependencies installed, run
 `npm run sdk:map -- --open` at the repository root for an offline copy. Use `--out /tmp/vis-sdk.html` to choose a file.

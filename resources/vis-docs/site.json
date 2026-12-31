@@ -12,12 +12,6 @@
           "blurb": "Install Vis, try a first task, and connect the desktop app or the phone app to the same sessions.",
           "page": "quickstart",
           "title": "Quickstart"
-        },
-        {
-          "blurb": "Install a panel from a file, pin a GitHub plugin to a reviewed commit, or share a package with your team.",
-          "page": "plugin-packages",
-          "title": "Installing and sharing plugins",
-          "label": "Plugins"
         }
       ],
       "section": "Getting Started"
@@ -77,6 +71,12 @@
         {
           "group": "Run Vis",
           "pages": [
+            {
+              "blurb": "Install a panel from a file, pin a GitHub plugin to a reviewed commit, or share a package with your team.",
+              "page": "plugin-packages",
+              "title": "Installing and sharing plugins",
+              "label": "Install plugins"
+            },
             {
               "blurb": "Install or update Vis on Linux, macOS or Windows, verify the download, and roll back to an earlier build.",
               "page": "distributions",

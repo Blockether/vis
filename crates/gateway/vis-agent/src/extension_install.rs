@@ -5,7 +5,7 @@ mod tests;
 
 use crate::{
     archive,
-    package_fetch::{self, Asset, Format, MANIFEST_BYTES, MAX_ARCHIVE, Source, Stage},
+    package_fetch::{self, Asset, Direct, Format, MANIFEST_BYTES, MAX_ARCHIVE, Source, Stage},
     paths::user_home,
     ui::Ctx,
 };
@@ -28,6 +28,7 @@ enum Candidate {
     Directory(std::path::PathBuf),
     Release,
     Archive,
+    Direct,
 }
 
 /// What tells a release index and a package declaration apart.
@@ -54,6 +55,11 @@ fn is_there<'de, D: Deserializer<'de>>(from: D) -> Result<bool, D::Error> {
 }
 
 impl Kind {
+    fn is_release(bytes: &[u8]) -> bool {
+        let kind = Self::read(bytes);
+        kind.protocol && kind.packages
+    }
+
     /// JSON of another shape is of no kind.
     fn read(json: &[u8]) -> Self {
         let json = std::str::from_utf8(json).unwrap_or_default();
@@ -77,6 +83,12 @@ fn declares_native(path: &Path) -> bool {
 fn candidate(link: &str, home: Option<&Path>) -> Option<Candidate> {
     if link.starts_with("github:") || link.starts_with("gitlab:") || link.starts_with("s3://") {
         return Some(Candidate::Release);
+    }
+    if !link.starts_with("http://")
+        && !link.starts_with("file://")
+        && native_extension::direct_source(link)
+    {
+        return Some(Candidate::Direct);
     }
     let plain = link.split(['?', '#']).next().unwrap_or(link);
     let filename = plain.rsplit(['/', '\\']).next().unwrap_or(plain);
@@ -125,29 +137,39 @@ pub(crate) fn command(ctx: &Ctx, args: &[String]) -> Option<io::Result<()>> {
         Change::Install
     };
     // A Git commit always belongs to the runtime installer, even for a name ending in .zip.
-    if args.flag(Name::Panel) || args.flag(Name::Revision) {
+    if args.flag(Name::Revision) {
         return None;
     }
     let link = args.value(Name::Source)?;
     let home = globals.user_home.as_ref().map(std::path::PathBuf::from);
     let home = home.or_else(|| user_home(&ctx.env));
-    let candidate = candidate(link, home.as_deref())?;
     let expanded = link
         .strip_prefix("~/")
         .and_then(|tail| home.as_ref().map(|home| home.join(tail)));
     let link = expanded.as_deref().and_then(Path::to_str).unwrap_or(link);
+    let candidate = candidate(link, home.as_deref())?;
     let run = || -> io::Result<Option<()>> {
         let options = Options {
             hash: args.value(Name::Sha256),
             allow_http: args.flag(Name::AllowHttp),
         };
-        review_options(&args, options)?;
+        if !args.flag(Name::Trust) {
+            return Err(invalid(
+                "Review the plugin source and pass --trust to vis-agent plugin install or update.",
+            ));
+        }
         let target =
             Target::host().ok_or_else(|| invalid("Unsupported native plugin platform."))?;
         let stage = Stage::new(&ctx.layout.home)?;
-        let Some((package, insecure)) = stage_package(candidate, link, options, &stage.0, target)?
-        else {
-            return Ok(None);
+        let package = stage_package(candidate, link, &args, options, &stage.0, target)?;
+        let (package, insecure) = match package {
+            Staged::Gateway(bytes) => {
+                let output = native_extension::install_document(&globals, op, &args, &bytes)?;
+                print_result(ctx, &output)?;
+                return Ok(Some(()));
+            }
+            Staged::Native(package, insecure) => (*package, insecure),
+            Staged::Runtime => return Ok(None),
         };
         if insecure || package.executables.iter().any(|row| !row.jail) {
             review::summary(io::stderr(), &package, insecure)?;
@@ -163,26 +185,66 @@ pub(crate) fn command(ctx: &Ctx, args: &[String]) -> Option<io::Result<()>> {
     run().transpose()
 }
 
-/// Stage the package of a candidate. A directory is read in place and checked against `--sha256`.
+fn print_result(ctx: &Ctx, output: &vis_cli::Output) -> io::Result<()> {
+    if output.code != 0 {
+        return Err(io::Error::other(
+            output
+                .stderr
+                .trim_start_matches("vis-agent: ")
+                .trim_end()
+                .to_owned(),
+        ));
+    }
+    ctx.print(&output.stdout);
+    Ok(())
+}
+
+enum Staged {
+    Gateway(Vec<u8>),
+    Native(Box<Review>, bool),
+    Runtime,
+}
+
+/// A panel and an index can have the same URL. Require native approval only
+/// after identifying the index or archive, before fetching a selected asset.
 fn stage_package(
     candidate: Candidate,
     link: &str,
+    args: &vis_cli::Arguments,
     options: Options<'_>,
     stage: &Path,
     target: Target,
-) -> io::Result<Option<(Review, bool)>> {
-    match candidate {
-        Candidate::Directory(root) => {
-            let package =
-                native_extension::inspect_directory(&root, &stage.join("package"), target)?;
-            if options.hash.is_some_and(|hash| hash != package.tree_sha256) {
-                return Err(invalid("The native package tree SHA-256 does not match."));
+) -> io::Result<Staged> {
+    if matches!(candidate, Candidate::Direct) {
+        let initial = package_fetch::direct(link, args, &stage.join("source"))?;
+        let initial = match initial {
+            Direct::Document(bytes) => {
+                if !Kind::is_release(&bytes) {
+                    return Ok(Staged::Gateway(bytes));
+                }
+                Direct::Document(bytes)
             }
-            Ok(Some((package, false)))
-        }
-        Candidate::Release => prepare_candidate(link, options, stage, target, true),
-        Candidate::Archive => prepare_candidate(link, options, stage, target, false),
+            archive @ Direct::Archive(_) => archive,
+        };
+        review_options(args, options)?;
+        let source = Source::resolve(link, options.allow_http, ASSET)?;
+        let (review, insecure) = inspect_candidate(source, initial, options, stage, target, true)?
+            .ok_or_else(|| invalid("The archive does not declare a native plugin."))?;
+        return Ok(Staged::Native(Box::new(review), insecure));
     }
+    review_options(args, options)?;
+    if let Candidate::Directory(root) = candidate {
+        let package = native_extension::inspect_directory(&root, &stage.join("package"), target)?;
+        if options.hash.is_some_and(|hash| hash != package.tree_sha256) {
+            return Err(invalid("The native package tree SHA-256 does not match."));
+        }
+        return Ok(Staged::Native(Box::new(package), false));
+    }
+    let is_release = matches!(candidate, Candidate::Release);
+    prepare_candidate(link, options, stage, target, is_release).map(|review| match review {
+        Some((package, insecure)) => Staged::Native(Box::new(package), insecure),
+        None => Staged::Runtime,
+    })
 }
 
 fn review_options(args: &vis_cli::Arguments, options: Options<'_>) -> io::Result<()> {
@@ -258,7 +320,7 @@ fn prepare_candidate(
     target: Target,
     is_release: bool,
 ) -> io::Result<Option<(Review, bool)>> {
-    let source = Source::resolve(link, options.allow_http, ASSET)?;
+    let mut source = Source::resolve(link, options.allow_http, ASSET)?;
     let path = stage.join("source");
     let cap = if source.release.is_some() {
         MANIFEST_BYTES
@@ -267,38 +329,60 @@ fn prepare_candidate(
     };
     let (location, initial) =
         package_fetch::fetch(source.location, &path, options.allow_http, cap, true)?;
-    let mut insecure = location.insecure();
-    let (archive, receipt, manifest) = if initial.format.is_some() {
-        if !inspect_bare_archive(
-            &path,
-            stage,
-            &initial,
-            options.hash,
-            source.release.is_some(),
-        )? {
-            return Ok(None);
-        }
-        (path, initial, None)
+    source.location = location;
+    let initial = if initial.format.is_some() {
+        Direct::Archive(initial)
     } else {
-        if initial.size > MANIFEST_BYTES {
-            return Err(invalid("The native release manifest is too large."));
+        Direct::Document(fs::read(path)?)
+    };
+    inspect_candidate(source, initial, options, stage, target, is_release)
+}
+
+fn inspect_candidate(
+    source: Source,
+    initial: Direct,
+    options: Options<'_>,
+    stage: &Path,
+    target: Target,
+    is_release: bool,
+) -> io::Result<Option<(Review, bool)>> {
+    let path = stage.join("source");
+    let location = source.location;
+    let mut insecure = location.insecure();
+    let (archive, receipt, manifest) = match initial {
+        Direct::Archive(initial) => {
+            if !inspect_bare_archive(
+                &path,
+                stage,
+                &initial,
+                options.hash,
+                source.release.is_some(),
+            )? {
+                return Ok(None);
+            }
+            (path, initial, None)
         }
-        let Some(manifest) = read_index(&path, is_release)? else {
-            return Ok(None);
-        };
-        let selected = manifest.select(options, target)?;
-        let url = location.relative(&selected.url, options.allow_http)?;
-        insecure |= url.insecure();
-        let path = stage.join("archive");
-        let (final_url, archive) =
-            package_fetch::fetch(url, &path, options.allow_http, selected.size, false)?;
-        insecure |= final_url.insecure();
-        package_fetch::check_download(
-            &archive,
-            &selected.sha256,
-            Some((selected.size, selected.format)),
-        )?;
-        (path, archive, Some(manifest))
+        Direct::Document(bytes) => {
+            if u64::try_from(bytes.len()).unwrap_or(u64::MAX) > MANIFEST_BYTES {
+                return Err(invalid("The native release manifest is too large."));
+            }
+            let Some(manifest) = read_index(&bytes, is_release)? else {
+                return Ok(None);
+            };
+            let selected = manifest.select(options, target)?;
+            let url = location.relative(&selected.url, options.allow_http)?;
+            insecure |= url.insecure();
+            let path = stage.join("archive");
+            let (final_url, archive) =
+                package_fetch::fetch(url, &path, options.allow_http, selected.size, false)?;
+            insecure |= final_url.insecure();
+            package_fetch::check_download(
+                &archive,
+                &selected.sha256,
+                Some((selected.size, selected.format)),
+            )?;
+            (path, archive, Some(manifest))
+        }
     };
     let root = stage.join("package");
     if !root.exists() {
@@ -345,10 +429,9 @@ fn inspect_bare_archive(
     Ok(true)
 }
 
-fn read_index(path: &Path, is_release: bool) -> io::Result<Option<Manifest>> {
-    let json = fs::read(path)?;
+fn read_index(json: &[u8], is_release: bool) -> io::Result<Option<Manifest>> {
     if !is_release {
-        let kind = Kind::read(&json);
+        let kind = Kind::read(json);
         if !kind.packages || !kind.protocol {
             if kind.implementations.native {
                 return Err(invalid(
@@ -358,7 +441,7 @@ fn read_index(path: &Path, is_release: bool) -> io::Result<Option<Manifest>> {
             return Ok(None);
         }
     }
-    serde_json::from_slice(&json)
+    serde_json::from_slice(json)
         .map(Some)
         .map_err(|_| invalid("Invalid native release manifest; signature is not supported."))
 }

@@ -67,6 +67,10 @@ export function Example({ component, ...body }: Body & { component: string }) {
   return <Section id={role(component)} title={component} source={component} variables={componentRoles(component)} {...body} />;
 }
 
+// The static manual disallows executable frames, blob images and inline SVG
+// styles. Keep the script and variables available for these local previews.
+const localPreviews = new Set(['PluginFrame', 'Visualization', 'VisualizationComment', 'MermaidBlock', 'AttachmentFileActions']);
+
 /** One entry of the page: its live preview, its variables and its source. */
 export function Section({ id, title, source: name, summary, children, variables = [], variants }: Body & { id: string; title: string; source?: string }) {
   const [detail, setDetail] = useState<'Variables' | 'Script'>();
@@ -86,11 +90,12 @@ export function Section({ id, title, source: name, summary, children, variables 
       {name && action('Script')}
     </div>
   );
+  const local = document.documentElement.dataset.reference === 'design' && name && localPreviews.has(name);
   const preview = <>
     <div hidden={!!detail}>
       <div data-preview className={'@container/preview flex min-w-0 flex-wrap items-center gap-(--layout-lg) p-(--layout-lg)' +
         (variants ? ' min-h-40 justify-center' : '')}>
-        {children}
+        {local ? <p>Open the local design system for a live preview. The script and variables are available here.</p> : children}
       </div>
     </div>
     <div id={id + '-detail'} hidden={!detail} className="min-w-0 p-(--layout-lg)">

@@ -6,6 +6,7 @@ import { security } from './headers.js';
 import { JSDOM } from 'jsdom';
 import sharp from 'sharp';
 import { origin, metadataHead, sitemap } from './discovery.js';
+import { buildPortal } from './references.mjs';
 import { buildPythonApi } from './python-api.mjs';
 import { manualRedirects } from './manual-redirects.mjs';
 
@@ -63,6 +64,7 @@ execFileSync(
   { cwd: repoRoot, stdio: 'inherit' },
 );
 const { site, pages, aliases } = JSON.parse(await readFile(sourceFile, 'utf8'));
+const attachManual = await buildPortal(dist);
 for (const page of pages) {
   const file = new URL(page.slug + '.html', dist);
   const dom = new JSDOM(await readFile(file, 'utf8'));
@@ -79,6 +81,7 @@ for (const page of pages) {
       markdown: '/' + page.slug + '.md',
     }),
   );
+  attachManual(document);
   await writeFile(file, dom.serialize());
   dom.window.close();
   await writeFile(new URL(page.slug + '.md', dist), page.md);
@@ -120,6 +123,8 @@ await writeFile(
 const companionIcon = await readFile(
   new URL('../vis-companion/public/vis-logo.png', import.meta.url),
 );
+await writeFile(new URL('vis-logo.png', dist), companionIcon);
+await cp(new URL('../vis-companion/public/assets/vis-icon.svg', import.meta.url), new URL('assets/vis-icon.svg', dist));
 for (const size of [16, 32, 48, 180, 192, 512]) {
   await sharp(companionIcon)
     .resize(size, size, { fit: 'contain', background: '#00000000' })
@@ -197,6 +202,7 @@ await writeFile(
 await writeFile(
   new URL('_redirects', dist),
   '/ /index.html 200\n/gateway /quickstart.html 301\n/gateway.html /quickstart.html 301\n/gateway.md /quickstart.md 301\n' +
+    '/sdk /sdk/ 301\n/sdk/ /sdk/index.html 200\n/design /design/ 301\n/design/ /design/index.html 200\n' +
     '/queue-and-cancel /sessions.html 301\n/queue-and-cancel.html /sessions.html 301\n' +
     '/queue-and-cancel.md /sessions.md 301\n/exporting-sessions /sessions.html 301\n' +
     '/exporting-sessions.html /sessions.html 301\n/exporting-sessions.md /sessions.md 301\n' +

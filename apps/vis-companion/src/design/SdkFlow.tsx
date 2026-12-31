@@ -1,7 +1,8 @@
 import { useState } from 'react';
 import { Button } from '@/components/Button/Button';
 import { Input } from '@/components/Input/Input';
-import { commandId, commandRoute, exportId, heading, jump, overview, routeId, section, title } from './SdkCatalog';
+import { manualHref } from './reference';
+import { commandId, commandRoute, exportId, heading, jump, overview, readExample, readLabel, routeId, section, title, writeLabel } from './SdkCatalog';
 import type { Catalog, Operation } from './SdkCatalog';
 
 const commands: Record<Operation, [string, string, string]> = {
@@ -29,22 +30,24 @@ export function CommandView({ db, operation }: { db: Catalog; operation: Operati
     <p>The gateway owner sends a <code>PluginCommand</code> with <code>operation = "{operation}"</code>.</p>
     <section className={section}><h3 className="emphasis-heading">Input</h3><p>{fields}</p></section>
     <section className={section}><h3 className="emphasis-heading">Effect</h3><p>{result}</p></section>
-    {operation === 'install' && <Install />}
+    {operation === 'install' && <Install db={db} />}
     <div className="flex flex-wrap gap-x-(--layout-lg)">
-      <a className={jump} href={'#' + overview}>One plugin action</a>
+      <a className={jump} href={'#' + overview}>{writeLabel(db)}</a>
+      <a className={jump} href={'#' + readExample}>{readLabel(db)}</a>
       <a className={jump} href="#flows/network">Review permissions</a>
     </div>
   </>;
 }
 
-function Install() {
+function Install({ db }: { db: Catalog }) {
   const examples = [
     { source: 'Local file', command: 'vis-agent plugin install ./example.visplugin --trust' },
-    { source: 'HTTPS', command: 'vis-agent plugin install https://example.org/notice.visplugin --trust' },
+    { source: 'HTTPS', command: 'vis-agent plugin install https://example.org/notice.json --trust' },
   ];
   return <section className={section}>
     <h3 className={heading}>Install a trusted package</h3>
-    <p>Review the package first. Replace the example path or URL with the source you trust.</p>
+    <p>Review the package first. Replace the example path or URL with the source you trust.{' '}
+      <a className={jump} href={manualHref('plugin-packages.html')}>Installation guide</a></p>
     {examples.map(({ source, command }) => <div key={source}
       className="flex items-center justify-between gap-(--layout-md) border border-edge bg-code p-(--layout-md)">
       <code className="min-w-0">{command.split(' ').map(word =>
@@ -52,6 +55,15 @@ function Install() {
       <Button size="sm" label={'Copy install command · ' + source} copy={command} />
     </div>)}
     <p>Open the panel in an idle session. Turn on Agent and keep the session visible to allow tool calls.</p>
+    <h3 className="pt-(--layout-lg) emphasis-heading">Plugin guides</h3>
+    <div className="grid gap-x-(--layout-lg) sm:grid-cols-2 lg:grid-cols-3">
+      <a className={jump} href={manualHref('extending.html')}>Create a tool</a>
+      <a className={jump} href={manualHref('plugin-design.html')}>Design a plugin</a>
+      <a className={jump} href={manualHref('plugin-development.html')}>Use a {title(db.runtime)} project</a>
+      <a className={jump} href={manualHref('plugin-api.html')}>{title(db.runtime)} SDK reference</a>
+      <a className={jump} href={manualHref('plugin-packages.html') + '#install-a-native-plugin'}>Install a native plugin</a>
+      <a className={jump} href={manualHref('plugin-troubleshooting.html')}>Troubleshoot a plugin</a>
+    </div>
   </section>;
 }
 
@@ -75,7 +87,7 @@ export function Permissions({ db }: { db: Catalog }) {
       <p aria-live="polite" className="border-t border-edge p-(--layout-lg)">{steps[step][1]}</p>
     </section>
     <a className={jump} href={'#' + commandId('permissions')}>Set network permissions</a>
-    <Install />
+    <Install db={db} />
   </>;
 }
 
@@ -89,6 +101,32 @@ export function Binding({ language, context, code }: { language: string; context
   </div>;
 }
 
+export function ReadExample({ db }: { db: Catalog }) {
+  const { id } = db.example;
+  return <>
+    <h2 className={heading}>{readLabel(db)}</h2>
+    <p>Read the saved notice and its revision. The session asks the plugin for its current state.
+      Companion gives the panel the same values through its <code>state</code> prop.</p>
+    <dl className="divide-y divide-edge border border-edge bg-panel">
+      <Binding language={title(db.runtime)} context="Agent" code={`await ${id}.read()`} />
+      {db.pins.map(pin => <Binding key={pin.name} language={title(pin.name)}
+        context="Agent" code={`@(${id}/read)`} />)}
+      <Binding language="TypeScript" context="React panel" code="const { text, revision } = state;" />
+    </dl>
+    <section className={section}>
+      <h3 className={heading}>State after the first write</h3>
+      <code className="block border border-edge bg-code p-(--layout-md)">{JSON.stringify({ revision: 1, text: 'Ready' })}</code>
+      <p>The notice starts at revision 0. A read leaves the revision unchanged. In this example the worker returns the full state.
+        Other workers may return a summary to the agent.</p>
+      <div className="flex flex-wrap gap-x-(--layout-lg)">
+        <a className={jump} href={'#' + overview}>{writeLabel(db)}</a>
+        <a className={jump} href={'#' + commandId('read')}>Read a saved snapshot</a>
+        <a className={jump} href={'#' + commandId('worker')}>Run a session tool</a>
+      </div>
+    </section>
+  </>;
+}
+
 export function Overview({ db }: { db: Catalog }) {
   const [text, setText] = useState('Ready');
   const { id, kind, param, maxLength } = db.example;
@@ -96,8 +134,9 @@ export function Overview({ db }: { db: Catalog }) {
   const action = JSON.stringify({ kind, [param]: text });
   const api = db.exports.find(item => item.name === './plugin')!;
   return <>
-    <h2 className={heading}>One plugin action</h2>
-    <p>The Notice plugin declares <code>{id}.{kind}({param})</code> once. Change the text to compare all three calls. This preview runs locally.</p>
+    <h2 className={heading}>{writeLabel(db)}</h2>
+    <p>Replace the shared notice from an agent or a panel. Both use the same action from <code>contract.json</code>.
+      Edit the text to compare the calls locally.</p>
     <div className="border border-edge bg-panel">
       <label className="flex items-center gap-(--layout-md) border-b border-edge p-(--layout-md)">
         <span className="shrink-0 emphasis-heading">Notice text</span>
@@ -133,10 +172,10 @@ export function Overview({ db }: { db: Catalog }) {
       <div className="flex flex-wrap gap-x-(--layout-lg)">
         <CommandRoute db={db} />
         <a className={jump} href="#flows/network">Review permissions</a>
-        <a className={jump} href="#session/index">Session API</a>
-        <a className={jump} href="#flows/reference">Language support</a>
+        <a className={jump} href={'#' + readExample}>{readLabel(db)}</a>
+        <a className={jump} href="#session/index">Project tools</a>
       </div>
     </section>
-    <Install />
+    <Install db={db} />
   </>;
 }

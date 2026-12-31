@@ -81,6 +81,29 @@ pub(crate) fn fetch(
 ) -> io::Result<(Location, Download)> {
     let mut sink = Bounded::new(fs::File::create(path)?, cap, sniff);
     let location = location.fetch(allow_http, &mut sink)?;
+    Ok((location, finish(path, sink)?))
+}
+
+pub(crate) enum Direct {
+    Document(Vec<u8>),
+    Archive(Download),
+}
+
+/// Compressed archives may be large. Hash and stage them as they arrive.
+pub(crate) fn direct(
+    link: &str,
+    args: &vis_gateway_server::vis_cli::Arguments,
+    path: &Path,
+) -> io::Result<Direct> {
+    let mut sink = Bounded::new(fs::File::create(path)?, MAX_ARCHIVE, false);
+    let document = vis_gateway_server::native_extension::read_plugin(link, args, Some(&mut sink))?;
+    document.map_or_else(
+        || finish(path, sink).map(Direct::Archive),
+        |bytes| Ok(Direct::Document(bytes)),
+    )
+}
+
+fn finish(path: &Path, sink: Bounded<fs::File>) -> io::Result<Download> {
     sink.out.sync_all()?;
     let mut prefix = [0; 4];
     let len = usize::try_from(sink.size.min(4)).unwrap_or(4);
@@ -90,14 +113,11 @@ pub(crate) fn fetch(
     } else {
         None
     };
-    Ok((
-        location,
-        Download {
-            size: sink.size,
-            hash: hex(sink.hash.finish().as_ref()),
-            format,
-        },
-    ))
+    Ok(Download {
+        size: sink.size,
+        hash: hex(sink.hash.finish().as_ref()),
+        format,
+    })
 }
 
 fn archive_format(prefix: &[u8]) -> Option<Format> {

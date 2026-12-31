@@ -6,6 +6,8 @@ export const CLIP = 'data:video/webm;base64,GkXfo59ChoEBQveBAULygQRC84EIQoKEd2Vi
 // Three seconds of a soft tone: a WAV header, then one wave many times.
 export const TONE = 'data:audio/wav;base64,UklGRuRdAABXQVZFZm10IBAAAAABAAEAQB8AAEAfAAABAAgAZGF0YcBdAACA' + 'gIaLkJOVlpWTkIuGgHp1cG1ramttcHV6'.repeat(1000);
 
+export const HIGH_TONE = 'data:audio/wav;base64,UklGRuRdAABXQVZFZm10IBAAAAABAAEAQB8AAEAfAAABAAgAZGF0YcBdAACA' + 'gIuTlpOLgHVta211'.repeat(2000);
+
 export const PEAKS = Array.from({ length: 64 }, (_, at) => 12 + ((at * 37) % 71));
 
 export const PICTURE_SIZE = { width: 320, height: 200 };

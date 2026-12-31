@@ -1,0 +1,54 @@
+@import '../../../../resources/vis-docs/assets/fonts/faces.css';
+
+/* Use the manual faces for navigation and prose. Examples retain their own fonts. */
+[data-reference-layout] {
+  --reference-prose: 'Hanken Grotesk', sans-serif;
+  --reference-mono: 'JetBrains Mono', monospace;
+  font-family: var(--reference-mono);
+}
+[data-reference-layout="sdk"] :is(code, pre, kbd) {
+  font-family: var(--reference-mono);
+}
+[data-reference-layout="design"] [data-example] > p,
+[data-reference-layout="sdk"] main :is(p, li) {
+  font-family: var(--reference-prose);
+  font-size: var(--text-message);
+  line-height: var(--leading-message);
+}
+
+[data-reference-layout="docs"] .manual-content {
+  color-scheme: inherit;
+  --reference-leading: 1.6;
+  --bg: var(--color-ink);
+  --panel: var(--color-panel);
+  --bg-soft: var(--color-hover);
+  --fg: var(--color-fg);
+  --fg-soft: var(--color-fg);
+  --dim: var(--color-dialog-hint);
+  --line: var(--color-edge-strong);
+  --line-soft: var(--color-edge);
+  --primary: var(--color-accent);
+  --link-hover: var(--color-accent-ink);
+  --code-bg: var(--color-panel);
+  line-height: var(--reference-leading);
+}
+.manual-content .toc {
+  position: static;
+  padding: 0;
+}
+.manual-search .search {
+  position: relative;
+  display: block;
+}
+.manual-search input {
+  width: 100%;
+  min-height: var(--height-lg);
+  padding: var(--layout-sm) var(--layout-lg);
+  border-bottom: 1px solid var(--color-edge);
+  background: var(--color-ink);
+  color: var(--color-fg);
+}
+.manual-search .search-results {
+  max-height: 52dvh;
+  top: 100%;
+}

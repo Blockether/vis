@@ -3,7 +3,7 @@ import { resolve } from 'node:path';
 import { constants, deflateRawSync } from 'node:zlib';
 import tailwindcss from '@tailwindcss/vite';
 import react from '@vitejs/plugin-react';
-import { defineConfig, type IndexHtmlTransformContext, type Plugin, type PreviewServer, type ViteDevServer } from 'vite';
+import { defineConfig, searchForWorkspaceRoot, type IndexHtmlTransformContext, type Plugin, type PreviewServer, type ViteDevServer } from 'vite';
 import { componentCheck } from './scripts/component-lint.ts';
 import { designRequest, designServer } from './scripts/design-server';
 import pkg from './package.json' with { type: 'json' };
@@ -283,6 +283,8 @@ export default defineConfig(async ({ command, mode }) => {
       // on loopback; a deliberate CLI --host may still override it.
       host: '127.0.0.1',
       port: 5273,
+      // The reference layout reads these two public fonts from the manual.
+      fs: { allow: [searchForWorkspaceRoot(import.meta.dirname), resolve(import.meta.dirname, '../../resources/vis-docs/assets/fonts')] },
       // The first transform of the app takes about a second, so the server does it at start.
       // The session screen loads after the list, and the first click must not wait for it.
       warmup: { clientFiles: ['./src/main.tsx', './src/scenes/Session/SessionScreen.tsx'] },

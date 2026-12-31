@@ -542,8 +542,8 @@ fn one_plugin_command_for_gateway_panels_and_reviewed_sources() {
         "plugin install ./notice.visplugin --trust",
         "plugin install https://example.invalid/notice.visplugin?key=a%2Fb --trust",
         "plugin update https://example.invalid/download --trust --sha256 abc",
-        "plugin install https://example.invalid/notice.json --panel --trust",
-        "plugin update https://example.invalid/notice.json --panel --trust",
+        "plugin install https://example.invalid/notice.json --trust",
+        "plugin update https://example.invalid/notice.json?sig=secret --trust",
         "plugin list --panel",
         "plugin remove notice --panel",
         "plugin install example/repo --revision abc --trust",
@@ -558,6 +558,8 @@ fn one_plugin_command_for_gateway_panels_and_reviewed_sources() {
         "plugin requests",
         "plugin approve example/repo",
         "plugin versions example/repo",
+        "plugin install https://example.invalid/notice.json --panel --trust",
+        "plugin update https://example.invalid/notice.json --panel --trust",
         "plugin install example/repo --version 1.0.0",
     ] {
         let (_, cmd) = vis_cli::parse(line.split_whitespace().map(str::to_owned));

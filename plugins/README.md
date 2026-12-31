@@ -12,10 +12,10 @@ change the same state.
 
 ## Explore the SDK
 
-Open the [SDK map](http://127.0.0.1:15274/sdk/) on the dev machine.
+Open [Vis Plugin SDK](http://127.0.0.1:15274/sdk/) on the dev machine.
 Refresh to read the current contracts, bindings and package exports.
 Follow an action through the session worker, server and permission check.
-Select a route to see its input, result and client methods.
+Switch from Plugin API to HTTP to inspect routes, wire types and client methods.
 
 Run `npm run sdk:map -- --open` at the repository root for an offline copy.
 Use `npm run sdk:map -- --out /tmp/vis-sdk.html` to choose a file.
@@ -83,7 +83,15 @@ checks the installed digest before updating. Use `vis-agent plugin remove notice
 to remove the package and keep its state. For a tool package or native release,
 see [Install a plugin](../resources/vis-docs/plugin-packages.md).
 
-You can also install the same package in Companion.
+You can also use a direct public HTTPS URL. For a `.json` file, install and update
+recognize a panel by its contents. Use `--panel` only with `list` and `remove`.
+
+```sh
+vis-agent plugin install https://example.org/notice.json --trust
+vis-agent plugin update https://example.org/notice.json --trust
+```
+
+To install the same package in Companion, follow these steps.
 
 1. Save a package such as [kanban.visplugin](kanban/kanban.visplugin) on a phone or desktop.
 2. As the gateway owner, choose **Settings → Plugins → Install from file**

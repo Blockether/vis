@@ -1,6 +1,7 @@
 //! Install explicitly reviewed plugin packages with the runtime's confined package tool.
 
 mod archive;
+pub(crate) use archive::MAX_ARCHIVE;
 pub(super) mod gateway_call;
 mod git;
 pub(in crate::host) mod manifest;
@@ -64,7 +65,12 @@ use vis_tools::jail::{Jail, Launcher};
 use vis_tools::native::{Jail, WorkerLauncher as Launcher};
 use vis_tools::worker::host::{CommandPaths, Package, PackageToolCommand};
 
-pub(crate) fn command(globals: &Globals, op: Plugin, args: &Arguments) -> Output {
+pub(crate) fn command(
+    globals: &Globals,
+    op: Plugin,
+    args: &Arguments,
+    downloaded: Option<&[u8]>,
+) -> Output {
     let mut sync_output = None;
     let mut run = || -> io::Result<String> {
         if args.flag(Name::Project) && args.flag(Name::Global) {
@@ -209,11 +215,9 @@ pub(crate) fn command(globals: &Globals, op: Plugin, args: &Arguments) -> Output
                     "Use a lowercase SHA-256 archive digest without --revision.",
                 ));
             }
-            let archive = if source_arg.contains("://") {
-                cli_wait(
-                    &rt,
-                    archive::Source::download(source_arg, subdirectory, digest),
-                )?
+
+            let archive = if let Some(bytes) = downloaded {
+                archive::Source::received(source_arg, subdirectory, &user, digest, bytes)?
             } else {
                 archive::Source::open(source_arg, subdirectory, &user, digest)?
             };

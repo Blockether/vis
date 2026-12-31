@@ -467,18 +467,21 @@ try {
   assert(sdk?.ok(), 'Open the SDK map on the design origin');
   assert(!(await sdk.text()).includes('CapacitorStorage.'), 'The SDK map must not seed gateway storage');
   assert.equal(await map.locator('#catalog').count(), 1, 'Expected the SDK catalog');
-  await map.getByRole('heading', { name: 'One plugin action' }).waitFor();
-  assert.doesNotMatch(await map.locator('main').innerText(), /kanban|contract draft|session tools/i);
+  await map.getByRole('heading', { name: 'Vis Plugin SDK' }).waitFor();
+  await map.getByRole('radio', { name: 'Plugin API', checked: true }).waitFor();
+  await map.getByRole('heading', { name: 'notice.set(text)' }).waitFor();
+  assert.equal(await map.getByRole('link', { name: 'Installation guide' }).getAttribute('href'), '/docs/plugin-packages.html');
+  assert.doesNotMatch(await map.locator('main').innerText(), /kanban|contract draft|session tools|language support|--panel/i);
   await map.getByRole('button', { name: /^Mode:/ }).click();
   await map.getByRole('link', { name: /Review permissions/ }).click();
   await map.waitForURL('**#flows/network');
   await map.getByRole('button', { name: /Match action/ }).waitFor();
   await map.setViewportSize({ width: 390, height: 844 });
-  await map.getByRole('button', { name: 'SDK navigation' }).click();
+  await map.getByRole('button', { name: 'Plugin API navigation' }).click();
   // The sticky mode selector must stay below the mobile search overlay.
   await map.getByRole('searchbox', { name: 'Find an API' }).click();
-  assert.doesNotMatch(await map.locator('nav').innerText(), /\/v1\/|:view-id/);
-  await map.getByRole('button', { name: 'SDK navigation' }).click();
+  assert.doesNotMatch(await map.locator('nav').innerText(), /\/v1\/|:view-id|SDK methods|Language support/i);
+  await map.getByRole('button', { name: 'Plugin API navigation' }).click();
   await map.getByRole('radio', { name: 'HTTP' }).click();
   await map.waitForURL('**#http/index');
   await map.goBack();
@@ -496,6 +499,9 @@ try {
       assert(!(await response.text()).includes('CapacitorStorage.'), 'The catalogue must not seed gateway storage');
       await page.waitForSelector('body[data-design-ready]');
       await page.evaluate(() => document.fonts.ready);
+      for (const face of ['Hanken Grotesk', 'JetBrains Mono']) {
+        assert(await page.evaluate(async family => (await document.fonts.load('14px "' + family + '"')).length > 0, face), face);
+      }
       assert.equal(await page.locator('vite-error-overlay').count(), 0, 'Vite reported a build error');
       assert.equal(new URL(page.url()).searchParams.get('theme'), theme, 'Choose a Settings theme preference');
       if (!(await page.locator('header').first().getByRole('button', { name: 'Mode: Auto' }).count())) {

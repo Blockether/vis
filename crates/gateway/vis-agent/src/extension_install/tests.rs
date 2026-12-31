@@ -227,9 +227,7 @@ fn detects_native_release_links_and_local_declarations() {
         "github:owner/project@v1.0.0",
         "gitlab:group/project",
         "s3://packages/a/index.json",
-        "https://example.test/x/vis-extension-release.json?token=redacted",
         "http://127.0.0.1/vis-extension-release.json",
-        "./vis-extension-release.json",
         "file:///tmp/vis-extension-release.json",
     ] {
         assert!(
@@ -258,7 +256,16 @@ fn detects_native_release_links_and_local_declarations() {
             matches!(candidate(link, None), Some(Candidate::Directory(path)) if path == source)
         );
     }
-    assert!(candidate("https://github.com/owner/project", None).is_none());
+    for source in [
+        "https://example.test/x/vis-extension-release.json?token=redacted",
+        "./vis-extension-release.json",
+        "https://example.test/tool.json?token=redacted",
+        "https://example.test/tool",
+        "https://example.test/release.zip",
+        "https://example.test/notice.visplugin",
+    ] {
+        assert!(matches!(candidate(source, None), Some(Candidate::Direct)));
+    }
 }
 
 #[test]
@@ -273,7 +280,7 @@ fn native_archive_detection_checks_its_declaration() {
     fs::create_dir(&probe).unwrap();
     assert!(matches!(
         candidate(path.to_str().unwrap(), None),
-        Some(Candidate::Archive)
+        Some(Candidate::Direct)
     ));
     let review = prepare_candidate(
         path.to_str().unwrap(),
@@ -359,9 +366,7 @@ fn only_an_explicit_native_release_selects_a_release_archive() {
         assert_eq!(kind.packages && kind.protocol, is_index, "{json}");
         assert_eq!(kind.implementations.native, is_native, "{json}");
     }
-    for source in ["example/greet", "https://github.com/example/greet"] {
-        assert!(candidate(source, None).is_none());
-    }
+    assert!(candidate("example/greet", None).is_none());
     let options = Options {
         hash: None,
         allow_http: false,
@@ -374,4 +379,55 @@ fn only_an_explicit_native_release_selects_a_release_archive() {
         (review.name.as_str(), review.version.as_str()),
         ("greet", "1.0.0")
     );
+}
+
+#[test]
+fn direct_plugin_bytes_choose_the_installer_before_native_review() {
+    let source = Stage::new(&std::env::temp_dir()).unwrap();
+    let target = Target::host().unwrap();
+    let stage = Stage::new(&source.0).unwrap();
+    let path = source.0.join("payload.json");
+    let link = path.to_str().unwrap();
+    let mut args = vis_cli::Arguments::default();
+    args.give(Name::Trust, None);
+    let load = |hash| {
+        stage_package(
+            Candidate::Direct,
+            link,
+            &args,
+            Options {
+                hash,
+                allow_http: false,
+            },
+            &stage.0,
+            target,
+        )
+    };
+    let document = b"{\"manifest\":{},\"backend\":\"code\",\"web\":\"document\"}";
+    fs::write(&path, document).unwrap();
+    assert!(matches!(load(None).unwrap(), Staged::Gateway(bytes) if bytes==document));
+    let zip = archive("");
+    fs::write(source.0.join("greet.zip"), &zip).unwrap();
+    fs::write(&path, manifest(target, &zip).to_string()).unwrap();
+    let hash = package_fetch::hex(ring::digest::digest(&ring::digest::SHA256, &zip).as_ref());
+    assert!(
+        matches!(load(Some(&hash)).unwrap(), Staged::Native(package, false) if package.name=="greet")
+    );
+}
+
+#[test]
+fn compressed_plugin_without_a_pin_stops_before_staging_any_bytes() {
+    let source = Stage::new(&std::env::temp_dir()).unwrap();
+    let input = source.0.join("download.json");
+    let staged = source.0.join("archive");
+    let mut args = vis_cli::Arguments::default();
+    args.give(Name::Trust, None);
+    for signature in [b"PK\x03\x04", b"\x1f\x8b\x08\x00"] {
+        fs::write(&input, signature).unwrap();
+        let error = package_fetch::direct(input.to_str().unwrap(), &args, &staged)
+            .err()
+            .expect("an unpinned native archive must stop at the signature");
+        assert!(error.to_string().contains("--sha256"));
+        assert_eq!(fs::metadata(&staged).unwrap().len(), 0);
+    }
 }

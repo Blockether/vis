@@ -1,5 +1,5 @@
 import type { ReactNode } from 'react';
-import { commandId, exportId, heading, jump, methodId, overview, routeId, scopeLabel, section, title } from './SdkCatalog';
+import { commandId, exportId, heading, jump, methodId, overview, routeId, scopeLabel, section, title, writeLabel } from './SdkCatalog';
 import type { Catalog, Method, PackageExport, Route } from './SdkCatalog';
 
 function Rows({ items }: { items: [string, ReactNode][] }) {
@@ -56,7 +56,7 @@ export function RouteView({ db, item }: { db: Catalog; item: Route }) {
       </div>
     </section>}
     {!!methods.length && <section>
-      <h3 className={heading}>SDK bindings</h3>
+      <h3 className={heading}>Plugin API</h3>
       {methods.map(method => <div key={method.id}>
         <a className={jump} href={'#' + methodId(method.id)}>{method.id}</a>
         {method.route === item.id && !!method.mapping.length &&
@@ -77,8 +77,8 @@ export function RouteView({ db, item }: { db: Catalog; item: Route }) {
 
 export function MethodView({ db, item }: { db: Catalog; item: Method }) {
   return <>
-    <p className="text-dialog-hint">{title(db.runtime)} / {scopeLabel(item)} / {item.kind}</p>
     <h2 className={heading}>{item.id}</h2>
+    <p>The {title(db.runtime)} binding exposes this {item.kind} in the <code>{scopeLabel(item)}</code> context.</p>
     <Rows items={[
       ['Parameters', item.params.join(', ') || 'None'],
       ['Plugin access', item.denied ? 'Denied by host_denied' : item.host_mode ?? 'No host mode declared'],
@@ -114,7 +114,7 @@ export function ExportView({ db, item }: { db: Catalog; item: PackageExport }) {
     <Rows items={[[item.id, item.path]]} />
     <h3 className={heading}>Related calls</h3>
     <div className="flex flex-wrap gap-x-(--layout-lg)">
-      <a className={jump} href={'#' + overview}>One plugin action</a>
+      <a className={jump} href={'#' + overview}>{writeLabel(db)}</a>
       {item.name !== '.' && <a className={jump} href={'#' + exportId(db.exports[0].id)}>Host client</a>}
     </div>
   </>;

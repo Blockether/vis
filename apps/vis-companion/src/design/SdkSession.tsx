@@ -5,7 +5,7 @@ import { Fields } from './SdkReference';
 export function SessionIndex({ db }: { db: Catalog }) {
   const languages = [title(db.runtime), ...db.pins.map(pin => title(pin.name))].join(' and ');
   return <>
-    <h2 className={heading}>Session API</h2>
+    <h2 className={heading}>Shared project tools</h2>
     <p>{languages} sessions can call the same project tools. Each example targets a TypeScript project through the <code>{db.session.alias}</code> tools.</p>
     <div className="divide-y divide-edge border-y border-edge">
       {db.session.calls.map(call => <div key={call.name} className="flex flex-wrap items-baseline gap-x-(--layout-sm)">
@@ -25,7 +25,7 @@ export function SessionView({ db, call }: { db: Catalog; call: SessionCall }) {
   const args = call.name === 'format' ? ['dry=True, ', ':dry true ']
     : call.name === 'repl_eval' ? ['code="1 + 1", ', ':code "1 + 1" '] : ['', ''];
   return <>
-    <a className={jump} href="#session/index">Session API</a>
+    <a className={jump} href="#session/index">Project tools</a>
     <h2 className={heading}>{call.name}</h2>
     <p>TypeScript is the project being worked on. Both sessions call <code>{tool}</code> tools on that project. A plugin panel has no direct access to them.</p>
     <dl className="divide-y divide-edge border border-edge bg-panel">

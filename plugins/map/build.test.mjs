@@ -84,19 +84,41 @@ it('shows one shared panel action with real bindings and a local install command
     const page = within(window.document.body);
     const field = await page.findByLabelText('Notice text');
     expect(page.getByLabelText('Find an API')).toBeDefined();
-    expect(page.getByLabelText('SDK navigation')).toBeDefined();
+    expect(page.getByLabelText('Plugin API navigation')).toBeDefined();
+    expect(page.getByRole('heading', { name: 'Vis Plugin SDK' })).toBeDefined();
+    expect(page.getByRole('radio', { name: 'Plugin API', checked: true })).toBeDefined();
     expect(page.getByLabelText('Theme')).toBeDefined();
     expect(window.document.getElementById('root').textContent).not.toMatch(/kanban|contract draft/i);
     const root = window.document.getElementById('root');
     expect(root.textContent).toContain('vis-agent plugin install ./example.visplugin --trust');
-    expect(root.textContent).toContain('vis-agent plugin install https://example.org/notice.visplugin --trust');
-    expect(root.textContent).not.toMatch(/\/v1\/|:view-id/);
+    expect(root.textContent).toContain('vis-agent plugin install https://example.org/notice.json --trust');
+    expect(root.textContent).not.toMatch(/\/v1\/|:view-id|--panel|SDK methods|Language support/i);
+    expect(page.getByRole('link', { name: 'Installation guide' }).href).toBe('https://vis.blockether.com/plugin-packages.html');
+    const guides = [...window.document.querySelectorAll('article a')].filter(a => a.href.startsWith('https:')).map(a => a.href);
+    for (const page of ['extending', 'plugin-design', 'plugin-development', 'plugin-api', 'plugin-troubleshooting']) {
+      expect(guides).toContain(`https://vis.blockether.com/${page}.html`);
+    }
+    const nav = within(window.document.querySelector('nav'));
+    for (const topic of ['Attachment', 'View', 'Session']) {
+      expect(nav.getByRole('heading', { name: topic })).toBeDefined();
+    }
+    for (const item of map.methods) {
+      const link = window.document.querySelector(`nav a[href="#methods/${encodeURIComponent(item.id)}"]`);
+      expect(link?.textContent).toBe(item.id);
+    }
     fireEvent.input(field, { target: { value: 'Ship "now"' } });
     const value = JSON.stringify('Ship "now"');
     await page.findByText(`await notice.set(text=${value})`);
     expect(page.getByText(`@(notice/set ${value})`)).toBeDefined();
     expect(page.getByText(`await dispatch({ kind: "set", text: ${value} })`)).toBeDefined();
     expect(page.getByText(JSON.stringify({ kind: 'set', text: 'Ship "now"' }))).toBeDefined();
+    fireEvent.click(nav.getByText('notice.read()'));
+    expect(await page.findByText('await notice.read()')).toBeDefined();
+    expect(page.getByText('@(notice/read)')).toBeDefined();
+    expect(page.getByText('const { text, revision } = state;')).toBeDefined();
+    expect(root.textContent).not.toContain('dispatch(');
+    fireEvent.click(nav.getByText('notice.set(text)'));
+    await page.findByLabelText('Notice text');
     fireEvent.click(page.getByText('Review permissions'));
     fireEvent.click(await page.findByText('Match action'));
     expect(await page.findByText(/without approval/)).toBeDefined();
@@ -105,7 +127,7 @@ it('shows one shared panel action with real bindings and a local install command
       fireEvent.input(filter, { target: { value: language } });
       await page.findByText('Shared calls');
       expect([...window.document.querySelectorAll('nav a')].map(a => a.textContent))
-        .toEqual(['One plugin action', 'Language support', 'Shared calls', ...map.session.calls.map(call => call.name)]);
+        .toEqual(['notice.set(text)', 'notice.read()', 'Shared calls', ...map.session.calls.map(call => call.name)]);
     }
     fireEvent.click(page.getByText('check'));
     expect(await page.findByText('await js.check(cwd=".")')).toBeDefined();
@@ -125,7 +147,7 @@ it('shows one shared panel action with real bindings and a local install command
     fireEvent.click(await page.findByText(route.id));
     expect(await page.findByText('Plugin access')).toBeDefined();
     expect(page.getByText(route.extension)).toBeDefined();
-    fireEvent.click(page.getByText('SDK'));
+    fireEvent.click(page.getByRole('radio', { name: 'Plugin API' }));
     await page.findByLabelText('Notice text');
     expect(root.textContent).not.toMatch(/\/v1\/|:view-id/);
     window.history.back();

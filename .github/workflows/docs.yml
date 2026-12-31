@@ -5,9 +5,13 @@ on:
     branches: [main]
     paths:
       - 'apps/vis-docs/**'
-      - 'apps/vis-companion/index.html'
-      - 'apps/vis-companion/public/vis-logo.png'
-      - 'apps/vis-companion/scripts/version.mjs'
+      - 'apps/vis-companion/**'
+      - 'plugins/map/**'
+      - 'plugins/PANEL.md'
+      - 'package.json'
+      - 'crates/sdk/vis-lang/src/lib.rs'
+      - 'crates/lang/vis-lang-javascript/declaration.json'
+      - 'contract/engine/resources/META-INF/vis/distribution.json'
       - 'logo.png'
       - 'README.md'
       - 'scripts/cloudflare-https*.mjs'
@@ -55,9 +59,11 @@ jobs:
       - uses: Swatinem/rust-cache@v2
       - uses: actions/setup-node@v6
         with:
-          node-version: '22.24.0'
+          node-version: '24.24.0'
           cache: npm
-          cache-dependency-path: apps/vis-docs/package-lock.json
+          cache-dependency-path: |
+            apps/vis-docs/package-lock.json
+            apps/vis-companion/package-lock.json
       - uses: actions/setup-python@v6
         with:
           python-version: '3.13'
@@ -67,6 +73,8 @@ jobs:
             crates/gateway/vis-python-runtime/sdk/pyproject.toml
       - run: python -m pip install "$(tools/sdk-source)[docs]"
         working-directory: .
+      - run: npm ci
+        working-directory: apps/vis-companion
       - run: npm ci
       # The tests build the site first.
       - run: npm test
