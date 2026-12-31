@@ -44,7 +44,6 @@ import {
   isInputViewEvent,
   originLabel,
   toggleHumanInputOption,
-  HUMAN_INPUT_CHOICE_MARKS,
   HUMAN_INPUT_SELECT_FOLD_AT,
   type HumanInputField,
   type HumanInputForm,
@@ -603,13 +602,6 @@ function ChoiceField({
               key={option.value}
               checked={on}
               disabled={disabled}
-              role="radio"
-              aria-checked={on}
-              mark={
-                on
-                  ? HUMAN_INPUT_CHOICE_MARKS.exclusiveOn
-                  : HUMAN_INPUT_CHOICE_MARKS.exclusiveOff
-              }
               onClick={() => onChange(field.id, option.value)}
             >
               {option.label}

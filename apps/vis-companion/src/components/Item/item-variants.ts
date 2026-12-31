@@ -21,23 +21,15 @@ export const itemVariants = cva(
   },
 );
 
-// ChoiceRow keeps its row, card and bare variants.
 export const itemChoiceVariants = cva(
-  'relative flex min-h-(--layout-choice-height) min-w-0 items-center gap-(--layout-gap) border text-left face-app type-ui transition-colors focus-visible:z-[2] focus-visible:border-accent-edge focus-visible:outline-none focus-visible:ring-(length:--focus-thin-width) focus-visible:ring-accent-edge disabled:text-muted motion-reduce:transition-none mouse:min-h-(--layout-choice-height)',
+  'relative flex min-h-(--layout-choice-height) min-w-0 items-center gap-(--layout-gap) border text-left face-app type-ui transition-colors focus-visible:z-[2] focus-visible:border-accent-edge focus-visible:outline-none focus-visible:ring-(length:--focus-thin-width) focus-visible:ring-accent-edge disabled:text-muted motion-reduce:transition-none mouse:min-h-(--layout-choice-height) w-full px-(--layout-control) py-(--layout-xs)',
   {
     variants: {
-      variant: {
-        row: 'w-full px-(--layout-control) py-(--layout-xs)',
-        card: 'w-full px-(--layout-md) py-(--layout-control)',
-        bare: '-ml-(--layout-pixel) w-fit max-w-full border-transparent py-(--layout-xs) text-white enabled:hover:text-accent-ink',
+      checked: {
+        true: 'z-[1] border-accent bg-hover text-accent-ink',
+        false: 'border-field-edge bg-input text-white enabled:hover:text-accent-ink enabled:active:bg-hover',
       },
-      checked: { true: '', false: '' },
     },
-    compoundVariants: [
-      { variant: ['row', 'card'], checked: true, className: 'z-[1] border-accent bg-hover text-accent-ink' },
-      { variant: ['row', 'card'], checked: false, className: 'border-field-edge bg-input text-white enabled:hover:text-accent-ink enabled:active:bg-hover' },
-    ],
-    defaultVariants: { variant: 'row' },
   },
 );
 
@@ -53,18 +45,3 @@ export const itemOptionVariants = cva(
     },
   },
 );
-
-// ChoiceCell keeps its cell and list variants. Both use the same selected fill.
-export const itemChoiceCellFill = cva('', {
-  variants: {
-    variant: { cell: '', list: '' },
-    selected: {
-      true: 'bg-accent text-accent-foreground',
-      false: 'text-white enabled:hover:text-accent-ink',
-    },
-  },
-  compoundVariants: [
-    { variant: 'cell', selected: false, className: 'bg-input' },
-    { variant: 'list', selected: false, className: 'bg-panel' },
-  ],
-});

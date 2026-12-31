@@ -12,7 +12,6 @@ import canonical from '../../../../../contract/fixtures/view.json';
 import {
   humanInputIsDecoration,
   initialHumanInputValues,
-  HUMAN_INPUT_CHOICE_MARKS,
   HUMAN_INPUT_NODE_TYPES,
   type HumanInputField,
   type HumanInputValues,
@@ -209,7 +208,7 @@ describe('human input sheet', () => {
     expect(checkbox).toHaveAttribute('aria-checked', 'true');
     expect(checkbox).not.toHaveAttribute('aria-pressed');
     expect(screen.getAllByText('Halt on the first regression')).toHaveLength(1);
-    expect(html).not.toContain(HUMAN_INPUT_CHOICE_MARKS.inclusiveOn);
+    expect(html).not.toContain('[✓]');
   });
 
   it('draws one box per digit over one real code input', () => {

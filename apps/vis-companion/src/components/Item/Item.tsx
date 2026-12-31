@@ -13,7 +13,7 @@ import { ButtonBase } from '@/components/Button/Button';
 import { iconControlClass } from '@/lib/ui/classes';
 import { IsNestedChoice } from './item-context';
 import { Text } from '@/components/Text/Text';
-import { itemChoiceCellFill, itemChoiceVariants, itemOptionVariants, itemVariants } from './item-variants';
+import { itemChoiceVariants, itemOptionVariants, itemVariants } from './item-variants';
 
 /**
  * The page row uses an open frame. A card adds a border. Selection uses raised paper.
@@ -145,20 +145,14 @@ export const ItemConfirm = forwardRef<HTMLDivElement, Omit<HTMLAttributes<HTMLDi
 });
 ItemConfirm.displayName = 'ItemConfirm';
 
-/**
- * Long labels wrap inside the touch target. The decorative mark aligns with the first line.
- * The caller supplies the role and ARIA state.
- */
+// A checked state makes the row a radio. Action rows have no selection mark.
 export const ItemChoice = forwardRef<HTMLButtonElement, ButtonHTMLAttributes<HTMLButtonElement> & {
   asChild?: boolean;
-  checked: boolean;
-  mark: ReactNode;
-  variant?: 'row' | 'card' | 'bare';
-}>(function ItemChoice({ asChild = false, checked, mark, variant, className, children, ...props }, ref) {
-  // An empty mark takes no space so the labels keep their alignment.
-  const glyph = mark == null ? null : (
+  checked?: boolean;
+}>(function ItemChoice({ asChild = false, checked, className, children, ...props }, ref) {
+  const glyph = checked === undefined ? null : (
     <span aria-hidden="true" className="flex h-[1lh] shrink-0 items-center">
-      {mark}
+      {checked ? '●' : '○'}
     </span>
   );
   const label = (content: ReactNode) => (
@@ -173,7 +167,9 @@ export const ItemChoice = forwardRef<HTMLButtonElement, ButtonHTMLAttributes<HTM
       ref={ref}
       type={asChild ? undefined : 'button'}
       data-slot="item-choice"
-      className={cn(itemChoiceVariants({ variant, checked }), className)}
+      role={checked === undefined ? undefined : 'radio'}
+      aria-checked={checked}
+      className={cn(itemChoiceVariants({ checked: checked ?? false }), className)}
       {...props}
     >
       {asChild ? <Slottable child={children}>{label}</Slottable> : label(children)}
@@ -232,8 +228,6 @@ export const ItemChoiceCell = forwardRef<HTMLButtonElement, ButtonHTMLAttributes
   isLeaf?: boolean;
   /** An adjacent action can occupy the space for the choice mark. */
   showSelectionMark?: boolean;
-  /** List cells share the panel surface and heading inset. */
-  variant?: 'cell' | 'list';
   /** An independent action in a fixed cell before the name. */
   leadingAction?: {
     label: string;
@@ -247,16 +241,14 @@ export const ItemChoiceCell = forwardRef<HTMLButtonElement, ButtonHTMLAttributes
   selected,
   isLeaf = false,
   showSelectionMark = true,
-  variant = 'cell',
   leadingAction,
   className,
   ...props
 }, ref) {
   const isNested = useContext(IsNestedChoice);
-  const fill = itemChoiceCellFill({ variant, selected });
   const inset = leadingAction ? 'px-(--layout-gutter)'
     : isNested ? 'pl-(--layout-nested) pr-(--layout-gutter)'
-      : variant === 'list' ? 'px-(--layout-gutter)' : 'px-(--layout-md)';
+      : 'px-(--layout-md)';
   const choice = (
     <ButtonBase
       ref={ref}
@@ -267,7 +259,7 @@ export const ItemChoiceCell = forwardRef<HTMLButtonElement, ButtonHTMLAttributes
         'flex min-h-(--layout-touch-target) min-w-0 items-center gap-(--layout-md) text-left transition-[background-color,color,transform,translate,scale,rotate] focus-visible:outline-none focus-visible:ring-(length:--focus-width) focus-visible:ring-inset focus-visible:ring-accent-edge active:scale-[0.99] disabled:opacity-(--disabled-choice-opacity) motion-reduce:transition-none',
         inset,
         isLeaf ? 'mouse:min-h-(--layout-touch-target)' : 'justify-between py-(--layout-sm) mouse:min-h-(--height-lg)',
-        fill,
+        selected ? 'bg-accent text-accent-foreground' : 'bg-input text-white enabled:hover:text-accent-ink',
         className,
       )}
       {...props}

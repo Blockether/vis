@@ -101,19 +101,6 @@ export function isHumanInputDatetimeText(mode: ViewDatetimeMode, value: unknown)
   return typeof value === 'string' && DATETIME_PATTERNS[mode].test(value);
 }
 
-/**
- * The status glyph in front of a choice, from the one place the terminal keeps
- * it (`channel-tui.dialogs/choice-mark`): a filled/hollow dot for an EXCLUSIVE
- * choice — pick one and the other drops — and a box for an INCLUSIVE one, so
- * "choose one" can never look like "choose any" on either surface.
- */
-export const HUMAN_INPUT_CHOICE_MARKS = {
-  exclusiveOn: '●',
-  exclusiveOff: '○',
-  inclusiveOn: '[✓]',
-  inclusiveOff: '[ ]',
-} as const;
-
 export type HumanInputFieldType = (typeof HUMAN_INPUT_NODE_TYPES)[number];
 
 /** True when this node is pure decoration — read on the form, never answered. */

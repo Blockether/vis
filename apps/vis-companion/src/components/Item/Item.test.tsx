@@ -2,7 +2,7 @@
 import { fireEvent, render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it, vi } from 'vitest';
-import { ItemConfirm } from './Item';
+import { ItemChoice, ItemConfirm, ItemGroup } from './Item';
 
 describe('ItemConfirm', () => {
 
@@ -49,4 +49,19 @@ describe('ItemConfirm', () => {
     expect(onConfirm).not.toHaveBeenCalled();
   });
 
+});
+
+it('keeps the radio mark and accessible state in sync', () => {
+  render(
+    <ItemGroup role="radiogroup" aria-label="Project">
+      <ItemChoice checked>Companion</ItemChoice>
+      <ItemChoice checked={false}>Gateway</ItemChoice>
+    </ItemGroup>,
+  );
+  const selected = screen.getByRole('radio', { name: 'Companion' });
+  const other = screen.getByRole('radio', { name: 'Gateway' });
+  expect(selected).toBeChecked();
+  expect(selected).toHaveTextContent('●');
+  expect(other).not.toBeChecked();
+  expect(other).toHaveTextContent('○');
 });

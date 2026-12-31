@@ -1733,9 +1733,7 @@ function CardTile({
   if (!node.is_selectable) return <div className={frame}>{body}</div>;
   return (
     <ItemChoice
-      checked={false}
-      mark={null}
-      variant="card"
+      className="px-(--layout-md) py-(--layout-control)"
       data-node-id={node.id}
       aria-keyshortcuts={shortcut ? ariaShortcut(shortcut.key) : undefined}
       disabled={isSettled || pending || !onActivate}
