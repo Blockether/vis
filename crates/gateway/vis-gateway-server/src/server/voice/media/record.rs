@@ -92,12 +92,46 @@ struct Segment {
     text: String,
 }
 
+/// Audio can catch up after a stall. Keep the peak and the remaining lag separately.
+/// Each unmute starts a new clock at its first frame, excluding setup and muted time.
+#[derive(Default, Serialize)]
+struct InputTiming {
+    #[serde(skip)]
+    start: Option<(u64, u64)>,
+    #[serde(skip)]
+    late: bool,
+    peak_lag_ms: u64,
+    lag_ms: u64,
+    stalls: u64,
+}
+
+impl InputTiming {
+    fn frame(&mut self, now: u64, sample: u64, rate: u32) -> bool {
+        let (start, first) = *self.start.get_or_insert((now, sample));
+        let audio_ms = sample
+            .saturating_sub(first)
+            .saturating_mul(1000)
+            .checked_div(u64::from(rate.max(1)))
+            .unwrap_or_default();
+        self.lag_ms = now.saturating_sub(start).saturating_sub(audio_ms);
+        self.peak_lag_ms = self.peak_lag_ms.max(self.lag_ms);
+        let late = self.lag_ms >= if self.late { 250 } else { 1000 };
+        if late == self.late {
+            return false;
+        }
+        self.late = late;
+        self.stalls = self.stalls.saturating_add(u64::from(late));
+        true
+    }
+}
+
 struct Inner {
     dir: PathBuf,
     start: Instant,
     asr_rate: u32,
     tts_rate: u32,
     input: Wav,
+    timing: InputTiming,
     events: BufWriter<File>,
     cuts: BTreeMap<u32, Cut>,
     segments: BTreeMap<(u32, u32), Segment>,
@@ -134,6 +168,14 @@ pub(super) enum Entry<'a> {
     PreparationFailed,
     #[serde(rename = "fault")]
     Fault { code: &'a str, message: &'a str },
+    #[serde(rename = "input.lag")]
+    InputLag {
+        input_sample: u64,
+        lag_ms: u64,
+        late: bool,
+    },
+    #[serde(rename = "playback.receipt")]
+    Receipt(&'a VoicePlayback),
     #[serde(rename = "playback")]
     Playback { on: bool, input_sample: u64 },
     #[serde(rename = "asr.open")]
@@ -236,6 +278,7 @@ struct Summary<'a> {
     reason: &'a str,
     duration_ms: u64,
     input_s: f64,
+    input_timing: &'a InputTiming,
     asr: Recognition<'a>,
     tts: Speech<'a>,
 }
@@ -350,6 +393,7 @@ impl Record {
             let dir = root.join(safe(session)).join(safe(voice));
             fs::create_dir_all(&dir)?;
             Ok(Inner {
+                timing: InputTiming::default(),
                 input: Wav::create(&dir.join("input.wav"), asr_rate)?,
                 events: BufWriter::new(File::create(dir.join("events.jsonl"))?),
                 dir,
@@ -395,14 +439,32 @@ impl Record {
         });
     }
 
+    pub(super) fn restart_capture(&mut self) {
+        if let Some(inner) = &mut self.0 {
+            inner.timing.start = None;
+            inner.timing.late = false;
+        }
+    }
+
     /// The whole microphone stream, before endpointing cuts it. Echo suppression while the
     /// assistant plays can drop words, so the record marks where playback starts and stops.
     pub(super) fn input(&mut self, pcm: &[i16], playback: bool) {
         let Some(inner) = self.0.as_mut() else { return };
         let sample = inner.input.samples;
+        let now = ms(inner.start, Instant::now());
+        let changed = inner.timing.frame(now, sample, inner.asr_rate);
+        let lag_ms = inner.timing.lag_ms;
+        let late = inner.timing.late;
         let edge = inner.playback != playback;
         inner.playback = playback;
         self.with(|inner| inner.input.push(pcm));
+        if changed {
+            self.event(&Entry::InputLag {
+                input_sample: sample,
+                lag_ms,
+                late,
+            });
+        }
         if edge {
             self.event(&Entry::Playback {
                 on: playback,
@@ -593,6 +655,18 @@ impl Record {
         }
     }
 
+    /// Playback usually finishes after synthesis. Keep the last receipt with the segment.
+    pub(super) fn receipt(&mut self, receipt: &VoicePlayback) {
+        let Some(inner) = &mut self.0 else { return };
+        if let Some(row) = inner.tts.iter_mut().rev().find(|row| {
+            u64::from(row.output_epoch) == receipt.output_epoch
+                && u64::from(row.segment_id) == receipt.segment_id
+        }) {
+            row.receipt = Some(receipt.clone());
+        }
+        self.event(&Entry::Receipt(receipt));
+    }
+
     /// Closes open files and writes the summary; unfinished cuts and segments are marked so.
     pub(super) fn close(&mut self, reason: &str) {
         self.event(&Entry::Closed { reason });
@@ -622,6 +696,7 @@ impl Record {
             reason,
             duration_ms: ms(inner.start, Instant::now()),
             input_s: inner.input.seconds(),
+            input_timing: &inner.timing,
             asr: Recognition {
                 utterances: asr.len(),
                 unfinished: unfinished_asr,
@@ -674,6 +749,22 @@ mod tests {
     }
 
     #[test]
+    fn delayed_input_can_catch_up_without_losing_audio() {
+        let mut timing = InputTiming::default();
+        assert!(!timing.frame(3000, 0, 24000));
+        assert!(timing.frame(4020, 480, 24000));
+        assert!(!timing.frame(4100, 960, 24000));
+        assert!(timing.frame(4100, 26400, 24000));
+        assert_eq!(
+            (timing.peak_lag_ms, timing.lag_ms, timing.stalls),
+            (1060, 0, 1)
+        );
+        timing.start = None;
+        assert!(!timing.frame(9000, 26880, 24000));
+        assert_eq!(timing.lag_ms, 0);
+    }
+
+    #[test]
     fn dev_builds_keep_raw_input_cuts_speech_and_timings() {
         let root = std::env::temp_dir().join(format!("vis-voice-record-{}", std::process::id()));
         let _ = fs::remove_dir_all(&root);
@@ -698,6 +789,11 @@ mod tests {
         record.segment_committed((0, 1), &committed, "Cześć");
         record.segment_pcm(0, 1, &[4; 30]);
         record.segment_finished((0, 1), None);
+        let receipt =
+            VoicePlayback::new("voice".into(), 1, "t".into(), 0, 30, 30, "drained".into());
+        record.receipt(&receipt);
+        let row = &record.0.as_ref().unwrap().tts[0];
+        assert_eq!(row.receipt.as_ref(), Some(&receipt));
         record.close("user_ended");
 
         let dir = root.join("sess").join("voice");
@@ -717,6 +813,7 @@ mod tests {
             "tts.first_audio",
             "tts.finished",
             "playback",
+            "playback.receipt",
             "session.closed",
         ] {
             assert!(

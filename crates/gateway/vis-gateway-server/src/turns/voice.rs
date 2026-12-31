@@ -5,7 +5,7 @@ use vis_contract::{
     content::{Block, BlockConversationPhase, BlockError, BlockSilenceReason},
     foreign::given,
 };
-use vis_llm_providers::canonical::{Content, FinalResponse};
+use vis_llm_providers::canonical::{Content, FinalResponse, Message, Role};
 
 pub(super) const PROMPT: &str = "This is a hands-free conversation with a screen. Output JSON lines, not ordinary prose. \
 Keep spoken replies to one or two short sentences. Use the screen for detail only when needed. \
@@ -30,7 +30,9 @@ pub(super) fn records(reply: &FinalResponse) -> Vec<Block> {
             raw.push_str(text);
         }
     }
-    parse(&raw).unwrap_or_else(unavailable)
+    parse(&raw)
+        .or_else(|| plain(&raw, BlockConversationPhase::Answer))
+        .unwrap_or_else(unavailable)
 }
 
 #[derive(Clone, Copy, Deserialize, Serialize)]
@@ -96,6 +98,54 @@ impl Record {
     }
 }
 
+/// Only plain words can stand in for a missing conversation record.
+fn plain(raw: &str, phase: BlockConversationPhase) -> Option<Vec<Block>> {
+    let text = raw.trim();
+    if !crate::server::voice::speech_text(text) {
+        return None;
+    }
+    let record = Record {
+        kind: Kind::Conversation,
+        phase: Some(phase),
+        text: Some(text.into()),
+        markdown: None,
+        reason: None,
+    };
+    let id = block_id(0, &record)?;
+    Some(vec![record.block(id)?])
+}
+
+/// A tool step can have progress without an answer. Keep visual records off the speaker.
+pub(super) fn progress(raw: &str, history: &[Message]) -> Option<Vec<Block>> {
+    let mut blocks =
+        plain(raw, BlockConversationPhase::Progress).or_else(|| parse_records(raw, false))?;
+    // A provider can prefix a new update with earlier answers relabelled as progress.
+    // Only trim that prefix. An explicit repeat in a final answer must still play.
+    if blocks.len() > 1 {
+        let answers = history
+            .iter()
+            .filter(|message| message.role == Role::Assistant)
+            .flat_map(|message| message.parts.iter())
+            .filter_map(|part| match &part.content {
+                Content::Text { text } => Some(text.lines()),
+                _ => None,
+            })
+            .flatten()
+            .filter_map(|line| serde_json::from_str::<Record>(line).ok())
+            .filter(|record| matches!(record.phase, Some(BlockConversationPhase::Answer)))
+            .filter_map(|record| record.text)
+            .collect::<std::collections::BTreeSet<_>>();
+        let count = blocks
+            .iter()
+            .take_while(
+                |block| matches!(block, Block::Conversation { text, .. } if answers.contains(text)),
+            )
+            .count();
+        blocks.drain(..count);
+    }
+    (!blocks.is_empty()).then_some(blocks)
+}
+
 fn unavailable() -> Vec<Block> {
     let code = "presentation_unavailable";
     let message = "The spoken reply is unavailable.";
@@ -103,6 +153,10 @@ fn unavailable() -> Vec<Block> {
 }
 
 fn parse(raw: &str) -> Option<Vec<Block>> {
+    parse_records(raw, true)
+}
+
+fn parse_records(raw: &str, final_reply: bool) -> Option<Vec<Block>> {
     let mut blocks = Vec::new();
     let (mut answer, mut conversation, mut silence) = (false, false, false);
     for (index, line) in raw
@@ -127,6 +181,9 @@ fn parse(raw: &str) -> Option<Vec<Block>> {
         }
         blocks.push(block);
     }
+    if !final_reply {
+        return (conversation && !answer && !silence).then_some(blocks);
+    }
     (answer && !silence || silence && !conversation).then_some(blocks)
 }
 
@@ -150,6 +207,46 @@ fn block_id(index: usize, record: &Record) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn plain_voice_prose_has_a_spoken_answer() {
+        let reply = FinalResponse {
+            parts: vec![
+                Content::Text {
+                    text: "The test passed.".into(),
+                }
+                .into(),
+            ]
+            .into(),
+            ..FinalResponse::default()
+        };
+        assert!(matches!(records(&reply).as_slice(), [Block::Conversation {
+            phase: BlockConversationPhase::Answer, text, ..
+        }] if text == "The test passed."));
+    }
+
+    #[test]
+    fn tool_progress_accepts_words_and_records_but_never_reads_raw_json() {
+        let line = r#"{"type":"conversation","phase":"progress","text":"Checking."}"#;
+        assert_eq!(progress(line, &[]), progress("Checking.", &[]));
+        assert!(progress(line, &[]).is_some());
+        assert!(progress(&line.replace("progress", "answer"), &[]).is_none());
+        assert!(progress(&line[..20], &[]).is_none());
+        assert!(progress("See https://example.com", &[]).is_none());
+        assert!(progress("Run `ls`.", &[]).is_none());
+    }
+
+    #[test]
+    fn progress_omits_a_replayed_answer_before_new_words() {
+        let old = r#"{"type":"conversation","phase":"answer","text":"Earlier answer."}"#;
+        let new = r#"{"type":"conversation","phase":"progress","text":"Looking now."}"#;
+        let repeated = format!("{}\n{new}", old.replacen("answer", "progress", 1));
+        let previous = vis_engine::transcript::text_message(Role::Assistant, old);
+        let blocks = progress(&repeated, &[previous]).unwrap();
+        assert!(
+            matches!(blocks.as_slice(), [Block::Conversation { text, .. }] if text == "Looking now.")
+        );
+    }
 
     #[test]
     fn final_reply_must_have_safe_speech_or_explicit_silence() {

@@ -3643,6 +3643,14 @@ impl driver::Policy for TurnPolicy {
         !self.voice && self.selected.is_none()
     }
 
+    async fn progress_presentation(&self, text: &str, history: &[Message]) -> Option<Vec<Block>> {
+        if !self.voice || self.selected.is_some() {
+            return None;
+        }
+        let text = self.mask(&self.sid, text).await;
+        voice::progress(&text, history)
+    }
+
     async fn presentation(&self, reply: &canonical::FinalResponse) -> Option<Vec<Block>> {
         if let Some(selected) = &self.selected {
             return Some(

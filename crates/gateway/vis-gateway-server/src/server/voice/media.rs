@@ -230,13 +230,18 @@ impl Media {
             .await;
     }
 
+    async fn playback_receipt(&mut self, played: vis_contract::event::VoicePlayback) {
+        self.record.receipt(&played);
+        self.publish(Payload::VoicePlayback(played)).await;
+    }
+
     async fn abort_output(&mut self, reason: &str, events: &mut Events) {
         self.record.event(&Entry::Aborted {
             reason,
             output_epoch: self.output.epoch(),
         });
         for played in self.output.playback(&self.lease.id, reason) {
-            self.publish(Payload::VoicePlayback(played)).await;
+            self.playback_receipt(played).await;
         }
         self.output.interrupt();
         {
@@ -250,6 +255,26 @@ impl Media {
         }
         events.push(self.output.abort_event(Abort::Requested));
         events.push(state_event(&self.lease));
+    }
+
+    /// Pause detection and its timing together. Unmute starts a fresh sample sequence.
+    fn change_capture(&mut self, muted: bool) -> Result<()> {
+        self.record.restart_capture();
+        self.input.reset_capture();
+        if muted {
+            self.lease.state.lock().capture = Capture::Muted;
+            if let Some((id, _)) = self.input.current {
+                self.input.finish(id)?;
+            } else if self.input.pending.is_empty() {
+                self.utterance(Utterance::Idle);
+            }
+        } else {
+            let mut state = self.lease.state.lock();
+            state.capture_generation = state.capture_generation.wrapping_add(1);
+            state.capture = Capture::Live;
+            state.utterance = Utterance::Idle;
+        }
+        Ok(())
     }
 
     async fn command(&mut self, command: Control, events: &mut Events) -> Result<()> {
@@ -274,7 +299,7 @@ impl Media {
                     .output
                     .receipt(voice, output_epoch, segment_id, played)?;
                 if let Some(played) = receipt {
-                    self.publish(Payload::VoicePlayback(played)).await;
+                    self.playback_receipt(played).await;
                     self.speech(self.output.drained());
                 } else {
                     return Ok(());
@@ -284,20 +309,7 @@ impl Media {
                 if (self.lease.state.lock().capture == Capture::Muted) == muted {
                     return Ok(());
                 }
-                self.input.reset_capture();
-                if muted {
-                    self.lease.state.lock().capture = Capture::Muted;
-                    if let Some((id, _)) = self.input.current {
-                        self.input.finish(id)?;
-                    } else if self.input.pending.is_empty() {
-                        self.utterance(Utterance::Idle);
-                    }
-                } else {
-                    let mut state = self.lease.state.lock();
-                    state.capture_generation = state.capture_generation.wrapping_add(1);
-                    state.capture = Capture::Live;
-                    state.utterance = Utterance::Idle;
-                }
+                self.change_capture(muted)?;
             }
             Control::MuteOutput { muted } => {
                 let muted = muted || !self.lease.speaks;
@@ -825,7 +837,12 @@ impl Media {
             Payload::StepUpdated(updated) => {
                 let step = &updated.step;
                 let received = step.user_input.as_deref().unwrap_or_default();
-                if !task_steered(&mut self.turns, turn, step.position, received) {
+                let steered = task_steered(&mut self.turns, turn, step.position, received);
+                if is_owned && let Some(blocks) = &step.presentation_content {
+                    self.speak_progress(turn, step.position, blocks, events)
+                        .await?;
+                }
+                if !steered {
                     return Ok(());
                 }
             }
@@ -894,12 +911,42 @@ impl Media {
         }
     }
 
+    async fn speak_progress(
+        &mut self,
+        turn: &str,
+        position: u64,
+        blocks: &[Block],
+        events: &mut Events,
+    ) -> Result<()> {
+        for block in blocks {
+            if let Block::Conversation {
+                id,
+                phase: BlockConversationPhase::Progress,
+                text,
+            } = block
+            {
+                let source = format!("presentation:{id}");
+                self.speak(turn, text, &source, Some(position), events)
+                    .await?;
+            }
+        }
+        Ok(())
+    }
+
     async fn speak_answer(
         &mut self,
         turn: &str,
         content: Vec<Block>,
         events: &mut Events,
     ) -> Result<()> {
+        // A plain answer has no separate spoken version. Never override explicit silence.
+        if let [Block::Prose { markdown, .. }] = content.as_slice()
+            && speech_text(markdown)
+        {
+            return self
+                .speak(turn, markdown, "final:prose", None, events)
+                .await;
+        }
         let mut answer = false;
         let mut conversation = false;
         let mut silent = false;
@@ -1246,7 +1293,7 @@ pub(super) async fn run(
                                 sample_count: samples,
                             });
                             if let Some(played) = receipt {
-                                media.publish(Payload::VoicePlayback(played)).await;
+                                media.playback_receipt(played).await;
                                 media.speech(media.output.drained());
                                 events.push(state_event(&lease));
                             }
@@ -1273,7 +1320,7 @@ pub(super) async fn run(
         .as_ref()
         .map_or("connection_closed", |(reason, _)| *reason);
     for played in media.output.playback(&lease.id, reason) {
-        media.publish(Payload::VoicePlayback(played)).await;
+        media.playback_receipt(played).await;
     }
     media.output.interrupt();
     media.record.close(reason);
@@ -1421,6 +1468,45 @@ mod tests {
             _ => None,
         };
         events.iter().filter_map(text).collect()
+    }
+
+    #[tokio::test]
+    async fn voice_reads_step_progress_once_before_the_answer() {
+        use vis_contract::{
+            event::StepUpdated,
+            steps::{Step, StepStatus},
+        };
+        let mut media = voice("00000000-0000-0000-0000-000000000005", Some("pokka-local")).await;
+        media.turns.insert(
+            "turn".into(),
+            Turn {
+                epoch: 0,
+                status: Agent::Running,
+                min_iteration: 0,
+                sources: BTreeSet::new(),
+            },
+        );
+        let mut step = Step::new("turn:1".into(), 1, 1, StepStatus::Running, vec![]);
+        step.presentation_content = Some(vec![Block::Conversation {
+            id: "progress".into(),
+            phase: BlockConversationPhase::Progress,
+            text: "Checking the logs.".into(),
+        }]);
+        let update = Payload::StepUpdated(Box::new(StepUpdated::new("turn".into(), step)));
+        let mut events = Events::new();
+        for _ in 0..2 {
+            media.turn_event(&update, &mut events).await.unwrap();
+        }
+        assert_eq!(spoken(&events), ["Checking the logs."]);
+        let answer = Block::Prose {
+            id: "answer".into(),
+            markdown: "All clear.".into(),
+        };
+        media
+            .speak_answer("turn", vec![answer], &mut events)
+            .await
+            .unwrap();
+        assert_eq!(spoken(&events), ["Checking the logs.", "All clear."]);
     }
 
     // User report: Vis spoke only from the middle of the answer.

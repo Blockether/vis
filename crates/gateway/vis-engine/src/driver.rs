@@ -350,6 +350,10 @@ pub trait Policy {
     fn expose_reply_prose(&self) -> bool {
         true
     }
+    /// A typed progress message beside tool calls, before execution starts.
+    async fn progress_presentation(&self, _text: &str, _history: &[Message]) -> Option<Vec<Block>> {
+        None
+    }
     /// Typed final answer selection and presentation repair have no normal iteration charge.
     async fn presentation(&self, _reply: &FinalResponse) -> Option<Vec<Block>> {
         None
@@ -1250,11 +1254,26 @@ impl<P: Policy> Driver<'_, P> {
                     ..
                 }
             );
-        if show_prose && self.ports.policy.expose_reply_prose() {
-            step.assistant_prose = progress_prose(
+        if show_prose {
+            let prose = progress_prose(
                 &step.assistant,
                 calls.iter().map(|call| call.source.clone()),
             );
+            if self.ports.policy.expose_reply_prose() {
+                step.assistant_prose = prose;
+            } else if !calls.is_empty()
+                && let Some(text) = prose
+                && let Some(content) = self
+                    .ports
+                    .policy
+                    .progress_presentation(&text, &request.request.messages)
+                    .await
+            {
+                step.presentation = Some(content);
+                self.describe(&step);
+                let change = self.steps.lock().send();
+                self.step(change).await?;
+            }
         }
         if let Some(text) = &step.assistant_prose {
             let field = StepTextField::AssistantProse;
