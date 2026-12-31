@@ -1,51 +1,30 @@
-import { useLayoutEffect, useRef, useState, type ReactNode } from 'react';
+import { useLayoutEffect, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { ToggleGroup, ToggleGroupItem } from '@/components/ToggleGroup/ToggleGroup';
 import { normalizeThemePref } from '@/lib/storage';
 import { followSystemTheme, paintThemePref } from '@/lib/theme';
-import { DesignLayout, type Entry } from './DesignLayout';
-import { commandId, exportId, heading, jump, methodId, overview, readExample, readLabel, routeId, section, title, writeLabel, type Catalog } from './SdkCatalog';
+import { DesignLayout } from './DesignLayout';
+import { heading, jump, overview, routeId, section, title, type Catalog } from './SdkCatalog';
+import { directory, httpIndex, type Page } from './sdkDirectory';
 import { CommandView, Overview, Permissions, ReadExample } from './SdkFlow';
 import { ExportView, MethodView, RouteView } from './SdkReference';
 import { SessionIndex, SessionView } from './SdkSession';
 import '../index.css';
 
 const db: Catalog = JSON.parse(document.getElementById('catalog')!.textContent!);
-const httpIndex = 'http/index';
-type Mode = 'Plugin API' | 'HTTP';
-
-function directory(mode: Mode) {
-  const pages = new Map<string, { entry: Entry; body: ReactNode; mode: Mode }>();
-  const languages = [db.runtime, ...db.pins.flatMap(pin => [pin.name, pin.alias]), 'typescript'];
-  function add(id: string, label: string, group: string, body: ReactNode, terms: (string | undefined)[] = [], topics: string[] = []) {
-    const keywords = [label, group, ...terms, ...topics].join(' ').toLowerCase();
-    pages.set(id, { entry: { id, label, group, keywords, topics }, mode, body });
+function renderPage(body: Page) {
+  switch (body.kind) {
+    case 'http': return <HttpIndex />;
+    case 'route': return <RouteView db={db} item={body.item} />;
+    case 'overview': return <Overview db={db} />;
+    case 'read': return <ReadExample db={db} />;
+    case 'network': return <Permissions db={db} />;
+    case 'command': return <CommandView db={db} operation={body.item} />;
+    case 'export': return <ExportView db={db} item={body.item} />;
+    case 'sessions': return <SessionIndex db={db} />;
+    case 'session': return <SessionView db={db} call={body.item} />;
+    case 'method': return <MethodView db={db} item={body.item} />;
   }
-  if (mode === 'HTTP') {
-    add(httpIndex, 'Gateway routes', 'HTTP reference', <HttpIndex />, ['contract', 'schema', 'protocol']);
-    for (const route of [...db.routes].sort((a, b) => a.section.localeCompare(b.section))) {
-      add(routeId(route.id), route.id, route.section, <RouteView db={db} item={route} />,
-        [route.tag, route.response, route.summary, route.security, route.client, route.request_schema, route.response_schema, route.ts?.body, route.ts?.response]);
-    }
-    return pages;
-  }
-  const example = title(db.example.id) + ' example';
-  add(overview, writeLabel(db), example, <Overview db={db} />,
-    [db.example.id + '/' + db.example.kind, 'action', 'dispatch', 'write'], languages);
-  add(readExample, readLabel(db), example, <ReadExample db={db} />, [db.example.id + '/read', 'revision', 'state'], languages);
-  add('flows/network', 'Network permissions', 'Plugin commands', <Permissions db={db} />, ['grant', 'bearer', 'endpoint']);
-  for (const name of db.commands) add(commandId(name), name, 'Plugin commands', <CommandView db={db} operation={name} />);
-  for (const item of db.exports) add(exportId(item.id), item.id, 'TypeScript exports', <ExportView db={db} item={item} />, [item.path]);
-  add('session/index', 'Shared calls', 'Project tools', <SessionIndex db={db} />, ['project', 'tools'], languages);
-  for (const call of db.session.calls) {
-    add('session/' + call.name, call.name, 'Project tools', <SessionView db={db} call={call} />,
-      [call.tag, db.session.alias + '.' + call.name, db.session.alias + '/' + call.name, ...call.params.map(param => param.name)], languages);
-  }
-  for (const item of [...db.methods].sort((a, b) => a.id.localeCompare(b.id))) {
-    const [object] = item.id.split('.');
-    add(methodId(item.id), item.id, object, <MethodView db={db} item={item} />, [db.runtime, ...item.params]);
-  }
-  return pages;
 }
 
 function HttpIndex() {
@@ -78,12 +57,13 @@ function HttpIndex() {
   </>;
 }
 
-const sdk = directory('Plugin API');
-const http = directory('HTTP');
+const sdk = directory(db, 'Plugin API');
+const http = directory(db, 'HTTP');
 const entries = {
   'Plugin API': [...sdk.values()].map(item => item.entry),
   HTTP: [...http.values()].map(item => item.entry),
 };
+const sdkEntries = [...entries['Plugin API'], ...entries.HTTP];
 const current = () => {
   const id = location.hash.slice(1);
   return http.get(id) ?? sdk.get(id) ?? sdk.get(overview)!;
@@ -92,7 +72,6 @@ const theme = normalizeThemePref(new URLSearchParams(location.search).get('theme
 
 function SdkMap() {
   const [page, setPage] = useState(current);
-  const isSdk = page.mode === 'Plugin API';
   const main = useRef<HTMLElement>(null);
   useLayoutEffect(() => {
     const change = () => setPage(current());
@@ -103,9 +82,9 @@ function SdkMap() {
     main.current!.scrollTop = 0;
     document.title = page.entry.label + ' · Vis Plugin SDK';
   }, [page]);
-  return <DesignLayout section="sdk" title="Vis Plugin SDK" logo={db.logo} initial={theme}
+  return <DesignLayout section="sdk" logo={db.logo} initial={theme}
     navigation={page.mode + ' navigation'} sections={page.mode + ' sections'}
-    search={isSdk ? 'Find an API' : 'Find an HTTP route'} entries={entries[page.mode]} current={page.entry.id} main={main}>
+    entries={entries[page.mode]} sdkEntries={sdkEntries} current={page.entry.id} main={main}>
     <div className="sticky top-0 flex items-center gap-(--layout-lg) border-b border-edge bg-ink py-(--layout-md)">
       <ToggleGroup type="single" variant="segments" aria-label="Reference" value={page.mode}
         onValueChange={value => { if (value) location.hash = value === 'HTTP' ? httpIndex : overview; }}>
@@ -114,7 +93,7 @@ function SdkMap() {
       </ToggleGroup>
     </div>
     <article key={page.entry.id} className="min-w-0 space-y-(--layout-lg) wrap-anywhere py-(--layout-xxl) type-body">
-      {page.body}
+      {renderPage(page.body)}
     </article>
   </DesignLayout>;
 }

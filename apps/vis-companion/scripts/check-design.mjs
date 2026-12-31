@@ -1,3 +1,4 @@
+import { checkReferenceSearch } from './check-reference-search.mjs';
 // Check the design system in the running dev server. Never start a second Vite.
 // `node scripts/check-design.mjs Button SessionRow` checks only these sections.
 import assert from 'node:assert/strict';
@@ -445,7 +446,7 @@ async function check(page) {
   await page.keyboard.press('Escape');
   await page.getByRole('dialog').first().waitFor({ state: 'hidden' });
   if (await navigation.isVisible()) await navigation.click();
-  await page.getByRole('searchbox', { name: 'Find a component' }).fill('Tooltip');
+  await page.getByRole('searchbox', { name: 'Search docs, SDK and design' }).fill('Tooltip');
   await page.locator('nav').getByRole('link', { name: 'Tooltip', exact: true }).click();
   await page.waitForURL('**#tooltip');
 }
@@ -464,13 +465,14 @@ if (!only.length) {
 const browser = await chromium.launch();
 try {
   if (!only.length) for (const options of Object.values(devices)) await checkManual(browser, base, options);
+  if (!only.length) for (const options of Object.values(devices)) await checkReferenceSearch(browser, base, options);
   const map = await browser.newPage();
   const sdk = await map.goto(base + 'sdk/');
   assert(sdk?.ok(), 'Open the SDK map on the design origin');
   assert((await sdk.text()).includes('/@vite/client'), 'The SDK uses the shared Vite watcher');
   assert(!(await sdk.text()).includes('CapacitorStorage.'), 'The SDK map must not seed gateway storage');
   assert.equal(await map.locator('#catalog').count(), 1, 'Expected the SDK catalog');
-  await map.getByRole('heading', { name: 'Vis Plugin SDK' }).waitFor();
+  await map.getByRole('heading', { name: 'Plugin SDK' }).waitFor();
   await map.getByRole('radio', { name: 'Plugin API', checked: true }).waitFor();
   await map.getByRole('heading', { name: 'notice.set(text)' }).waitFor();
   assert.equal(await map.getByRole('link', { name: 'Installation guide' }).getAttribute('href'), '/docs/plugin-packages.html');
@@ -482,7 +484,7 @@ try {
   await map.setViewportSize({ width: 390, height: 844 });
   await map.getByRole('button', { name: 'Plugin API navigation' }).click();
   // The sticky mode selector must stay below the mobile search overlay.
-  await map.getByRole('searchbox', { name: 'Find an API' }).click();
+  await map.getByRole('searchbox', { name: 'Search docs, SDK and design' }).click();
   assert.doesNotMatch(await map.locator('nav').innerText(), /\/v1\/|:view-id|SDK methods|Language support/i);
   await map.getByRole('button', { name: 'Plugin API navigation' }).click();
   await map.getByRole('radio', { name: 'HTTP' }).click();

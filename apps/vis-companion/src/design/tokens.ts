@@ -11,8 +11,7 @@ const styles = import.meta.glob<string>('../{components,scenes}/*/*.css', { eage
 export const layers = themeLayers(tokens, colors);
 const names = [...layers.global, ...layers.semantic];
 export const source = (name: string) => code[`../components/${name}/${name}.tsx`];
-/** `SearchInput` is `search-input` in links. */
-export const role = (name: string) => name.replace(/(?<=[a-z])(?=[A-Z])/g, '-').toLowerCase();
+export { role } from './designIndex';
 
 export function directoryNames(query: string) {
   const filter = query.trim().toLowerCase();

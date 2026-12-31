@@ -1,5 +1,5 @@
 [
-  { "id": "docs", "title": "Vis Docs", "path": "/" },
-  { "id": "sdk", "title": "Vis Plugin SDK", "path": "/sdk/" },
-  { "id": "design", "title": "Vis Design System", "path": "/design/" }
+  { "id": "docs", "title": "Docs", "path": "/" },
+  { "id": "sdk", "title": "Plugin SDK", "path": "/sdk/" },
+  { "id": "design", "title": "Design System", "path": "/design/" }
 ]

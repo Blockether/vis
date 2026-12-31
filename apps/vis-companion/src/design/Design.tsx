@@ -35,8 +35,8 @@ export function Design({ initial }: { initial: string }) {
     };
   }, []);
 
-  return <DesignLayout section="design" title="Vis Design System" logo="/vis-logo.png" initial={initial} navigation="Design navigation"
-    sections="Design sections" search="Find a component" entries={entries} current={current} main={main}>
+  return <DesignLayout section="design" logo="/vis-logo.png" initial={initial} navigation="Design navigation"
+    sections="Design sections" entries={entries} current={current} main={main}>
     <section data-group="Foundations"><Foundations /></section>
     {sections.map(({ name, demos }) => <section key={name} data-group={name}>
       {demos.map(({ path, Demo }) => <Demo key={path} />)}

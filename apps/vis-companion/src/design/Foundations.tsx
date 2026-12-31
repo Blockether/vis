@@ -1,3 +1,4 @@
+import { foundations } from './designIndex';
 import { useState } from 'react';
 import { ChevronIcon, CloseIcon, SearchIcon, SidebarIcon } from '@/components/Icons/Icons';
 import { iconSize } from '@/lib/ui/classes';
@@ -28,7 +29,7 @@ const heights = [
 
 export function Foundations() {
   return <>
-    <Section id="palette" title="Colours" summary="Nine colours define each theme. The remaining roles follow the palette." variables={paletteNames}>
+    <Section {...foundations.palette} summary="Nine colours define each theme. The remaining roles follow the palette." variables={paletteNames}>
       <div className="grid w-full grid-cols-3 gap-(--layout-sm) lg:grid-cols-9">
         {primary.map(role => <div key={role} className="min-w-0 type-control-caption">
           <div className="mb-(--layout-sm) h-(--layout-tray) border border-edge" style={{ backgroundColor: 'var(--palette-' + role + ')' }} />
@@ -36,7 +37,7 @@ export function Foundations() {
         </div>)}
       </div>
     </Section>
-    <Section id="typography" title="Typography" summary="Each size has a matching line height." variables={scaleVariables}>
+    <Section {...foundations.typography} summary="Each size has a matching line height." variables={scaleVariables}>
       <dl className="grid w-full gap-(--layout-md)">
         {scale.map(({ name, role }) => <div key={name} className="flex items-baseline gap-(--layout-md)">
           <dt className="w-20 shrink-0 emphasis-strong">{name}</dt>
@@ -45,7 +46,7 @@ export function Foundations() {
         </div>)}
       </dl>
     </Section>
-    <Section id="spacing" title="Spacing" summary="Gaps and insets." variables={spacing}>
+    <Section {...foundations.spacing} summary="Gaps and insets." variables={spacing}>
       <dl className="grid w-full gap-(--layout-md)">
         {spacing.map(name => <div key={name} className="flex items-center gap-(--layout-md)">
           <dt className="w-20 shrink-0 emphasis-strong">{name.slice('--space-'.length).toUpperCase()}</dt>
@@ -56,7 +57,7 @@ export function Foundations() {
         </div>)}
       </dl>
     </Section>
-    <Section id="layout" title="Layout" summary="Default heights for mouse and touch." variables={heights.map(({ size }) => '--height-' + size)}>
+    <Section {...foundations.layout} summary="Default heights for mouse and touch." variables={heights.map(({ size }) => '--height-' + size)}>
       <table className="w-full text-left type-ui">
         <thead className="text-dialog-hint">
           <tr>
@@ -85,7 +86,7 @@ export function Foundations() {
         </tbody>
       </table>
     </Section>
-    <Section id="icon-sizes" title="Icon sizes" summary="Toolbar actions, rows and small marks." variables={icons.map(({ role }) => '--icon-' + role)}>
+    <Section {...foundations.iconSizes} summary="Toolbar actions, rows and small marks." variables={icons.map(({ role }) => '--icon-' + role)}>
       <dl className="grid w-full gap-(--layout-md)">
         {icons.map(({ size, role, Icon }) => <div key={role} className="flex items-center gap-(--layout-md)">
           <dt className="w-20 shrink-0 emphasis-strong">{size}</dt>
@@ -107,7 +108,7 @@ function Directory() {
   const searching = !!query.trim();
   const count = matching.global.length + matching.semantic.length;
   const label = count === 1 ? 'result' : 'results';
-  return <article id="variables" data-example="All variables" className="min-w-0 border-b border-edge py-(--layout-xxl)">
+  return <article id={foundations.variables.id} data-example={foundations.variables.title} className="min-w-0 border-b border-edge py-(--layout-xxl)">
     <h3 className="type-subhead emphasis-heading">
       <ButtonBase type="button" aria-expanded={expanded} aria-controls="variable-list" onClick={() => setExpanded(!expanded)}
         className="app-focus-ring flex min-h-(--height-lg) w-full items-center gap-(--layout-sm) hover:text-accent-ink">

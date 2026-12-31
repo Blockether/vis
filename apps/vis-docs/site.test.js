@@ -49,7 +49,7 @@ test('the manual, plugin reference and gallery share the reference layout', () =
     try {
       expect(doc.documentElement.dataset.reference, file).toBe(section);
       const links = [...doc.querySelectorAll('[data-reference-links] a')];
-      expect(links.map(link => link.textContent)).toEqual(['Vis Docs', 'Vis Plugin SDK', 'Vis Design System']);
+      expect(links.map(link => link.textContent)).toEqual(['Docs', 'Plugin SDK', 'Design System']);
       expect(doc.querySelector('script[type="module"][data-reference-entry]')?.src).toMatch(/reference\//);
       expect(doc.querySelector('script:not([src]):not([type="application/ld+json"]):not([type="application/json"])')).toBeNull();
       expect(doc.querySelector('link[data-reference-style]')?.href).toMatch(/reference\//);

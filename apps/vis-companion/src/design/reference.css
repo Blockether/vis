@@ -49,19 +49,3 @@
   position: static;
   padding: 0;
 }
-.manual-search .search {
-  position: relative;
-  display: block;
-}
-.manual-search input {
-  width: 100%;
-  min-height: var(--height-lg);
-  padding: var(--layout-sm) var(--layout-lg);
-  border-bottom: 1px solid var(--color-edge);
-  background: var(--color-ink);
-  color: var(--color-fg);
-}
-.manual-search .search-results {
-  max-height: 52dvh;
-  top: 100%;
-}

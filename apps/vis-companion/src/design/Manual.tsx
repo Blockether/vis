@@ -11,7 +11,6 @@ import '../index.css';
 // vis-manual owns the HTML, anchors and search index. Move the original nodes so
 // the language selectors and gallery keep their listeners.
 const article = document.querySelector<HTMLElement>('article.content')!;
-const search = document.querySelector<HTMLElement>('.search[data-index]')!;
 const toc = document.querySelector<HTMLElement>('aside.toc');
 const footer = document.querySelector<HTMLElement>('.foot');
 const examples = Array.from(article.querySelectorAll<HTMLElement>('.code-example'));
@@ -57,10 +56,9 @@ function Manual({ initial }: { initial: string }) {
     window.addEventListener('hashchange', reveal);
     return () => window.removeEventListener('hashchange', reveal);
   }, []);
-  return <DesignLayout section="docs" title="Vis Docs" logo={import.meta.env.DEV ? '/vis-logo.png' : 'vis-cut-48.png'} initial={initial}
-    navigation="Docs navigation" sections="Manual sections" search="Find a guide" entries={entries}
-    current={current} main={main} searchControl={<div className="manual-content manual-search"
-      ref={node => { if (node) node.append(search); }} />}>
+  return <DesignLayout section="docs" logo={import.meta.env.DEV ? '/vis-logo.png' : 'vis-cut-48.png'} initial={initial}
+    navigation="Docs navigation" sections="Manual sections" entries={entries}
+    current={current} main={main}>
     <div className="manual-content flex items-start gap-(--layout-xl) py-(--layout-xxl)">
       <div className="min-w-0 flex-1" ref={content} />
       {examples.map((block, index) => createPortal(

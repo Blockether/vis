@@ -83,9 +83,9 @@ it('shows one shared panel action with real bindings and a local install command
   try {
     const page = within(window.document.body);
     const field = await page.findByLabelText('Notice text');
-    expect(page.getByLabelText('Find an API')).toBeDefined();
+    expect(page.getByLabelText('Search Plugin API sections')).toBeDefined();
     expect(page.getByLabelText('Plugin API navigation')).toBeDefined();
-    expect(page.getByRole('heading', { name: 'Vis Plugin SDK' })).toBeDefined();
+    expect(page.getByRole('heading', { name: 'Plugin SDK' })).toBeDefined();
     expect(page.getByRole('radio', { name: 'Plugin API', checked: true })).toBeDefined();
     expect(page.getByLabelText('Theme')).toBeDefined();
     expect(window.document.getElementById('root').textContent).not.toMatch(/kanban|contract draft/i);
@@ -122,7 +122,7 @@ it('shows one shared panel action with real bindings and a local install command
     fireEvent.click(page.getByText('Review permissions'));
     fireEvent.click(await page.findByText('Match action'));
     expect(await page.findByText(/without approval/)).toBeDefined();
-    const filter = page.getByLabelText('Find an API');
+    const filter = page.getByLabelText('Search Plugin API sections');
     for (const language of [map.runtime, ...map.pins.map(p => p.name), 'TypeScript']) {
       fireEvent.input(filter, { target: { value: language } });
       await page.findByText('Shared calls');
@@ -139,7 +139,7 @@ it('shows one shared panel action with real bindings and a local install command
       expect(await page.findByText('No matching sections')).toBeDefined();
     }
     fireEvent.click(page.getByText('HTTP'));
-    const http = await page.findByLabelText('Find an HTTP route');
+    const http = await page.findByLabelText('Search HTTP sections');
     expect(window.document.querySelectorAll('nav a').length).toBe(map.routes.length + 1);
     fireEvent.input(http, { target: { value: '/v1/apps' } });
     expect(await page.findByText('No matching sections')).toBeDefined();
