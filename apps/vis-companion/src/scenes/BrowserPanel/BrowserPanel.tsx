@@ -288,6 +288,13 @@ export function BrowserPanel({ slot, active, session, scope, focused = true }: {
 
   function menu(id: string) {
     reportInspector('');
+    if (id === 'annotate') annotate(!picking);
+    if (id === 'comments') {
+      if (picking) annotate(false);
+      setShowHistory(false);
+      setEdit(null);
+      setComments(!comments);
+    }
     if (id === 'autofill' && canFill) {
       // Protect the native page before asking for a login.
       protect(true);
@@ -376,7 +383,7 @@ export function BrowserPanel({ slot, active, session, scope, focused = true }: {
   if (!active && !url) return null;
   return (
     <section aria-label="Browser" hidden={!active} className="@container flex min-h-0 flex-1 flex-col hidden:hidden">
-      <form inert={clearing} className="flex @max-sm:flex-wrap @max-sm:justify-between shrink-0 items-center icon-row gap-y-(--layout-icon-gap) border-b border-edge edge-start edge-end py-(--layout-sm)"
+      <form inert={clearing} className="flex min-h-[calc(var(--layout-touch-target)+var(--layout-pixel))] shrink-0 items-center icon-row border-b border-edge edge-start edge-end"
         onSubmit={(event) => {
           event.preventDefault();
           const destination = webAddress(draft ?? url, prefs.searchEngine);
@@ -393,7 +400,7 @@ export function BrowserPanel({ slot, active, session, scope, focused = true }: {
           onClick={() => go(history.pages[history.index + 1], 1)}><KeyArrowIcon direction="right" /></Button>
         <Button size="icon" variant="ghost" aria-label="Reload" title="Reload" disabled={!url}
           onClick={() => go(url)}><RefreshIcon isBusy={loading} /></Button>
-        <Input ref={field} className="flex-1 @max-sm:order-first @max-sm:basis-full" htmlSize={1} aria-label="Address" placeholder="URL or query"
+        <Input ref={field} className="flex-1" htmlSize={1} aria-label="Address" placeholder="URL or query"
           value={draft ?? url} spellCheck={false} autoCorrect="off" autoCapitalize="none" inputMode="url" autoComplete="off"
           onFocus={(event) => event.target.select()} onChange={(event) => { setError(''); setDraft(event.target.value); }}
           onKeyDown={(event) => {
@@ -405,26 +412,23 @@ export function BrowserPanel({ slot, active, session, scope, focused = true }: {
             }
           }} />
         <Button size="icon" variant="ghost" aria-label="Annotate" title={invoke ? 'Annotate an element or area' : 'Annotate an area'}
-          aria-pressed={picking} className="aria-pressed:text-accent-ink" disabled={!url || privatePage} onClick={() => annotate(!picking)}>
+          aria-pressed={picking} className="@max-sm:hidden aria-pressed:text-accent-ink" disabled={!url || privatePage} onClick={() => menu('annotate')}>
           <SelectIcon />
         </Button>
         <Button size="icon" variant="ghost" aria-label="Comments" title="Comments" aria-expanded={comments}
-          className="aria-expanded:text-accent-ink" onClick={() => {
-            if (picking) annotate(false);
-            setShowHistory(false);
-            setEdit(null);
-            setComments(!comments);
-          }}>
+          className="@max-sm:hidden aria-expanded:text-accent-ink" onClick={() => menu('comments')}>
           <ThinkingIcon />
           {notes.length > 0 && <span className="type-control-caption text-accent-ink">{notes.length}</span>}
         </Button>
         <Button size="icon" variant="ghost" aria-label="Toggle device toolbar" title="Toggle device toolbar"
-          aria-pressed={devices} className="aria-pressed:text-accent-ink" onClick={() => {
+          aria-pressed={devices} className="@max-sm:hidden aria-pressed:text-accent-ink" onClick={() => {
             if (devices) chooseDevice(null);
             showDevices(!devices);
           }}><DeviceIcon /></Button>
         <DropdownMenu label="Page tools" icon={<CodeIcon />} align="end" onSelect={menu} items={[
           { id: 'new', label: 'New page' },
+          { id: 'annotate', label: picking ? 'Stop annotating' : 'Annotate', icon: <SelectIcon />, disabled: !url || privatePage },
+          { id: 'comments', label: comments ? 'Hide comments' : notes.length ? `Comments (${notes.length})` : 'Comments', icon: <ThinkingIcon /> },
           ...(invoke ? [{ id: 'devtools', label: 'Open DevTools', disabled: !url || !focused || showHistory || privatePage }] : []),
           { id: 'diagnostics', label: tools ? 'Close page diagnostics' : 'Page diagnostics', disabled: !url || privatePage },
           ...(control ? [{ id: 'agent-control', label: control.enabled ? 'Stop agent control' : 'Allow agent control', disabled: privatePage && !control.enabled }] : []),

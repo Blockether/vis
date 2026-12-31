@@ -199,6 +199,30 @@ export async function checkSidebars(browser, base) {
       await panel.getByRole('button', { name: 'Group actions', exact: true }).click();
       await page.getByRole('menuitem', { name: 'Browser', exact: true }).click();
       assert.equal(await tab('Browser').count(), 1, 'The menu opens one browser');
+      for (const width of [320, 359, 390, widths.at(-1)]) {
+        await resize(width);
+        const address = panel.getByRole('textbox', { name: 'Address' });
+        const bar = await address.evaluate(input => {
+          const form = input.form;
+          const { top, height } = input.getBoundingClientRect();
+          const aligned = [...form.querySelectorAll('button')].every(button => {
+            const box = button.getBoundingClientRect();
+            return !box.width || Math.abs(box.top + box.height / 2 - top - height / 2) <= 1;
+          });
+          return { aligned, height: form.offsetHeight, overflow: form.scrollWidth - form.clientWidth, width: input.offsetWidth };
+        });
+        assert.ok(bar.aligned && !bar.overflow && bar.height <= (touch ? 45 : 33) && bar.width >= 120,
+          'Single Browser row at ' + width + ': ' + JSON.stringify(bar));
+        if (width === 320) {
+          await panel.getByRole('button', { name: 'Page tools' }).click();
+          assert.ok(await page.getByRole('menuitem', { name: 'Annotate' }).isDisabled());
+          await page.getByRole('menuitem', { name: 'Comments', exact: true }).click();
+          await panel.getByRole('button', { name: 'Close comments' }).click();
+          await panel.getByRole('button', { name: 'Browser options' }).click();
+          await page.getByRole('menuitem', { name: 'Device toolbar' }).waitFor();
+          await page.keyboard.press('Escape');
+        }
+      }
       if (!touch) {
         const review = tab('Review');
         const cross = panel.getByRole('button', { name: 'Close Review tab' }).locator('svg');
