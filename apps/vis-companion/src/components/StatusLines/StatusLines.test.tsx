@@ -40,6 +40,24 @@ it('anchors the extended retry target to its own button', () => {
   expect(retry.run).toHaveBeenCalledOnce();
 });
 
+it('separates a retry or action from dismissal only when both are present', () => {
+  const retry = { label: 'Retry voice', disabled: false, run: vi.fn() };
+  const action = { label: 'Open settings', run: vi.fn() };
+  const line = { id: 'voice', text: 'Voice stopped', state: 'failed' } as const;
+  const onDismiss = vi.fn();
+  const view = render(<StatusLines lines={[{ ...line, onDismiss }]} />);
+  expect(screen.queryByRole('separator')).toBeNull();
+  view.rerender(<StatusLines lines={[{ ...line, retry }]} />);
+  expect(screen.queryByRole('separator')).toBeNull();
+  for (const control of [{ retry }, { action }]) {
+    view.rerender(<StatusLines lines={[{ ...line, ...control, onDismiss }]} />);
+    const divider = screen.getByRole('separator');
+    expect(divider).toHaveAttribute('aria-orientation', 'vertical');
+    expect(screen.getByRole('button', { name: 'retry' in control ? retry.label : action.label })).toAppearBefore(divider);
+    expect(divider).toAppearBefore(screen.getByRole('button', { name: 'Dismiss notice' }));
+  }
+});
+
 it('leaves the announcement to another control', () => {
   render(<StatusLines lines={[{ id: 'a', text: 'Preparing', state: 'running', isAnnounced: false }]} />);
   expect(screen.queryByRole('status')).toBeNull();

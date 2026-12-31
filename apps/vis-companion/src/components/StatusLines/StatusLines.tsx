@@ -48,6 +48,9 @@ function Line({ id, text, state, progress, isAnnounced = true, onDismiss, dismis
             aria-label={retry.label} disabled={retry.disabled} onMouseDown={keepKeyboard} onClick={retry.run}>Retry</Button>}
           {action && <Button variant="plain" className="relative vertical-target shrink-0 px-(--layout-sm) text-fg hover:text-accent-ink"
             onMouseDown={keepKeyboard} onClick={action.run}>{action.label}</Button>}
+          {onDismiss && (retry || action) && (
+            <span role="separator" aria-orientation="vertical" className="h-3.5 border-l border-field-edge" />
+          )}
           {onDismiss && <Button variant="close" type="button" size="sm" aria-label={dismissLabel ?? 'Dismiss notice'} onMouseDown={keepKeyboard} onClick={onDismiss} />}
         </span>
       )}
