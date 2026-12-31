@@ -904,8 +904,11 @@ fn taken(field: &Field, is_mixed: bool) -> String {
         (false, _) => return value,
     };
     let arguments = format!("{value}, {:?}", field.name);
-    if arguments.len() <= CALL {
-        return format!("crate::open::needed({arguments})?");
+    let call = format!("crate::open::needed({arguments})?");
+    // The line has an indent of 12, the name, `: ` and a comma.
+    let line = name.len().saturating_add(call.len()).saturating_add(15);
+    if arguments.len() <= CALL && line <= 100 {
+        return call;
     }
     let arguments = format!("{value},\n                {:?},", field.name);
     format!("crate::open::needed(\n                {arguments}\n            )?")

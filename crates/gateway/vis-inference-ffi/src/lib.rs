@@ -20,7 +20,9 @@ use std::{
     },
 };
 use vis_inference::Transcriber;
-use vis_inference::transcription::{self, Code, Event, Failure, Recording, Transcript, error};
+use vis_inference::transcription::{
+    self, ErrorCode, Event, Failure, Recording, Transcript, error, line,
+};
 use vis_inference_c::Wav;
 
 struct Handle {
@@ -33,11 +35,10 @@ type Progress = Option<extern "C" fn(*mut c_void, u32)>;
 type Reply = Result<Event, Failure>;
 
 fn reply(f: impl FnOnce() -> Reply) -> *mut c_char {
-    let json = std::panic::catch_unwind(std::panic::AssertUnwindSafe(f))
-        .unwrap_or_else(|_| Err(error(Code::Internal, "Internal transcription error")))
-        .map_or_else(|failure| failure.to_string(), |event| event.to_string());
+    let reply = std::panic::catch_unwind(std::panic::AssertUnwindSafe(f))
+        .unwrap_or_else(|_| Err(error(ErrorCode::Internal, "Internal transcription error")));
     // JSON escapes NUL, so this is never the empty default.
-    CString::new(json).unwrap_or_default().into_raw()
+    CString::new(line(reply)).unwrap_or_default().into_raw()
 }
 
 /// # Safety
@@ -53,7 +54,7 @@ unsafe fn string<'a>(s: *const c_char) -> Result<&'a str, Failure> {
         }
     }
     Err(error(
-        Code::InvalidArguments,
+        ErrorCode::InvalidArguments,
         "Expected a nonempty UTF-8 string",
     ))
 }
@@ -68,14 +69,14 @@ unsafe extern "C" fn vis_transcribe_status(dir: *const c_char) -> *mut c_char {
 unsafe extern "C" fn vis_transcribe_open(dir: *const c_char, out: *mut *mut Handle) -> *mut c_char {
     reply(|| {
         if out.is_null() {
-            return Err(error(Code::InvalidArguments, "Missing output pointer"));
+            return Err(error(ErrorCode::InvalidArguments, "Missing output pointer"));
         }
         // SAFETY: `out` is not null and the caller owns the slot. It may be uninitialized.
         unsafe { out.write(ptr::null_mut()) };
         // SAFETY: the caller keeps `dir` valid until this call returns.
         let dir = Path::new(unsafe { string(dir)? });
         transcription::verify(dir)?;
-        let model = Transcriber::open(dir).map_err(|e| error(Code::ModelLoadFailed, e))?;
+        let model = Transcriber::open(dir).map_err(|e| error(ErrorCode::ModelLoadFailed, e))?;
         let handle = Box::new(Handle {
             model,
             running: Mutex::new(()),
@@ -100,11 +101,11 @@ unsafe fn run(
 ) -> Reply {
     // SAFETY: the caller gives null or an open handle.
     let handle = unsafe { handle.as_ref() }
-        .ok_or_else(|| error(Code::InvalidArguments, "Missing transcriber"))?;
+        .ok_or_else(|| error(ErrorCode::InvalidArguments, "Missing transcriber"))?;
     let _guard = handle
         .running
         .try_lock()
-        .map_err(|_| error(Code::Busy, "Transcriber is busy"))?;
+        .map_err(|_| error(ErrorCode::Busy, "Transcriber is busy"))?;
     // SAFETY: the caller keeps both strings valid during the call.
     let language = transcription::language(unsafe { string(language)? })?;
     // SAFETY: as above.
@@ -123,9 +124,9 @@ unsafe fn run(
         &mut report,
     );
     if handle.cancelled.load(Ordering::Relaxed) {
-        return Err(error(Code::Cancelled, "Transcription cancelled"));
+        return Err(error(ErrorCode::Cancelled, "Transcription cancelled"));
     }
-    let mut result = result.map_err(|e| error(Code::TranscriptionFailed, e))?;
+    let mut result = result.map_err(|e| error(ErrorCode::TranscriptionFailed, e))?;
     let text = std::mem::take(&mut result.text);
     let mut transcript = Transcript::default();
     transcript.append(0, result);
@@ -150,7 +151,7 @@ unsafe extern "C" fn vis_transcribe_wav(
             .filter(|w| w.sample_count() > 0)
             .ok_or_else(|| {
                 error(
-                    Code::InvalidWav,
+                    ErrorCode::InvalidWav,
                     "Expected nonempty 16 kHz PCM16 or float32 WAV",
                 )
             })?;
@@ -184,14 +185,14 @@ unsafe extern "C" fn vis_transcribe_pcm(
             || !(1..=vis_inference_c::MAX_SAMPLES).contains(&count)
         {
             return Err(error(
-                Code::InvalidPcm,
+                ErrorCode::InvalidPcm,
                 "Expected up to one hour of mono float32 PCM",
             ));
         }
         // SAFETY: the caller keeps count initialized floats alive until return.
         let pcm = unsafe { slice::from_raw_parts(samples, count) };
         if !pcm.iter().all(|v| v.is_finite()) {
-            return Err(error(Code::InvalidPcm, "Non-finite PCM sample"));
+            return Err(error(ErrorCode::InvalidPcm, "Non-finite PCM sample"));
         }
         // SAFETY: this function has the same contract as `run`.
         unsafe {

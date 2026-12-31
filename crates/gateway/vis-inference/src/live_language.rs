@@ -2,6 +2,7 @@
 
 use fasttext_pure_rs::FastText;
 use std::sync::LazyLock;
+use vis_contract::transcription::Language;
 use vis_gateway_core::ports::SpeechSession;
 
 use crate::AsrResult;
@@ -64,7 +65,7 @@ pub(crate) struct Expected {
     pub(crate) is_latin: bool,
 }
 
-/// The languages of [`vis_gateway_core::ports::ASR_LANGUAGES`] that do not use Latin letters.
+/// The languages of [`Language`] that do not use Latin letters.
 const OTHER_SCRIPTS: [&str; 9] = ["ba", "be", "hy", "ka", "kk", "ky", "ru", "tg", "tt"];
 
 pub(crate) fn has_other_script(code: &str) -> bool {
@@ -123,7 +124,7 @@ pub trait SpokenLanguageStore: Send + Sync {
 pub(crate) struct LanguageMemory(std::sync::OnceLock<Box<dyn SpokenLanguageStore>>);
 
 fn supported(code: &str) -> bool {
-    vis_gateway_core::ports::ASR_LANGUAGES.contains(&code)
+    Language::from_wire(code).is_some()
 }
 
 impl LanguageMemory {

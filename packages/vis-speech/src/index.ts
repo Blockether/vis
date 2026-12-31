@@ -1,21 +1,32 @@
 import { downloadModels, modelBytes, type DownloadOptions } from './download';
-import { engine, parse, type EngineErrorCode, type Transcript } from './engine';
+import { engine, parse } from './engine';
+import {
+  TRANSCRIPTION_LANGUAGES,
+  type TranscriptionErrorCode,
+  type TranscriptionLanguage,
+  type TranscriptionMode,
+  type TranscriptionResult,
+} from './transcription.generated';
 
 export type { DownloadOptions } from './download';
-export type { EngineErrorCode, Timed, Transcript, Word } from './engine';
+export type {
+  TranscriptionErrorCode as ErrorCode,
+  TranscriptionMode as Mode,
+  TranscriptionSegment as Segment,
+  TranscriptionWord as Word,
+} from './transcription.generated';
 
 /** The languages of the model. `auto` detects the language of each part. */
-export const languages = [
-  'auto', 'az', 'ba', 'be', 'de', 'en', 'es', 'fr', 'hy', 'it', 'ka',
-  'kk', 'ky', 'nl', 'pl', 'pt', 'ro', 'ru', 'tg', 'tk', 'tt', 'uz',
-] as const;
+export const languages = ['auto', ...TRANSCRIPTION_LANGUAGES] as const;
 
-export type Language = (typeof languages)[number];
+export type Language = TranscriptionLanguage | 'auto';
+
+export type Transcript = Required<Omit<TranscriptionResult, 'event'>>;
 
 export type TranscribeOptions = {
   language?: Language;
   /** `verbatim` keeps each word. `clean` removes fillers and corrects technical terms. */
-  mode?: 'verbatim' | 'clean';
+  mode?: TranscriptionMode;
   /** Gets the finished part, from 0 to 1. */
   onProgress?: (progress: number) => void;
 };
@@ -24,7 +35,7 @@ export class SpeechError extends Error {
   override name = 'SpeechError';
 
   constructor(
-    readonly code: EngineErrorCode,
+    readonly code: TranscriptionErrorCode,
     message: string,
   ) {
     super(message);
@@ -67,7 +78,7 @@ async function transcribe(
       if (reply.code === 'model_corrupt') await engine.remove();
       throw new SpeechError(reply.code, reply.error);
     }
-    const { text, segments, words } = reply;
+    const { text = '', segments, words } = reply;
     return { text, segments, words };
   } finally {
     subscription.remove();

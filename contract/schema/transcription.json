@@ -1,0 +1,153 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://vis.blockether.com/schema/transcription.json",
+  "title": "Offline transcription",
+  "description": "What vis-transcribe and the mobile speech library send. Each line or reply is one event.",
+  "$defs": {
+    "language": {
+      "description": "A language that the recognizer can be told to expect.",
+      "enum": [
+        "az", "ba", "be", "de", "en", "es", "fr", "hy", "it", "ka", "kk", "ky", "nl", "pl", "pt", "ro", "ru", "tg",
+        "tk", "tt", "uz"
+      ]
+    },
+    "mode": {
+      "description": "verbatim keeps the words of the recognizer. clean removes fillers and corrects technical terms.",
+      "enum": ["verbatim", "clean"]
+    },
+    "error_code": {
+      "description": "The cause of a failure, for the program that reads the reply.",
+      "enum": [
+        "busy",
+        "cancelled",
+        "install_failed",
+        "internal",
+        "invalid_arguments",
+        "invalid_pcm",
+        "invalid_wav",
+        "model_corrupt",
+        "model_load_failed",
+        "models_missing",
+        "transcription_failed",
+        "unsupported_confidence_method",
+        "unsupported_language",
+        "unsupported_mode"
+      ]
+    },
+    "segment": {
+      "description": "A part of the text and its place in the input.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["input_index", "start_ms", "end_ms", "text"],
+      "properties": {
+        "input_index": { "type": "integer", "minimum": 0 },
+        "start_ms": { "type": "integer", "minimum": 0 },
+        "end_ms": { "type": "integer", "minimum": 0 },
+        "text": { "type": "string" }
+      }
+    },
+    "word": {
+      "description": "A word and its place in the input.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["input_index", "start_ms", "end_ms", "text"],
+      "properties": {
+        "input_index": { "type": "integer", "minimum": 0 },
+        "start_ms": { "type": "integer", "minimum": 0 },
+        "end_ms": { "type": "integer", "minimum": 0 },
+        "text": { "type": "string" },
+        "confidence": {
+          "description": "Absent when a correction replaced the word.",
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1
+        }
+      }
+    },
+    "ready": {
+      "description": "The models are open.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["event"],
+      "properties": { "event": { "const": "ready" } }
+    },
+    "status": {
+      "description": "The models that are complete on disk.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["event", "asr_model_installed", "vad_model_installed"],
+      "properties": {
+        "event": { "const": "status" },
+        "asr_model_installed": { "type": "boolean" },
+        "vad_model_installed": { "type": "boolean" }
+      }
+    },
+    "install_progress": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["event", "model", "stage", "progress"],
+      "properties": {
+        "event": { "const": "install-progress" },
+        "model": { "type": "string" },
+        "stage": { "type": "string" },
+        "progress": {
+          "description": "The finished part, from 0 to 1.",
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1
+        }
+      }
+    },
+    "progress": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["event", "input_index", "progress"],
+      "properties": {
+        "event": { "const": "progress" },
+        "input_index": { "type": "integer", "minimum": 0 },
+        "progress": {
+          "description": "The finished part of all inputs, from 0 to 1.",
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1
+        }
+      }
+    },
+    "result": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["event", "segments", "words"],
+      "properties": {
+        "event": { "const": "result" },
+        "segments": { "type": "array", "items": { "$ref": "#/$defs/segment" } },
+        "words": { "type": "array", "items": { "$ref": "#/$defs/word" } },
+        "text": {
+          "description": "The whole text. Only the mobile library sends it.",
+          "type": "string"
+        }
+      }
+    },
+    "failure": {
+      "description": "Why there is no result.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["event", "code", "error"],
+      "properties": {
+        "event": { "const": "error" },
+        "code": { "$ref": "#/$defs/error_code" },
+        "error": { "description": "A text for a person. Read code instead.", "type": "string" },
+        "input_index": { "description": "The input that failed.", "type": "integer", "minimum": 0 }
+      }
+    },
+    "event": {
+      "oneOf": [
+        { "$ref": "#/$defs/ready" },
+        { "$ref": "#/$defs/status" },
+        { "$ref": "#/$defs/install_progress" },
+        { "$ref": "#/$defs/progress" },
+        { "$ref": "#/$defs/result" },
+        { "$ref": "#/$defs/failure" }
+      ]
+    }
+  }
+}

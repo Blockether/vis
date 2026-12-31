@@ -53,6 +53,7 @@ schemas! {
     "symbol.json"
     "task.json"
     "toggle.json"
+    "transcription.json"
     "view.json"
     "voice.json"
 }

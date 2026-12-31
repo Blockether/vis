@@ -188,9 +188,14 @@ pub(super) const FORMS: &[(&str, &str, &str)] = &[
         "/$defs/host_call_request",
         "HostCallRequest",
     ),
+    ("transcription", "/$defs/failure", "Failure"),
 ];
 
 pub(super) const SHAPES: &[Shape] = &[
+    // What vis-transcribe and the mobile speech library send.
+    shape("transcription", "/$defs/event", "Event"),
+    shape("transcription", "/$defs/language", "Language"),
+    shape("transcription", "/$defs/mode", "Mode"),
     // The results of language tools that travel as they stand in memory.
     Shape {
         derives: &["Default", "Ord", "PartialOrd"],

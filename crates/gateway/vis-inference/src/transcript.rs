@@ -1,16 +1,8 @@
 //! Shared speech recognition output. A text-only engine leaves the word list empty.
 use crate::lexicon::Lexicon;
 use std::ops::Range;
-
 /// Text processing after recognition and boundary repair.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub enum TranscriptMode {
-    /// Keep the words and timings returned by the recognizer.
-    #[default]
-    Verbatim,
-    /// Apply spelling corrections and remove fillers in each window.
-    Clean,
-}
+pub use vis_contract::transcription::Mode as TranscriptMode;
 
 /// How to combine token scores for one word.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
