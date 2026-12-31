@@ -85,7 +85,7 @@ describe('a press beside the send button', () => {
 });
 
 describe("the composer's own press", () => {
-  const button = (props: Partial<Parameters<typeof Button>[0]> = {}) => {
+  const button = (props: Exclude<Parameters<typeof Button>[0], { copy: unknown }> = {}) => {
     render(
       <Button variant="composer" aria-label="Send message" {...props}>
         {'\u2191'}

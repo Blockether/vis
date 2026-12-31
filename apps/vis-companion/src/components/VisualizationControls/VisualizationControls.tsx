@@ -121,12 +121,8 @@ function VariantPicker({ view, edit }: { view: VisualControls; edit: (edit: Visu
   );
 }
 
-function ResetButton({ reset }: { reset: () => void }) {
-  return (
-    <Button variant="ghost" size="icon" aria-label="Reset" title="Reset" onClick={reset}>
-      <PreviewBarIcon name="reset" />
-    </Button>
-  );
+function resetAction(reset: () => void) {
+  return { variant: 'ghost', size: 'icon', 'aria-label': 'Reset', title: 'Reset', onClick: reset, children: <PreviewBarIcon name="reset" /> } as const;
 }
 
 function ViewActions({ view, edit, expand, collapse, open, toggle }: {
@@ -142,7 +138,7 @@ function ViewActions({ view, edit, expand, collapse, open, toggle }: {
   return (
     <div className="col-start-3 row-start-1 flex icon-row justify-end">
       {/* Only some variants have settings. Keep the place of their icons, so the arrows stay put. */}
-      {open && (single ? <ResetButton reset={() => edit({ group: single.id, reset: true })} /> : count > 1 && <IconPlace />)}
+      {open && (single ? <Button {...resetAction(() => edit({ group: single.id, reset: true }))} /> : count > 1 && <IconPlace />)}
       {!view.groups.length && count > 1 && <IconPlace />}
       {view.groups.length > 0 && (
         <Button variant="ghost" size="icon" className="aria-expanded:text-accent-ink"
@@ -186,7 +182,7 @@ export function VisualizationControls({ view, edit, prepare, expand, collapse, p
           {!single && (
             <div className="flex min-h-8 items-center justify-between gap-x-(--layout-gap)">
               <span className="min-w-0 truncate face-app type-ui text-dialog-hint">{group.label || 'Design settings'}</span>
-              <ResetButton reset={() => edit({ group: group.id, reset: true })} />
+              <Button {...resetAction(() => edit({ group: group.id, reset: true }))} />
             </div>
           )}
           {group.fields.map(field => (

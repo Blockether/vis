@@ -1,10 +1,8 @@
 // @vitest-environment jsdom
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
-import { useState } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { ProviderPreset } from '@/lib/wire.generated';
-import { AddProviderButton } from '@/components/AddProviderButton/AddProviderButton';
-import { AddProviderPicker } from '@/components/AddProviderPicker/AddProviderPicker';
+import { AddProviderBand, AddProviderPicker } from '@/components/AddProviderPicker/AddProviderPicker';
 import { type ProviderAuth } from '@/lib/provider-auth';
 
 afterEach(cleanup);
@@ -54,25 +52,16 @@ const state = (fields: Partial<ProviderAuth>): ProviderAuth =>
     ...fields,
   }) as unknown as ProviderAuth;
 
-/**
- * The panel's own wiring, as the two pieces see it: the verb draws a mark and
- * nothing else, and the band it opens is mounted around it by the panel.
- */
-function AddProviderBand({ state }: { state: ProviderAuth }) {
-  const [isOpen, setIsOpen] = useState(false);
-  return (
-    <>
-      <AddProviderButton auth={state} isOpen={isOpen} onToggle={() => setIsOpen((open) => !open)} />
-      {isOpen && <AddProviderPicker auth={state} onClose={() => setIsOpen(false)} />}
-    </>
-  );
-}
-
 // Reported over a screenshot of the settings dialog: the picker was a sheet
 // standing on the very dialog it had been opened from. It is a band of the
 // Providers panel now — opened and closed by the one verb, with no dialog of its
 // own, and a local runtime asks for its address in that same band.
 describe('AddProviderPicker', () => {
+  it('keeps custom providers available after all presets are configured', () => {
+    render(<AddProviderBand auth={state({ presets: [] })} />);
+    expect(screen.getByRole('button', { name: 'Add a provider' })).toHaveTextContent('More providers');
+  });
+
   it('adds a preset on the spot and closes the band behind it', async () => {
     const added: string[] = [];
     const state = {
@@ -81,7 +70,7 @@ describe('AddProviderPicker', () => {
         added.push(chosen.id);
       },
     } as unknown as ProviderAuth;
-    render(<AddProviderBand state={state} />);
+    render(<AddProviderBand auth={state} />);
     fireEvent.click(screen.getByRole('button', { name: 'Add a provider' }));
     fireEvent.click(screen.getByText('MISTRAL'));
 

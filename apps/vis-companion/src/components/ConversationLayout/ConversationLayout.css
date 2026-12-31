@@ -44,7 +44,7 @@
     margin-block-end: var(--layout-header-reach);
   }
 
-  [data-session-header] [data-slot='button'].icon-control::after {
+  [data-session-header] [data-slot='button'].icon-control:where(:not([data-action]))::after {
     top: calc(50% + (var(--layout-header-reach) + var(--layout-pixel)) / 2);
   }
 

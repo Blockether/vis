@@ -1,10 +1,9 @@
-import { useLayoutEffect, useRef, useState } from 'react';
+import { createElement, useLayoutEffect, useRef, useState } from 'react';
 
 import type { GatewayClient } from '@/lib/gateway';
 import { keepKeyboard } from '@/lib/keyboard';
 import { startWavRecording, type WavRecording } from '@/lib/voice';
 import { MicIcon } from '@/components/Icons/Icons';
-import { Button } from '@/components/Button/Button';
 
 /** Where the microphone is during dictation. */
 type Phase = 'idle' | 'starting' | 'recording' | 'transcribing' | 'cancelling';
@@ -21,8 +20,8 @@ function isWaiting(phase: Phase) {
   return phase === 'starting' || phase === 'transcribing' || phase === 'cancelling';
 }
 
-export type DictateButtonProps = {
-  client: Pick<GatewayClient, 'transcribeVoice'>;
+export type DictationOptions = {
+  client?: Pick<GatewayClient, 'transcribeVoice'>;
   sid: string | null;
   onText: (text: string) => void;
   onError: (error: string) => void;
@@ -31,7 +30,7 @@ export type DictateButtonProps = {
   onWaiting?: (waiting: boolean) => void;
 };
 
-export function DictateButton({ client, sid, onText, onError, onBusy, onWaiting, disabled }: DictateButtonProps) {
+export function useDictation({ client, sid, onText, onError, onBusy, onWaiting, disabled }: DictationOptions) {
   const mounted = useRef(false);
   const take = useRef<Take | null>(null);
   const [phase, setPhase] = useState<Phase>('idle');
@@ -98,7 +97,7 @@ export function DictateButton({ client, sid, onText, onError, onBusy, onWaiting,
   const finish = async (open: Take) => {
     const recording = open.recording;
     const { signal } = open.request;
-    if (!recording || open.finishing || signal.aborted) return;
+    if (!client || !recording || open.finishing || signal.aborted) return;
     open.finishing = true;
     enter('transcribing');
     try {
@@ -115,7 +114,7 @@ export function DictateButton({ client, sid, onText, onError, onBusy, onWaiting,
   };
 
   const dictate = async () => {
-    if (disabled) return;
+    if (disabled || !client) return;
     if (take.current) {
       await finish(take.current);
       return;
@@ -145,28 +144,25 @@ export function DictateButton({ client, sid, onText, onError, onBusy, onWaiting,
     }
   };
 
-  return <DictateControl disabled={disabled || isWaiting(phase)} active={phase === 'recording'} onClick={() => void dictate()} />;
+
+  if (!client || window.isSecureContext === false) return null;
+  return { ...microphoneProps(phase === 'recording', disabled || isWaiting(phase)), onClick: dictate };
 }
 
-export function DictateControl({ disabled, active, onClick }: { disabled?: boolean; active: boolean; onClick: () => void }) {
+export function microphoneProps(active: boolean, disabled: boolean) {
   const label = active ? 'Finish dictation' : 'Dictate';
-  if (window.isSecureContext === false) return null;
-  return (
-    <Button
-      data-dictate=""
-      nativeClick
-      type="button"
-      variant="ghost"
-      size="icon"
-      onMouseDown={keepKeyboard}
-      disabled={disabled}
-      aria-label={label}
-      aria-pressed={active}
-      className={active ? 'text-err-ink' : undefined}
-      title={label}
-      onClick={onClick}
-    >
-      <MicIcon className="size-(--icon-action)" />
-    </Button>
-  );
+  return {
+    'data-dictate': '',
+    nativeClick: true,
+    type: 'button',
+    variant: 'ghost',
+    size: 'icon',
+    onMouseDown: keepKeyboard,
+    disabled,
+    'aria-label': label,
+    'aria-pressed': active,
+    className: active ? 'text-err-ink' : undefined,
+    title: label,
+    children: createElement(MicIcon, { className: 'size-(--icon-action)' }),
+  } as const;
 }

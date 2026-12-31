@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { CloseButton } from '@/components/Button/Button';
+import { Button } from '@/components/Button/Button';
 import { AppIcon } from '@/components/Icons/Icons';
 import { Example } from '@/design/Example';
 import { ConversationTabs } from './ConversationTabs';
@@ -17,7 +17,7 @@ export default function ConversationTabsExample() {
     <Example component="ConversationTabs" summary="The tabs of a side panel, with its actions at the end.">
       <div className="flex h-56 w-full max-w-md flex-col overflow-hidden border border-edge bg-ink">
         <ConversationTabs label="Example tabs" choices={tabs} selected={selected} onSelect={setSelected}
-          actions={<CloseButton aria-label="Back to the first tab" onClick={() => setSelected(tabs[0].id)} />}>
+          actions={<Button variant="close" aria-label="Back to the first tab" onClick={() => setSelected(tabs[0].id)} />}>
           <p className="p-(--layout-md) type-ui text-dialog-hint">{tabs.find((tab) => tab.id === selected)?.label}</p>
         </ConversationTabs>
       </div>

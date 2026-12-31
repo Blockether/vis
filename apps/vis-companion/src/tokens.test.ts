@@ -245,7 +245,7 @@ it('uses the normal cascade for scoped slot styles', () => {
 
 it('gives shared controls, navigation, composer and activity rows a minimum height by role', () => {
   const local = /\bmin-h-(?:[1-9]\d*(?:\.\d+)?|\[\d+(?:px|rem)\])/g;
-  const panels = /\/(?:SessionSidebar|MachineSwitcher|NewSessionRow|ProjectsHeader|SectionHeader|SessionRow|SessionSearchDialog|SearchResultRows|SessionsScreen|ProjectBands|SessionProjectGroups|FileFinder|FilePanel|BackgroundTasks|LivePanel)\.tsx$/;
+  const panels = /\/(?:SessionSidebar|MachineSwitcher|ProjectsHeader|SectionHeader|SessionRow|SessionSearchDialog|SearchResultRows|SessionsScreen|ProjectBands|SessionProjectGroups|FileFinder|FilePanel|BackgroundTasks|LivePanel)\.tsx$/;
   const conversation = /\/(?:ActivityPanel|DiffBlock|SyntaxCodeBlock|ComposerCard|ComposerResponseControls|DraftEditor|QueuedTurnsTray|SessionFooter)\.tsx$/;
   const ui = sources.filter(({ file }) => control(file) || panels.test(file) || conversation.test(file));
   expect(ui.flatMap(({ file, source }) => [...source.matchAll(local)].map(([value]) => ({ file, value })))).toEqual([]);

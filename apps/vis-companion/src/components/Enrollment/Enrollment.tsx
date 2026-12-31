@@ -2,7 +2,6 @@ import { useEffect, useRef, useState } from 'react';
 
 import { applicantPath } from '@/lib/applicantQr';
 import type { EnrollmentPrompt } from '@/lib/enrollment';
-import { CopyButton } from '@/components/CopyButton/CopyButton';
 import { Button } from '@/components/Button/Button';
 import { Input } from '@/components/Input/Input';
 import { Checkbox } from '@/components/Checkbox/Checkbox';
@@ -117,7 +116,7 @@ function Invitation({ prompt, onClose }: Props) {
         </Checkbox>
       )}
       {path && <ApprovalCode path={path} />}
-      {path && qr && <CopyButton key={qr} value={qr} label="Copy return code">Copy return code</CopyButton>}
+      {path && qr && <Button key={qr} copy={qr} label="Copy return code">Copy return code</Button>}
       {(phase === 'sending' || phase === 'pending') && <p>Closing this screen does not withdraw your request.</p>}
       <div className="flex flex-wrap gap-(--layout-gap)">
         {phase === 'consent' && <Button ref={join} type="button" disabled={(!existing && !store) || invalid} onClick={() => { heading.current?.focus(); submit(store, name); }}>Join</Button>}

@@ -2,7 +2,7 @@ import { useContext, useState } from 'react';
 import { VisualizationPrompt } from '@/lib/visualization-prompt';
 import type { Selection } from '@/components/DesktopPage/DesktopPage';
 import { TrashIcon } from '@/components/Icons/Icons';
-import { Button, CloseButton } from '@/components/Button/Button';
+import { Button } from '@/components/Button/Button';
 import { Textarea } from '@/components/Textarea/Textarea';
 
 export type BrowserComment = Selection & { id: string; url: string; comment: string };
@@ -65,7 +65,7 @@ export function BrowserComments({ notes, edit, onEdit, onChange, onClose }: Prop
     <div className="flex max-h-1/2 shrink-0 flex-col gap-(--layout-sm) overflow-auto border-b border-edge edge-start edge-end py-(--layout-md) type-ui">
       <div className="flex items-center justify-between gap-(--layout-md)">
         <span className="truncate emphasis-heading">{edit?.label ?? 'Comments'}</span>
-        <CloseButton aria-label="Close comments" onClick={onClose} />
+        <Button variant="close" aria-label="Close comments" onClick={onClose} />
       </div>
       {edit ? (
         <>

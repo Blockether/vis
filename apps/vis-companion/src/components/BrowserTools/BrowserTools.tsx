@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { Button, CloseButton } from '@/components/Button/Button';
+import { Button } from '@/components/Button/Button';
 import { Tabs } from '@/components/Tabs/Tabs';
 import { RefreshIcon } from '@/components/Icons/Icons';
 import type { Diagnostic } from '@/lib/useBrowserPage';
@@ -127,7 +127,7 @@ export function BrowserTools({ inspect, onClose }: Props) {
       actions: <div className="flex shrink-0 items-center icon-row pl-(--layout-icon-gap) edge-end">
       <Button variant="ghost" size="icon" aria-label="Refresh page diagnostics" title="Refresh" disabled={pending}
         onClick={() => reload(value => value + 1)}><RefreshIcon isBusy={pending} /></Button>
-      <CloseButton aria-label="Close page diagnostics" onClick={onClose} />
+      <Button variant="close" aria-label="Close page diagnostics" onClick={onClose} />
     </div> }}>
     {panel === 'trace.analyze' && <div className="flex shrink-0 items-center border-b border-edge">
       <Button variant="ghost" disabled={pending} onClick={toggleTrace}>{recording ? 'Stop recording' : 'Record trace'}</Button>

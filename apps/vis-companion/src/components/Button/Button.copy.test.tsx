@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
+import { Button } from '@/components/Button/Button';
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
-import { CopyButton } from './CopyButton';
 
 afterEach(() => {
   cleanup();
@@ -33,7 +33,7 @@ it('starts async clipboard writing inside the press and waits for the complete v
   const toggle = vi.fn();
   render(
     <div onClick={toggle}>
-      <CopyButton value={value} label="Copy activity" variant="edge" />
+      <Button copy={value} label="Copy activity" variant="plain" />
     </div>,
   );
   expect(value).not.toHaveBeenCalled();
@@ -61,7 +61,7 @@ it('reports a failed load and retries without copying partial text', async () =>
     .mockRejectedValueOnce(new Error('Reconnect to copy activity.'))
     .mockResolvedValueOnce('Complete activity');
   vi.stubGlobal('navigator', { ...navigator, clipboard: { writeText } });
-  render(<CopyButton value={value} label="Copy activity" />);
+  render(<Button copy={value} label="Copy activity" />);
   fireEvent.click(screen.getByRole('button', { name: 'Copy activity' }));
   expect(await screen.findByRole('alert')).toHaveTextContent('Reconnect to copy activity.');
   expect(writeText).not.toHaveBeenCalled();
@@ -81,7 +81,7 @@ it('aborts pending copy on unmount and never writes stale data', async () => {
   );
   const writeText = vi.fn().mockResolvedValue(undefined);
   vi.stubGlobal('navigator', { ...navigator, clipboard: { writeText } });
-  const view = render(<CopyButton value={value} label="Copy activity" />);
+  const view = render(<Button copy={value} label="Copy activity" />);
   fireEvent.click(screen.getByRole('button', { name: 'Copy activity' }));
   await waitFor(() => expect(value).toHaveBeenCalledTimes(1));
   view.unmount();
@@ -112,7 +112,7 @@ it.each(['write', 'item'])(
       throw new Error('Clipboard access denied.');
     });
     vi.stubGlobal('navigator', { ...navigator, clipboard: { write } });
-    render(<CopyButton value={value} label="Copy activity" />);
+    render(<Button copy={value} label="Copy activity" />);
     fireEvent.click(screen.getByRole('button', { name: 'Copy activity' }));
     expect(await screen.findByRole('alert')).toHaveTextContent('Clipboard access denied.');
     expect(value.mock.calls[0][0].aborted).toBe(true);
@@ -123,9 +123,23 @@ it.each(['write', 'item'])(
 it('keeps copy confirmation inside the same labelled button', async () => {
   const writeText = vi.fn().mockResolvedValue(undefined);
   vi.stubGlobal('navigator', { clipboard: { writeText } });
-  render(<CopyButton label="Copy session ID" value="session-42">Copy ID</CopyButton>);
+  render(<Button label="Copy session ID" copy="session-42">Copy ID</Button>);
   const button = screen.getByRole('button', { name: 'Copy session ID' });
   fireEvent.click(button);
   expect(button).toContainElement(await screen.findByText('Copied'));
   expect(writeText).toHaveBeenCalledWith('session-42');
+});
+
+it('uses the same face and disabled state for copy and ordinary actions', () => {
+  const writeText = vi.fn();
+  vi.stubGlobal('navigator', { ...navigator, clipboard: { writeText } });
+  render(<>
+    <Button variant="danger" disabled>Delete</Button>
+    <Button variant="danger" disabled copy="text" label="Copy">Copy</Button>
+  </>);
+  const [ordinary, copy] = screen.getAllByRole('button');
+  expect(copy.dataset.slot).toBe('button');
+  expect(copy.className).toContain(ordinary.className);
+  fireEvent.click(copy);
+  expect(writeText).not.toHaveBeenCalled();
 });

@@ -49,8 +49,7 @@ import { Select } from '@/components/Select/Select';
 import { Switch } from '@/components/Switch/Switch';
 import { Text } from '@/components/Text/Text';
 import { ToggleGroup, ToggleGroupItem } from '@/components/ToggleGroup/ToggleGroup';
-import { AddProviderButton } from '@/components/AddProviderButton/AddProviderButton';
-import { AddProviderPicker } from '@/components/AddProviderPicker/AddProviderPicker';
+import { AddProviderBand } from '@/components/AddProviderPicker/AddProviderPicker';
 import { ProviderRows } from '@/components/ProviderRows/ProviderRows';
 import { unscopedMessage } from '@/lib/provider-auth';
 import { useProviderAuth } from '@/hooks/useProviderAuth';
@@ -2143,7 +2142,6 @@ function ModelsPanel({
 }) {
   const auth = useProviderAuth(client, contextSessionId, machine);
   const { providers, err, note } = auth;
-  const [isAdding, setIsAdding] = useState(false);
   // A message that names a provider is painted inside THAT provider's row by
   // `ProviderNotice`; only what has no row left to live in surfaces here.
   const fleetErr = unscopedMessage(err, providers);
@@ -2170,8 +2168,7 @@ function ModelsPanel({
       )}
 
       <ProviderRows auth={auth} focusId={focusProviderId} />
-      <AddProviderButton auth={auth} isOpen={isAdding} onToggle={() => setIsAdding(!isAdding)} />
-      {isAdding && <AddProviderPicker auth={auth} onClose={() => setIsAdding(false)} />}
+      <AddProviderBand auth={auth} />
     </div>
   );
 

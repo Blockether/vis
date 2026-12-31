@@ -1,5 +1,5 @@
+import { Button } from '@/components/Button/Button';
 import { Fragment, memo } from 'react';
-import { CopyButton } from '@/components/CopyButton/CopyButton';
 import { applyMarks, extractMarks } from '@/lib/highlight-marks';
 import { CODE_DEFAULT_CLASS, highlightSegments, type SyntaxSegment } from '@/lib/syntax';
 
@@ -135,7 +135,7 @@ export const SyntaxCodeBlock = memo(function SyntaxCodeBlock({
           body, so a frameless block does not add a second, third, … chip. */}
       {!frameless && (
         <div data-code-copy className={`${compact ? 'type-trace-caption' : 'type-trace-detail'} absolute right-(--layout-md) top-(--layout-compact) z-10 box-content flex h-[1lh] items-center bg-code`}>
-          <CopyButton className="[&_svg]:size-(--icon-mark)" value={copyValue ?? source} label="Copy code" />
+          <Button className="[&_svg]:size-(--icon-mark)" copy={copyValue ?? source} label="Copy code" />
         </div>
       )}
       {/* Long lines wrap instead of scrolling sideways. Reported: scrolling a session with long

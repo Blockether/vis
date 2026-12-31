@@ -1,5 +1,4 @@
 import { useState } from 'react';
-import { MachineProjectsButton } from '@/components/MachineSwitcher/MachineSwitcher';
 import { Example } from '@/design/Example';
 import { ProjectsHeader } from './ProjectsHeader';
 
@@ -12,7 +11,7 @@ export default function ProjectsHeaderExample() {
   return (
     <Example component="ProjectsHeader" summary="The heading over the projects. It opens or folds all of them.">
       <div className={frame}>
-        <ProjectsHeader onFoldAll={setOpen}><MachineProjectsButton machine="tower" onPress={() => setOpen(true)} /></ProjectsHeader>
+        <ProjectsHeader onFoldAll={setOpen} add={{ machine: 'tower', open: () => setOpen(true) }} />
         <p className="px-(--layout-gutter) py-(--layout-sm) type-ui text-dialog-hint">{isOpen ? 'All projects are open.' : 'All projects are closed.'}</p>
       </div>
     </Example>

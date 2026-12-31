@@ -15,7 +15,7 @@ import { createPortal } from 'react-dom';
 import { cn } from '@/lib/utils';
 import { useEdgeBack } from '@/lib/edge-back';
 import { dialogHeaderVariants, dialogVariants } from './dialog-variants';
-import { CloseButton } from '@/components/Button/Button';
+import { Button } from '@/components/Button/Button';
 import { closeWith, overlayLayer, sessionLayer } from '@/lib/ui/layers';
 import { LIST_EDGE } from '@/components/Text/Text';
 import { CompactText } from '@/components/Text/text-context';
@@ -157,7 +157,7 @@ export const DialogPaneHeader = forwardRef<HTMLElement, DialogPaneHeaderProps>(f
       )}
       <span className="flex-1" />
       {actions}
-      {onClose && closeLabel && <CloseButton aria-label={closeLabel} onClick={onClose} />}
+      {onClose && closeLabel && <Button variant="close" aria-label={closeLabel} onClick={onClose} />}
     </header>
   );
 });
@@ -256,7 +256,7 @@ export const DialogHeader = forwardRef<HTMLElement, DialogHeaderProps>(function 
 }, ref) {
   const height = headerHeight(useContext(IsScreen) || isCloseLeading, band);
   const close = onClose
-    ? <CloseButton className={isCloseLeading ? undefined : 'w-9 max-sm:w-11'} size={isCloseLeading ? 'band-leading' : 'band'} aria-label={closeLabel} onClick={onClose} />
+    ? <Button variant="close" className={isCloseLeading ? undefined : 'w-9 max-sm:w-11'} size={isCloseLeading ? 'band-leading' : 'band'} aria-label={closeLabel} onClick={onClose} />
     : null;
   return (
     <header

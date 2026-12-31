@@ -1,5 +1,5 @@
 import { VoiceControls } from './VoiceControls';
-import { Button, ButtonBase, CloseButton } from '@/components/Button/Button';
+import { Button, ButtonBase } from '@/components/Button/Button';
 import { ComposerAttachmentPicker } from '@/components/ComposerAttachmentPicker/ComposerAttachmentPicker';
 import { ComposerPayloadShelf } from '@/scenes/ComposerPayloadShelf/ComposerPayloadShelf';
 import { ComposerResponseControls } from '@/components/ComposerResponseControls/ComposerResponseControls';
@@ -37,7 +37,7 @@ function ComposerNotice({ model }: { model: SessionViewModel }) {
               Save audio
             </ButtonBase>
           )}
-          <CloseButton
+          <Button variant="close"
             type="button"
             size="sm"
             className="pointer-events-auto"

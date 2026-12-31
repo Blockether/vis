@@ -14,7 +14,7 @@ import { DropdownMenu } from "@/components/DropdownMenu/DropdownMenu";
 import { workspaceTabClass } from "@/lib/ui/session-bar";
 import { ChevronIcon, FileTypeIcon, VisibilityIcon } from "@/components/Icons/Icons";
 import { OpenInMenu } from "@/scenes/OpenInMenu/OpenInMenu";
-import { Button, CloseButton } from "@/components/Button/Button";
+import { Button } from "@/components/Button/Button";
 import { isMarkdownMedia } from "@/lib/artifacts";
 import { cn } from "@/lib/utils";
 
@@ -64,7 +64,7 @@ function FilePathBar({
       </div>
       {onClose && <OpenInMenu client={client} sid={sid} path={path} line={line} onFailure={onFailure} />}
       {onClose && (
-        <CloseButton
+        <Button variant="close"
           size="sm"
           aria-label={`Close ${name}`}
           onClick={onClose}
@@ -376,7 +376,7 @@ export function FilePanel({
         {shown && <OpenInMenu key={shown.path} compact client={client} sid={sid} path={shown.path} line={shown.line} onFailure={read.setFailure} />}
         {files.length > 1 && <span data-close-rule aria-hidden="true" className="h-3 w-px shrink-0 bg-dialog-hint/40" />}
         {files.length > 1 && (
-          <CloseButton
+          <Button variant="close"
             aria-label="Close files"
             size="sm"
             className="narrow-glyph self-center"

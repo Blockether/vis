@@ -13,8 +13,9 @@ import { Alert } from '@/components/Alert/Alert';
 import { overlayLayer } from '@/lib/ui/layers';
 import { Text } from '@/components/Text/Text';
 import { NoticeToast } from '@/components/NoticeToast/NoticeToast';
-import { MachineGap, MachineProjectsButton, MachineSwitcher, MachineTab } from '@/components/MachineSwitcher/MachineSwitcher';
-import { NewSessionRow } from '@/components/NewSessionRow/NewSessionRow';
+import { MachineGap, MachineSwitcher, MachineTab } from '@/components/MachineSwitcher/MachineSwitcher';
+import { LoadingIcon, NewSessionIcon } from '@/components/Icons/Icons';
+import { LIST_MARK } from '@/lib/ui/navigator-style';
 import { SearchRow } from '@/components/SearchRow/SearchRow';
 import { ProjectsHeader } from '@/components/ProjectsHeader/ProjectsHeader';
 import { NavigatorSkeleton } from '@/components/NavigatorSkeleton/NavigatorSkeleton';
@@ -476,22 +477,33 @@ function useLayout(
   // machine the switch has picked.
   const projectsVerb =
     scopeMachine && !scopeMachine.error && !clientFor(scopeMachine.conn).isMember ? (
-      <MachineProjectsButton
-        machine={machineLabel(scopeMachine.conn)}
-        onPress={(anchor) => openProjectFolder(scopeMachine, anchor)}
-      />
-    ) : null;
+      {
+        machine: machineLabel(scopeMachine.conn),
+        open: (anchor: HTMLElement) => openProjectFolder(scopeMachine, anchor),
+      }
+    ) : undefined;
   // A new session starts in the project the picked machine moved in last.
   const currentProject = scopeMachine && !scopeMachine.error ? machineProject(scopeMachine) : null;
   const newSessionRoot = currentProject?.path;
+  const folder = newSessionRoot?.split('/').filter(Boolean).pop() ?? newSessionRoot;
+  const starting = !!newSessionRoot && !!scopeMachine && creating?.at === creationKey(clientFor(scopeMachine.conn).base, newSessionRoot);
   const newSessionRow =
     newSessionRoot && scopeMachine ? (
-      <NewSessionRow
-        where={newSessionRoot.split('/').filter(Boolean).pop() ?? newSessionRoot}
-        isBusy={creating?.at === creationKey(clientFor(scopeMachine.conn).base, newSessionRoot)}
-        disabled={creating !== null}
-        onPress={() => void createSession(scopeMachine.conn, newSessionRoot, undefined, currentProject?.projectId)}
-      />
+      <Button
+        variant="plain"
+        nativeClick
+        type="button"
+        disabled={creating !== null || starting}
+        aria-busy={starting || undefined}
+        title={folder ? `New session in ${folder}` : 'New session'}
+        onClick={() => void createSession(scopeMachine.conn, newSessionRoot, undefined, currentProject?.projectId)}
+        className="flex session-row-height w-full items-center gap-(--layout-gap) bg-panel px-(--layout-gutter) text-left type-navigation-copy emphasis-label text-white active:bg-hover disabled:opacity-(--disabled-action-opacity) mouse:hover:bg-hover"
+      >
+        <span className={LIST_MARK}>
+          {starting ? <LoadingIcon className="size-(--icon-row)" /> : <NewSessionIcon className="size-(--icon-row)" />}
+        </span>
+        New session
+      </Button>
     ) : null;
   // The folder browser's machine, read from the fleet on each render, so its known
   // roots follow the list.
@@ -571,9 +583,7 @@ function ProjectsList({ view }: { view: SessionsView }) {
           />
         ))}
         <div className="sticky top-0 z-20">
-          <ProjectsHeader onFoldAll={(open) => setFoldAll({ open, at: Date.now() })}>
-            {projectsVerb}
-          </ProjectsHeader>
+          <ProjectsHeader onFoldAll={(open) => setFoldAll({ open, at: Date.now() })} add={projectsVerb} />
         </div>
         <SharedProjects />
       </SharedProjectsProvider>

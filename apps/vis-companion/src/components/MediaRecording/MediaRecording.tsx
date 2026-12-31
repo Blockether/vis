@@ -82,7 +82,7 @@ export function MediaRecording({
    * `silent` when it read the whole thing and nobody spoke.
    */
   transcriptionStatus?: TranscriptionStatus;
-  /** A control docked at the caption's end, e.g. a `MediaShareButton`. */
+  /** A control docked at the caption's end, e.g. a `FileActionCells`. */
   action?: ReactNode;
   children: ReactNode;
 }) {

@@ -18,7 +18,7 @@ import { cn } from '@/lib/utils';
 import { EDGE_MARGIN, type MenuPosition } from '@/lib/anchored-menu';
 import { useBackLayer } from '@/lib/edge-back';
 import { CheckIcon, ChevronIcon } from '@/components/Icons/Icons';
-import { Button, ButtonBase, CloseButton } from '@/components/Button/Button';
+import { Button, ButtonBase } from '@/components/Button/Button';
 import {
   dropdownSurface,
   dropdownTrigger,
@@ -394,7 +394,7 @@ export const DropdownMenuLabel = forwardRef<HTMLElement, DropdownMenuLabelProps>
           <p className={cn(dropdownMenuLabelText, 'min-w-0 flex-1 self-center truncate')}>{children}</p>
         )}
         {cells}
-        <CloseButton size="band" aria-label={closeLabel} onClick={onClose} />
+        <Button variant="close" size="band" aria-label={closeLabel} onClick={onClose} />
       </header>
     );
   },

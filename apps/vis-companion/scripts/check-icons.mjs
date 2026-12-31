@@ -50,7 +50,7 @@ export async function checkControlIcons(page, width, mouse) {
     ['.search-band { --icon-row: 21px; --icon-mark: 11px; }', [21, 21, 11, row, 21, 11, row, mark]],
     ['.search-band { --icon-row: 17px; } .settings-view .search-band:not([data-transcript-preview] *) { --icon-row: 20px; }',
       [20, 17, mark, row, 17, mark, row, mark]],
-    ['[data-slot="copy-button"] { --icon-mark: 15px; }', [row, row, mark, row, row, mark, row, 15]],
+    ['[data-action="copy"] { --icon-mark: 15px; }', [row, row, mark, row, row, mark, row, 15]],
     ['[data-slot="select-trigger"] { --icon-row: 22px; }', [row, row, mark, 22, row, mark, 22, mark]],
     // The nearest rule wins over the shared value.
     [':root { --icon-row: 19px; } .search-band { --icon-row: 21px; }', [21, 21, mark, 19, 21, mark, 19, mark]],

@@ -24,7 +24,7 @@ export function MediaPlate({
   name?: string;
   /** The caption's right half, e.g. `PNG · 287KB`. */
   meta?: string;
-  /** A control docked at the caption's end, e.g. a clip's `MediaShareButton`. */
+  /** A control docked at the caption's end, e.g. a clip's `FileActionCells`. */
   action?: ReactNode;
   /** Only for a picture: its own size, or `null` until it is known. See `plateFit`. */
   size?: PictureSize | null;

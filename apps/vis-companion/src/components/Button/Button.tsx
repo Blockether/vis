@@ -29,7 +29,9 @@ import { forwardRef, type ButtonHTMLAttributes, type LabelHTMLAttributes, type R
 
 import { holdPageSelection, useTapPress } from '@/lib/use-tap-press';
 import { cn } from '@/lib/utils';
-import { ChevronIcon, CloseIcon, SidebarIcon } from '@/components/Icons/Icons';
+import { Spinner } from '@/components/Spinner/Spinner';
+import { useCopy, copyStatus, type ClipboardSource, type ClipboardFormat } from './use-copy';
+import { AlertIcon, CheckIcon, CopyIcon, ImageIcon, ChevronIcon, CloseIcon, SidebarIcon } from '@/components/Icons/Icons';
 import { buttonControlClass, iconSize } from '@/lib/ui/classes';
 import { inlineChip } from '@/lib/ui/inline-chip-variants';
 import { buttonVariants, getButtonBehavior } from './button-variants';
@@ -100,10 +102,14 @@ type ButtonProps = ButtonHTMLAttributes<HTMLButtonElement> & ButtonStyle & {
 };
 
 // A ref lets the owner measure an anchor or return focus to the same control.
-export const Button = forwardRef<HTMLButtonElement, ButtonProps>(function ButtonControl(
+export const Button = forwardRef<HTMLButtonElement, ButtonProps | CopyProps>(function Button(props, ref) {
+  return 'copy' in props ? <ClipboardAction {...props} ref={ref} /> : <ButtonFace {...props} ref={ref} />;
+});
+
+const ButtonFace = forwardRef<HTMLButtonElement, ButtonProps>(function ButtonFace(
   {
     variant = 'default',
-    size = 'default',
+    size: requestedSize,
     align,
     asChild = false,
     nativeClick = false,
@@ -121,6 +127,7 @@ export const Button = forwardRef<HTMLButtonElement, ButtonProps>(function Button
   },
   ref,
 ) {
+  const size = requestedSize ?? (variant === 'close' ? 'icon' : 'default');
   const face = disabled && variant === 'band-primary' ? 'band' : variant;
   const behavior = getButtonBehavior(face, size);
   const tapPress = useTapPress(
@@ -153,6 +160,8 @@ export const Button = forwardRef<HTMLButtonElement, ButtonProps>(function Button
       asChild={asChild}
       ref={ref}
       data-slot="button"
+      data-action={face === 'close' || face === 'sidebar' ? face : undefined}
+      title={face === 'close' ? props['aria-label'] : undefined}
       data-shaped={!trailingAction && (behavior === 'form' || (face === 'info' && !inline)) || undefined}
       type={type ?? defaultType}
       disabled={disabled}
@@ -207,6 +216,10 @@ function renderButtonContent(
   isComposer: boolean,
   children: ReactNode,
 ) {
+  if (variant === 'close') return size === 'band-leading'
+    ? <ChevronIcon back className={iconSize.action} />
+    : <CloseIcon className={iconSize.action} />;
+  if (variant === 'sidebar' && children == null) return <SidebarIcon className={iconSize.action} aria-hidden />;
   if (isComposer) return <span className="relative grid place-items-center [&>svg]:size-(--icon-action)">{children}</span>;
   if (variant === 'band' || variant === 'band-primary') {
     return (
@@ -222,59 +235,6 @@ function renderButtonContent(
   }
   return children;
 }
-
-type CloseButtonProps = ButtonHTMLAttributes<HTMLButtonElement> & {
-  'aria-label': string;
-  size?: 'icon' | 'sm' | 'band' | 'band-leading';
-};
-
-/** The close mark uses a chevron when the leading cell goes back to a parent screen. */
-export const CloseButton = forwardRef<HTMLButtonElement, CloseButtonProps>(function CloseButton(
-  { 'aria-label': label, size = 'icon', ...props },
-  ref,
-) {
-  return (
-    <Button ref={ref} data-slot="close-button" variant="close" size={size} aria-label={label} title={label} {...props}>
-      {size === 'band-leading' ? (
-        <ChevronIcon back className={iconSize.action} />
-      ) : (
-        <CloseIcon className={iconSize.action} />
-      )}
-    </Button>
-  );
-});
-CloseButton.displayName = 'CloseButton';
-
-type SidebarToggleProps = ButtonHTMLAttributes<HTMLButtonElement> & {
-  open: boolean;
-  onOpenChange?: (open: boolean) => void;
-};
-
-/** Keep the toggle at the pane edge so it stays in place when the session list closes. */
-export const SidebarToggle = forwardRef<HTMLButtonElement, SidebarToggleProps>(function SidebarToggle(
-  { open, onOpenChange, onClick, ...props },
-  ref,
-) {
-  const label = open ? 'Hide the session list' : 'Show the session list';
-  return (
-    <Button
-      ref={ref}
-      data-slot="sidebar-toggle"
-      variant="sidebar"
-      aria-label={label}
-      title={label}
-      aria-expanded={open}
-      onClick={(event) => {
-        onClick?.(event);
-        if (!event.defaultPrevented) onOpenChange?.(!open);
-      }}
-      {...props}
-    >
-      <SidebarIcon className={iconSize.action} aria-hidden />
-    </Button>
-  );
-});
-SidebarToggle.displayName = 'SidebarToggle';
 
 type LoadMoreProps = ButtonHTMLAttributes<HTMLButtonElement> & {
   'aria-label': string;
@@ -325,3 +285,113 @@ export const LoadMore = forwardRef<HTMLButtonElement | HTMLDivElement, LoadMoreP
   );
 });
 LoadMore.displayName = 'LoadMore';
+
+type CopyProps = Omit<ButtonProps, 'type' | 'value' | 'onError'> & {
+  copy: ClipboardSource;
+  format?: ClipboardFormat;
+  label: string;
+  /** Keep this glyph in place and show status in ink. */
+  fixedIcon?: ReactNode;
+  onError?: (message: string) => void;
+};
+
+const FIXED_ICON_INK = { idle: '', copying: '', copied: 'text-ok', error: 'text-err-ink' };
+
+function CopyFailure({ message }: { message: string }) {
+  if (!message) return null;
+  return <span role="alert" className="sr-only">{message} Try again.</span>;
+}
+
+function CopyValue({ compact, children }: { compact: boolean; children: ReactNode }) {
+  return <span className={cn('min-w-0 truncate', compact && 'hidden sm:inline')}>{children}</span>;
+}
+
+/**
+ * Copy without activating the surrounding header. An icon shows the result.
+ * Pass children to keep a value, such as a session ID, visible.
+ */
+function ClipboardAction({
+  ref,
+  asChild = false,
+  fixedIcon,
+  leadingIcon,
+  trailingIcon,
+  copy: value,
+  format: type = 'text/plain',
+  label,
+  title,
+  onError,
+  size = 'default',
+  variant,
+  className,
+  children,
+  disabled,
+  onClick,
+  ...props
+}: CopyProps & { ref?: Ref<HTMLButtonElement> }) {
+  const { copy, isCopied, isCopying, error } = useCopy({ value, type, label, onClick, onError, disabled });
+  const isDisabled = disabled || isCopying;
+  const { status, statusLabel, statusTitle } = copyStatus({ isCopying, isCopied, error, label, title });
+  const failure = <CopyFailure message={onError ? '' : error} />;
+  const iconOnly = children === undefined;
+  const compact = size === 'sm';
+  const { icon } = copyGlyph({ iconOnly, compact, type, status });
+  const showResult = !iconOnly && !compact && !onError && !asChild;
+  const content = !iconOnly && (asChild
+    ? <Slottable child={children}>{(child) => <CopyValue compact={compact}>{child}</CopyValue>}</Slottable>
+    : <CopyValue compact={compact}>{children}</CopyValue>);
+  const idleIcon = status === 'idle' ? leadingIcon ?? icon : icon;
+  const control = (
+    <ButtonFace
+      asChild={asChild}
+      ref={ref}
+      type={asChild ? undefined : 'button'}
+      variant={variant ?? (iconOnly || compact ? 'ghost' : 'outline')}
+      size={iconOnly ? (compact ? 'icon' : size === 'default' ? 'icon-roomy' : size) : compact ? 'default' : size}
+      nativeClick={!iconOnly}
+      leadingIcon={iconOnly || asChild || leadingIcon === null ? undefined : idleIcon}
+      trailingIcon={trailingIcon}
+      aria-label={statusLabel}
+      data-action="copy"
+      aria-busy={isCopying || undefined}
+      disabled={isDisabled}
+      title={statusTitle}
+      onClick={copy}
+      className={cn(iconOnly ? fixedIcon && FIXED_ICON_INK[status] : [
+        'max-w-full',
+        compact && 'min-w-(--layout-control-width) px-(--layout-sm) sm:min-w-[6ch]',
+        !compact && isCopied && 'border-ok',
+        !compact && error && 'border-err',
+      ], className)}
+      {...props}
+    >
+      {iconOnly ? fixedIcon ?? icon : asChild && icon}
+      {iconOnly && fixedIcon && <span className="sr-only" role="status">{isCopied ? statusLabel : ''}</span>}
+      {showResult ? <span className="relative grid min-w-0">
+        <span className={cn('truncate', isCopied && 'invisible')}>{children}</span>
+        {isCopied && <span role="status" className="absolute inset-0 truncate">Copied</span>}
+      </span> : content}
+      {!showResult && failure}
+    </ButtonFace>
+  );
+  if (!showResult || !error) return control;
+  return <>{control}<span role="alert">Could not copy. Try again.</span></>;
+}
+
+function copyGlyph({ iconOnly, compact, type, status }: {
+  iconOnly: boolean;
+  compact: boolean;
+  type: ClipboardFormat;
+  status: keyof typeof FIXED_ICON_INK;
+}) {
+  // The filled face uses the border for status. Status ink on the fill has low contrast.
+  const icon = {
+    copying: <Spinner className={iconOnly ? undefined : 'size-(--icon-mark) [&_svg]:size-(--icon-mark)'} />,
+    copied: <CheckIcon className={cn('size-(--icon-mark)', (iconOnly || compact) && 'text-ok')} />,
+    error: <AlertIcon className={cn('size-(--icon-mark)', (iconOnly || compact) && 'text-err-ink')} />,
+    idle: iconOnly && type === 'image/png'
+      ? <ImageIcon className="size-(--icon-mark)" />
+      : <CopyIcon className={cn('size-(--icon-mark)', !iconOnly && 'opacity-(--muted-opacity)')} />,
+  }[status];
+  return { icon };
+}

@@ -3,7 +3,6 @@ import { APP_LOG_FILTERS, logClock, logFilterCounts, logText, shownLog, type App
 import type { ViewLogEntry, ViewLogLevel } from '@/lib/wire.generated';
 import { ChevronIcon } from '@/components/Icons/Icons';
 import { CollapsibleContent } from '@/components/Collapsible/Collapsible';
-import { CopyButton } from '@/components/CopyButton/CopyButton';
 import { ToggleGroup, ToggleGroupItem } from '@/components/ToggleGroup/ToggleGroup';
 import { Button } from '@/components/Button/Button';
 import { cn } from '@/lib/utils';
@@ -124,7 +123,7 @@ export function AppLogPanel({
             </ToggleGroupItem>
           ))}
         </ToggleGroup>
-        <CopyButton value={logText(shown)} label="Copy all" className="ml-auto" />
+        <Button copy={logText(shown)} label="Copy all" className="ml-auto" />
       </div>
       <ol
         aria-label="Log entries"

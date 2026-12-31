@@ -29,13 +29,12 @@ const bandBox =
   'grid shrink-0 place-items-center self-stretch whitespace-nowrap face-app type-action-key emphasis-strong focus-visible:outline-none focus-visible:ring-(length:--focus-width) focus-visible:ring-inset focus-visible:ring-accent-edge disabled:opacity-(--disabled-action-opacity)';
 const teamFocus = 'rounded-none focus-visible:outline-none focus-visible:ring-(length:--focus-thin-width) focus-visible:ring-inset focus-visible:ring-accent-edge';
 
-// Button and IconButton: primary → default, secondary → outline, quiet → ghost,
-// Danger, remove and overlay keep their names.
-// TextButton → link (token, band and tally have their own variants).
-// MetaButton → meta or meta-picker. ComposerButton tones → composer and composer-*.
-// SurfaceButton → surface. BandButton → band or band-primary. IconLink → external-link.
-// ExecutionAction → execution. CloseButton, SidebarToggle and LoadMore use their own faces.
-// Text and meta compact → sm. Icon compact → icon, default → icon-roomy, band → icon-band.
+// Reach into the gutter without moving the icon.
+export const edgeIconClass = [
+  iconControlClass,
+  'grid h-auto w-8 shrink-0 self-stretch items-center justify-items-end bg-transparent text-dialog-hint transition-colors enabled:hover:text-white [&>svg]:mr-(--layout-gutter) -mr-(--layout-gutter) after:absolute after:top-0 after:bottom-0 after:left-0 after:-right-3 after:content-[""] motion-reduce:transition-none sm:w-9 sm:after:-right-2 mouse:h-auto mouse:w-7 mouse:after:content-none',
+].join(' ');
+
 export const buttonVariants = cva('', {
   variants: {
     variant: {

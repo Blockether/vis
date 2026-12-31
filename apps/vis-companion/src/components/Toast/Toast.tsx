@@ -1,7 +1,7 @@
 import type { VariantProps } from 'class-variance-authority';
 import { forwardRef, type ComponentPropsWithoutRef, type CSSProperties } from 'react';
 import { cn } from '@/lib/utils';
-import { ButtonBase, CloseButton } from '@/components/Button/Button';
+import { ButtonBase, Button } from '@/components/Button/Button';
 import { toastFillVariants, toastTrackVariants, toastVariants } from './toast-variants';
 
 type ToastProps = ComponentPropsWithoutRef<'div'> & VariantProps<typeof toastVariants> & {
@@ -32,7 +32,7 @@ export const Toast = forwardRef<HTMLDivElement, ToastProps>(function Toast({
 }, ref) {
   const isPaged = page !== undefined && page.total > 1;
   const isHeaded = Boolean(title || source);
-  const close = <CloseButton aria-label="Dismiss" onClick={onDismiss} />;
+  const close = <Button variant="close" aria-label="Dismiss" onClick={onDismiss} />;
   const turn = 'grid size-6 shrink-0 place-items-center text-muted hover:text-dialog-foreground';
 
   return (

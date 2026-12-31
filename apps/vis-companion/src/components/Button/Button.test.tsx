@@ -2,7 +2,7 @@
 import { globSync, readFileSync } from 'node:fs';
 import { fireEvent, render } from '@testing-library/react';
 import { expect, it, vi } from 'vitest';
-import { Button, CloseButton, InlineButton, SidebarToggle } from './Button';
+import { Button, InlineButton } from './Button';
 
 // Chromium needs a non-focusable text surface for drag selection.
 it('keeps the inline label selectable and delegates activation to a native button', () => {
@@ -52,7 +52,7 @@ it('does not pass the touch click to the next row after removal', () => {
 
 it('allows the next tap when WebKit skips the previous click', () => {
   const press = vi.fn();
-  const view = render(<><Button size="icon">First</Button><CloseButton aria-label="Close" onClick={press} /></>);
+  const view = render(<><Button size="icon">First</Button><Button variant="close" aria-label="Close" onClick={press} /></>);
   const first = view.getByText('First');
   const close = view.getByRole('button', { name: 'Close' });
   const tap = { pointerType: 'touch', button: 0 };
@@ -66,7 +66,7 @@ it('allows the next tap when WebKit skips the previous click', () => {
 
 // User report: on a phone, the header icons were as small as the ones for a mouse.
 it('gives the sidebar glyph the action size', () => {
-  const view = render(<SidebarToggle open={false} />);
+  const view = render(<Button variant="sidebar" aria-label="Show the session list" aria-expanded={false} />);
   expect(view.getByRole('button').querySelector('svg')).toHaveClass('size-(--icon-action)');
 });
 
@@ -124,4 +124,8 @@ it('keeps the trailing action separate with or without a leading icon', () => {
   expect(open).toHaveBeenCalledOnce();
   expect(close).toHaveBeenCalledOnce();
   expect(view.container.querySelector('button button')).toBeNull();
+});
+
+it('keeps task-specific buttons in the shared Button gallery entry', () => {
+  expect(globSync('src/components/*Button/*.example.tsx')).toEqual(['src/components/Button/Button.example.tsx']);
 });

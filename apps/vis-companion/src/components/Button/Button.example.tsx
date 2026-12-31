@@ -1,5 +1,4 @@
 import { useState } from 'react';
-import { CopyButton } from '@/components/CopyButton/CopyButton';
 import { ButtonGlyph, IconPicker, type IconChoice } from '@/design/ButtonIcons';
 import { Example } from '@/design/Example';
 import { Button } from './Button';
@@ -27,15 +26,16 @@ function ButtonRow(sample: typeof buttonSamples[number]) {
     <div data-button-example className="grid w-full grid-cols-[min(8rem,38%)_minmax(0,1fr)] items-center gap-x-(--layout-lg) gap-y-(--layout-sm) @lg/preview:grid-cols-[8rem_10rem_auto]">
       <span data-variant-label className="type-ui emphasis-strong">{variant}</span>
       <div data-sample className="flex items-center">
-        {variant === 'outline' ? (
-          <CopyButton value="session-42" label="Copy session ID" leadingIcon={leadingIcon ?? null} trailingIcon={trailingIcon}>{label}</CopyButton>
-        ) : (
-          <Button type="button" variant={variant} leadingIcon={leadingIcon} trailingIcon={trailingIcon}
-            trailingAction={canRemove ? { 'aria-label': 'Remove image', onClick: () => setRemoved(true) } : undefined}
-            onClick={removed ? () => setRemoved(false) : undefined}>
-            {removed ? 'Restore' : label}
-          </Button>
-        )}
+        <Button
+          {...(variant === 'outline' ? { copy: 'session-42', label: 'Copy session ID' } : { type: 'button' as const })}
+          variant={variant}
+          leadingIcon={leadingIcon ?? null}
+          trailingIcon={trailingIcon}
+          trailingAction={canRemove ? { 'aria-label': 'Remove image', onClick: () => setRemoved(true) } : undefined}
+          onClick={removed ? () => setRemoved(false) : undefined}
+        >
+          {removed ? 'Restore' : label}
+        </Button>
       </div>
       <div className="col-span-2 flex items-center justify-between gap-(--layout-md) @lg/preview:col-span-1 @lg/preview:justify-start @lg/preview:gap-(--layout-xl)">
         <IconPicker variant={variant} side="left" value={left} change={setLeft} />

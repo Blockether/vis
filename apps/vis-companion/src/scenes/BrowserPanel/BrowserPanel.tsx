@@ -23,7 +23,7 @@ import { PageSurface, type Viewport } from '@/components/PageSurface/PageSurface
 import { BrowserRegion } from '@/components/BrowserRegion/BrowserRegion';
 import { DesktopPage, type PageEvent, type PageHandle, type Selection } from '@/components/DesktopPage/DesktopPage';
 import { ArrowOutIcon, CodeIcon, CopyIcon, DeviceIcon, KeyArrowIcon, RefreshIcon, SelectIcon, ThinkingIcon, WebLinkIcon } from '@/components/Icons/Icons';
-import { Button, CloseButton } from '@/components/Button/Button';
+import { Button } from '@/components/Button/Button';
 import { iconSize } from '@/lib/ui/classes';
 import { DropdownMenu } from '@/components/DropdownMenu/DropdownMenu';
 import { Input } from '@/components/Input/Input';
@@ -448,7 +448,7 @@ export function BrowserPanel({ slot, active, session, scope, focused = true }: {
       <div hidden={clearing} className="contents hidden:hidden">
       {notice && <div role="status" className="flex items-center justify-between edge-start edge-end type-ui text-fg">
         <Button variant="ghost" onClick={() => { notify(''); setSheet('downloads'); }}>{notice}</Button>
-        <CloseButton aria-label="Dismiss download" onClick={() => notify('')} />
+        <Button variant="close" aria-label="Dismiss download" onClick={() => notify('')} />
       </div>}
       {privatePage && <div role="status" className="edge-start edge-end type-ui text-fg">
         AutoFill protects this tab from agent control. Choose New page to resume.

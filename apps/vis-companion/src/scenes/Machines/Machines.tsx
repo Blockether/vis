@@ -28,7 +28,6 @@ import { menuPosition, type MenuPosition } from '@/lib/anchored-menu';
 import { Alert } from '@/components/Alert/Alert';
 import { Button } from '@/components/Button/Button';
 import { CollapsibleContent } from '@/components/Collapsible/Collapsible';
-import { CopyButton } from '@/components/CopyButton/CopyButton';
 import { Input } from '@/components/Input/Input';
 import { Item } from '@/components/Item/Item';
 import { Spinner } from '@/components/Spinner/Spinner';
@@ -770,7 +769,7 @@ function PairCommand({ value }: { value: string }) {
           </Fragment>
         ))}
       </code>
-      <CopyButton value={value} label="Copy command" size="sm" />
+      <Button copy={value} label="Copy command" size="sm" />
     </div>
   );
 }

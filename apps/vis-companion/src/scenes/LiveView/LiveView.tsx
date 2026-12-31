@@ -35,7 +35,6 @@ import { Tabs } from '@/components/Tabs/Tabs';
 import { flipSort, jsonEqual, type SortSlot } from '@/lib/live-expr';
 import { LiveState } from '@/lib/live-logic';
 import { CollapsibleTrigger, CollapsibleContent } from '@/components/Collapsible/Collapsible';
-import { CopyButton } from '@/components/CopyButton/CopyButton';
 import { Input } from '@/components/Input/Input';
 import { ItemChoice, Item } from '@/components/Item/Item';
 import { Button } from '@/components/Button/Button';
@@ -863,10 +862,10 @@ function LogRows({
           <Button type="submit" variant="outline" size="panel">
             Search
           </Button>
-          <CopyButton
+          <Button
             label="Copy"
             onError={setCopyError}
-            value={async () =>
+            copy={async () =>
               (search
                 ? (result?.page.lines ?? [])
                 : (head?.lines ?? []).concat(node.lines)
@@ -874,7 +873,7 @@ function LogRows({
             }
           >
             Copy
-          </CopyButton>
+          </Button>
         </span>
       </form>
       {copyError && (

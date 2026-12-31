@@ -1,5 +1,5 @@
+import { Button } from '@/components/Button/Button';
 import { memo } from 'react';
-import { CopyButton } from '@/components/CopyButton/CopyButton';
 import { keyed } from '@/lib/keyed';
 
 type DiffLineKind = 'add' | 'del' | 'ctx';
@@ -122,7 +122,7 @@ export const DiffBlock = memo(function DiffBlock({
     >
       {!frameless && (
         <div data-code-copy className={`${compact ? 'type-trace-caption' : 'type-trace-detail'} absolute right-(--layout-md) top-(--layout-compact) z-10 box-content flex h-[1lh] items-center bg-code py-(--layout-pixel)`}>
-          <CopyButton className="[&_svg]:size-(--icon-mark)" value={value} label="Copy code" />
+          <Button className="[&_svg]:size-(--icon-mark)" copy={value} label="Copy code" />
         </div>
       )}
       <div

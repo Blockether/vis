@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type RefObject } from 'react';
-import { Button, CloseButton } from '@/components/Button/Button';
+import { Button } from '@/components/Button/Button';
 import { Input } from '@/components/Input/Input';
 import { KeyArrowIcon } from '@/components/Icons/Icons';
 import type { PageHandle } from '@/components/DesktopPage/DesktopPage';
@@ -68,6 +68,6 @@ export function BrowserFind({ native, searchFrame, close }: Props) {
     <span role="status" className="max-w-full break-words type-ui text-dialog-hint">{result}</span>
     <Button size="icon" variant="ghost" aria-label="Previous match" title="Previous match" onClick={() => search(true)}><KeyArrowIcon direction="up" /></Button>
     <Button size="icon" variant="ghost" aria-label="Next match" title="Next match" onClick={() => search(false)}><KeyArrowIcon direction="down" /></Button>
-    <CloseButton aria-label="Close find" onClick={close} />
+    <Button variant="close" aria-label="Close find" onClick={close} />
   </div>;
 }

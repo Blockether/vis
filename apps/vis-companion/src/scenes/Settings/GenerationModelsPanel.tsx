@@ -5,7 +5,8 @@ import { Text } from '@/components/Text/Text';
 import type { GatewayClient } from '@/lib/gateway';
 import type { GenerationModels } from '@/lib/wire.generated';
 import { GenerationIcon, RefreshIcon } from '@/components/Icons/Icons';
-import { ModelDisclosure } from '@/components/ModelDisclosure/ModelDisclosure';
+import { SettingsDisclosure } from '@/components/SettingsDisclosure/SettingsDisclosure';
+import { modelCount } from './model-count';
 import { SettingsItemList } from '@/components/SettingsItemList/SettingsItemList';
 
 type Client = Pick<GatewayClient, 'generationModels'>;
@@ -55,8 +56,8 @@ export function GenerationModelsPanel({ defaultOpen = false, client }: { default
 
   return (
     <>
-      <ModelDisclosure icon={<GenerationIcon className="size-(--icon-row)" />} label="Generation"
-        count={catalog?.models.length} failed={failed}
+      <SettingsDisclosure icon={<GenerationIcon className="size-(--icon-row)" />} label="Generation"
+        value={modelCount(catalog?.models.length, failed)}
         isOpen={expanded} onClick={() => setExpanded(!expanded)} />
       {expanded && (
         <SettingsItemList className="settings-expanded pl-(--layout-indent)">

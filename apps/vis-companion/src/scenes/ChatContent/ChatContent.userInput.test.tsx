@@ -128,7 +128,7 @@ describe('a queued message delivered into the turn', () => {
       const queued = bands(container)[0].firstElementChild!;
       expect(queued.className).toBe(sent.className);
       expect(sent).toHaveClass('transcript-row-height', 'mb-(--layout-sm)');
-      const copies = [sent, queued].map((header) => header.querySelector('[data-slot="copy-button"]')!);
+      const copies = [sent, queued].map((header) => header.querySelector('[data-action="copy"]')!);
       for (const copy of copies) expect(copy).toHaveClass('[&_svg]:size-(--icon-mark)');
       await act(async () => { fireEvent.click(copies[1]); });
       expect(writeText).toHaveBeenCalledExactlyOnceWith('First.\n\nSecond.');
@@ -247,8 +247,8 @@ describe('a queued message delivered into the turn', () => {
     expect(panel.getAttribute('aria-label')).toBe('Pasted');
     // No header and no copy: the chip names the paste, and close is the one control.
     expect(panel.textContent).not.toContain('Pasted');
-    expect(panel.querySelector('[data-slot="copy-button"]')).toBeNull();
-    expect(panel.querySelector('[data-slot="close-button"]')).toHaveClass('right-(--layout-gutter)', 'top-(--layout-gutter)');
+    expect(panel.querySelector('[data-action="copy"]')).toBeNull();
+    expect(panel.querySelector('[data-action="close"]')).toHaveClass('right-(--layout-gutter)', 'top-(--layout-gutter)');
     const lines = Array.from(panel.querySelectorAll('[data-paste-body] > :not(:has([data-slot]))'), (line) => line.textContent);
     expect(chip.querySelector('code')?.textContent).toBe(paste);
     expect(lines).toEqual(['Problem: crash', 'Actual: blank window']);

@@ -1,7 +1,6 @@
 import { type ReactNode } from 'react';
 import { useClock } from '@/lib/clock';
 import { shortAge } from '@/lib/fleet';
-import { FolderPlusIcon } from '@/components/Icons/Icons';
 import { Button } from '@/components/Button/Button';
 import { cn } from '@/lib/utils';
 
@@ -115,38 +114,6 @@ export function MachineTab({
       )}
       {hasUnread && <span className="sr-only">{unread} unread</span>}
       {note && <span className={isNoteError ? 'text-err' : 'opacity-(--hover-opacity)'}>{note}</span>}
-    </Button>
-  );
-}
-
-/**
- * ADD A PROJECT to one machine, from the strip that names that machine.
- *
- * It opens that machine's folder browser (`ProjectFolderSheet`) straight away. There is
- * no inventory behind it: each project's own menu renames it, moves it to another
- * folder or deletes it, so the list itself is the inventory.
- *
- * It names the machine for assistive technology and anchors the
- * sheet without changing the measured box on press.
- */
-export function MachineProjectsButton({
-  machine,
-  onPress,
-}: {
-  machine: string;
-  onPress: (anchor: HTMLElement) => void;
-}) {
-  const label = `New project on ${machine}`;
-  const title = `New project on ${machine} — choose its folder`;
-  return (
-    <Button
-      size="icon"
-      variant="ghost"
-      aria-label={label}
-      title={title}
-      onClick={(event) => onPress(event.currentTarget)}
-    >
-      <FolderPlusIcon className="size-(--icon-action)" />
     </Button>
   );
 }

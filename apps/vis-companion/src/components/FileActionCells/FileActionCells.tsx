@@ -1,4 +1,7 @@
-import { type ReactNode } from 'react';
+import { archiveOpenVerb, keepArchive } from '@/lib/artifact-open';
+import { artifactShareVerb, shareArtifact } from '@/lib/artifact-share';
+import { isZipMedia } from '@/lib/artifacts';
+import { useState, type ReactNode } from 'react';
 import { type FileVerb } from '@/lib/artifact-save';
 import { ArrowOutIcon, CircleXIcon, DownloadIcon, ShareIcon } from '@/components/Icons/Icons';
 import { DropdownMenuItem } from '@/components/DropdownMenu/DropdownMenu';
@@ -15,13 +18,17 @@ function verbIcon(verb: FileVerb, className?: string): ReactNode {
   return <DownloadIcon className={className} />;
 }
 
-export function FileActionCells({ verbs, press, isBusy, inMenu, run }: {
+type FileActions = {
   verbs: readonly FileVerb[];
   press: Press;
   isBusy: boolean;
   inMenu: boolean;
   run: (verb: FileVerb) => void;
-}) {
+};
+
+export function FileActionCells(props: FileActions | ShareFile) {
+  if ('load' in props) return <FileShare {...props} />;
+  const { verbs, press, isBusy, inMenu, run } = props;
   const cells = verbs.map((verb) => {
     const isPressed = press?.verb === verb;
     const isFailed = isPressed && press.isFailed;
@@ -72,6 +79,63 @@ export function FileActionNotice({ status, error }: { status: string; error: str
           {error}
         </div>
       ) : null}
+    </>
+  );
+}
+
+type ShareFile = {
+  name: string;
+  mediaType?: string;
+  /** What the outcome and the share sheet call this file, e.g. `Video`. */
+  noun?: string;
+  /** Resolves the file's original bytes. */
+  load: () => Promise<Blob>;
+};
+
+function FileShare({
+  name,
+  mediaType = '',
+  noun = 'File',
+  load,
+}: ShareFile) {
+  // Probed once: the share sheet cannot appear or disappear under a mounted file.
+  const [archive] = useState(() => isZipMedia(mediaType, name));
+  const [verb] = useState(() => (archive ? archiveOpenVerb() : artifactShareVerb(name, mediaType)));
+  const [busy, setBusy] = useState(false);
+  const [notice, setNotice] = useState('');
+  const share = async () => {
+    setBusy(true);
+    setNotice('');
+    try {
+      const blob = await load();
+      if (archive) setNotice(await keepArchive(blob, name, mediaType));
+      else setNotice(await shareArtifact(blob, name, mediaType, {
+        dialogTitle: `Share ${noun.toLowerCase()}`,
+        noun,
+      }));
+    } catch {
+      setNotice(archive ? 'Could not save archive. Try again.' : `Could not share ${noun.toLowerCase()}. Try again.`);
+    }
+    setBusy(false);
+  };
+  return (
+    <>
+      <span role="status" className="shrink-0 empty:hidden">
+        {notice}
+      </span>
+      {/* The glyph sits on the name's inset, and its touch reach stays off the
+          clip's own controls above the caption. */}
+      <Button
+        size="icon"
+        variant="ghost"
+        aria-label={`${verb} ${name}`}
+        title={`${verb} ${name}`}
+        disabled={busy}
+        className="-my-(--layout-xs) after:top-0 after:translate-y-0"
+        onClick={() => void share()}
+      >
+        {verbIcon(verb.startsWith('Show in') ? 'Open in app' : verb === 'Share' ? 'Share' : 'Download')}
+      </Button>
     </>
   );
 }

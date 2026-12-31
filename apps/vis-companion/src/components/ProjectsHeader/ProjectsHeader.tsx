@@ -1,5 +1,5 @@
-import { type ReactNode } from 'react';
-import { CollapseAllIcon, ExpandAllIcon, DropdownChevronIcon } from '@/components/Icons/Icons';
+import { Button } from '@/components/Button/Button';
+import { FolderPlusIcon, CollapseAllIcon, ExpandAllIcon, DropdownChevronIcon } from '@/components/Icons/Icons';
 import { DropdownMenu } from '@/components/DropdownMenu/DropdownMenu';
 
 /**
@@ -8,12 +8,12 @@ import { DropdownMenu } from '@/components/DropdownMenu/DropdownMenu';
  */
 export function ProjectsHeader({
   onFoldAll,
-  children,
+  add,
 }: {
   /** Fold or open every project on the list. */
   onFoldAll: (open: boolean) => void;
   /** The add-project button, when a machine can take one. */
-  children?: ReactNode;
+  add?: { machine: string; open: (anchor: HTMLElement) => void };
 }) {
   return (
     <div
@@ -36,7 +36,17 @@ export function ProjectsHeader({
         />
       </span>
       <span className="flex shrink-0 items-center pr-(--layout-gutter) row-reach">
-        {children}
+        {add && (
+          <Button
+            size="icon"
+            variant="ghost"
+            aria-label={`New project on ${add.machine}`}
+            title={`New project on ${add.machine} — choose its folder`}
+            onClick={event => add.open(event.currentTarget)}
+          >
+            <FolderPlusIcon className="size-(--icon-action)" />
+          </Button>
+        )}
       </span>
     </div>
   );

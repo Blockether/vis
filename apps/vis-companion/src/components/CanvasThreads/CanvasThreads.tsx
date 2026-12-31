@@ -16,7 +16,7 @@ import type { AppNodeActions } from '@/lib/ui/app-node-actions';
 import { ActionStatus } from '@/components/ActionStatus/ActionStatus';
 import { DraftEditor } from '@/components/DraftEditor/DraftEditor';
 import { AppIcon, CheckIcon, PencilIcon, PlusIcon, TrashIcon } from '@/components/Icons/Icons';
-import { Button, CloseButton } from '@/components/Button/Button';
+import { Button } from '@/components/Button/Button';
 
 const draftLimit = viewSchema.$defs.component.oneOf
   .find((branch) => branch.properties.type?.const === 'canvas')
@@ -385,7 +385,7 @@ export function CanvasThreads({
             All
           </Button>
         )}
-        <CloseButton aria-label="Close comments" size="sm" onClick={onClose} />
+        <Button variant="close" aria-label="Close comments" size="sm" onClick={onClose} />
       </header>
       <div className="min-h-0 flex-1 space-y-(--layout-md) overflow-y-auto overscroll-contain px-(--layout-md) py-(--layout-control)">
         {item ? (

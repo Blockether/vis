@@ -5,7 +5,6 @@ import { canvasPngBlob } from '@/lib/image-file';
 import { AppIcon, ImageIcon, FullScreenIcon } from '@/components/Icons/Icons';
 import { Button } from '@/components/Button/Button';
 import { ImageViewer } from '@/components/ImageViewer/ImageViewer';
-import { CopyButton } from '@/components/CopyButton/CopyButton';
 
 // A `mermaid` fence is a PICTURE, and both surfaces paint it as one: the TUI
 // ranks and draws the flowchart with box-drawing glyphs,
@@ -150,17 +149,17 @@ export const MermaidBlock = memo(function MermaidBlock({
 
   const copies = (
     <>
-      <CopyButton
+      <Button
         fixedIcon={<ImageIcon className="size-(--icon-action)" />}
         title="Copy diagram as PNG"
-        type="image/png"
-        value={async () => {
+        format="image/png"
+        copy={async () => {
           if (!block.current) throw new Error('The diagram is gone.');
           return diagramPng(drawing.svg, block.current);
         }}
         label="Copy diagram as image"
       />
-      <CopyButton fixedIcon={<AppIcon name="code" className="size-(--icon-action)" />} value={source} label="Copy diagram source" />
+      <Button fixedIcon={<AppIcon name="code" className="size-(--icon-action)" />} copy={source} label="Copy diagram source" />
     </>
   );
 

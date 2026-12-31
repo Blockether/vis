@@ -11,7 +11,6 @@ import { chordLabel, KEYMAP_VERBS } from '@/lib/keymap';
 import { DropdownMenuNote } from '@/components/DropdownMenu/DropdownMenu';
 import { Button } from '@/components/Button/Button';
 import { Kbd } from '@/components/Kbd/Kbd';
-import { CopyButton } from '@/components/CopyButton/CopyButton';
 import { Dialog, DialogContent } from '@/components/Dialog/Dialog';
 import { ChevronIcon, FullScreenIcon, StopIcon } from '@/components/Icons/Icons';
 import { ShellView } from '@/components/ShellView/ShellView';
@@ -402,7 +401,7 @@ function TaskOutput({ client, sid, task, ended, onOpenView }: OutputProps) {
       </div>
       <div className="flex shrink-0 items-center justify-end gap-(--layout-gap) px-(--layout-gutter) py-(--layout-sm) type-trace-caption text-dialog-hint">
         {onOpenView && <Button variant="ghost" size="sm" onClick={onOpenView}>Open view</Button>}
-        <CopyButton label="Copy output" value={text} disabled={!text} size="sm" />
+        <Button label="Copy output" copy={text} disabled={!text} size="sm" />
         {!expanded && (
           <Button variant="ghost" size="icon" aria-label="Expand output" title="Expand output" onClick={() => setExpanded(true)}>
             <FullScreenIcon className="size-(--icon-action)" />

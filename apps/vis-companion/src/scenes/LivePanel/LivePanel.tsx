@@ -5,7 +5,7 @@
 
 import { TabList } from '@/components/Tabs/Tabs';
 import { useState } from 'react';
-import { CloseButton } from '@/components/Button/Button';
+import { Button } from '@/components/Button/Button';
 import { CollapsibleTrigger, CollapsibleContent } from '@/components/Collapsible/Collapsible';
 import { Toggle } from '@/components/Toggle/Toggle';
 import { LiveView } from '@/scenes/LiveView/LiveView';
@@ -126,7 +126,7 @@ export function LivePanel({
             {current}
           </h2>
         )}
-        <CloseButton aria-label="Close live views" onClick={onClose} />
+        <Button variant="close" aria-label="Close live views" onClick={onClose} />
       </div>
       <div className="sidebar-scroll min-h-0 flex-1" role={owners.length > 1 ? 'tabpanel' : undefined}>
         <LiveViewList views={shown} client={client} sid={sid} />

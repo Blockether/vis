@@ -13,7 +13,7 @@ import { createPortal } from 'react-dom';
 import { useMediaMatch } from '@/lib/fit-rows';
 import { canFloat, inside, openingBox, type Box, type Room } from '@/lib/floating-box';
 import { cn } from '@/lib/utils';
-import { CloseButton } from '@/components/Button/Button';
+import { Button } from '@/components/Button/Button';
 import { floatingWindowBarVariants, floatingWindowVariants } from './floating-window-variants';
 import { sessionLayer } from '@/lib/ui/layers';
 import { Text } from '@/components/Text/Text';
@@ -163,7 +163,7 @@ export function FloatingWindow({
             {title}
           </Text>
           {actions}
-          <CloseButton
+          <Button variant="close"
             aria-label={`Close ${title.toLowerCase()}`}
             className="size-(--layout-touch-target) self-center"
             onClick={onClose}

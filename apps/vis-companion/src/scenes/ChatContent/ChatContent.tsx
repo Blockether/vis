@@ -89,13 +89,12 @@ import { ReferenceAttachment } from '@/scenes/ReferenceAttachment/ReferenceAttac
 import { captionsFor, parseSubtitles, subtitleSegments } from '@/lib/subtitles';
 import {
   Button,
-  CloseButton,
   InlineButton,
   LoadMore,
 } from '@/components/Button/Button';
+import { edgeIconClass } from '@/components/Button/button-variants';
 import { FOOTER_TITLE, THINKING_LABEL, iconSize } from '@/lib/ui/classes';
 import { CollapsibleTrigger, CollapsibleContent } from '@/components/Collapsible/Collapsible';
-import { CopyButton } from '@/components/CopyButton/CopyButton';
 import { Item } from '@/components/Item/Item';
 import { PROSE, Text } from '@/components/Text/Text';
 import { councilMarkdown } from '@/lib/council-markdown';
@@ -170,7 +169,7 @@ import { ClipVideo } from '@/components/ClipVideo/ClipVideo';
 import { MediaCarousel, MediaTile } from '@/components/MediaCarousel/MediaCarousel';
 import { MediaPlate } from '@/components/MediaPlate/MediaPlate';
 import { MediaRecording } from '@/components/MediaRecording/MediaRecording';
-import { MediaShareButton } from '@/components/MediaShareButton/MediaShareButton';
+import { FileActionCells } from '@/components/FileActionCells/FileActionCells';
 import { RecordingPlayer } from '@/components/RecordingPlayer/RecordingPlayer';
 import { mediaMeta, mediaSummary } from '@/lib/media-info';
 import { cn } from '@/lib/utils';
@@ -546,7 +545,7 @@ const ToolCard = memo(function ToolCard({
             <span className="ml-auto face-app type-trace-detail text-code-duration">{duration}</span>
           )}
           {resultOpen && isCopyable && (
-            <CopyButton value={body} label="Copy result" size="sm" variant="edge" />
+            <Button copy={body} label="Copy result" variant="plain" className={edgeIconClass} />
           )}
         </div>
         <CollapsibleContent isInstant open={resultOpen}>{() => <pre className="m-0 whitespace-pre-wrap break-words face-app">{body}</pre>}</CollapsibleContent>
@@ -592,7 +591,7 @@ const ToolCard = memo(function ToolCard({
           className="size-(--icon-mark) shrink-0 group-open:rotate-90 text-accent-ink"
         />
         {headline}
-        {isCopyable && <CopyButton value={body} label="Copy result" className="shrink-0" />}
+        {isCopyable && <Button copy={body} label="Copy result" className="shrink-0" />}
       </summary>
       {/* Tool payloads retain the compact code/diff scale, below message prose. */}
       {wasOpened && (
@@ -1237,7 +1236,7 @@ function RecordingTile({ client, sid, attachment, name, media }: MediaTileProps)
       transcriptionStatus={attachment.transcription_status}
       action={
         failed ? null : (
-          <MediaShareButton
+          <FileActionCells
             name={name}
             mediaType={attachment.media_type}
             noun="Recording"
@@ -1333,7 +1332,7 @@ function PictureTile(props: MediaTileProps) {
       size={isVideo ? undefined : size}
       action={
         isVideo && !failed ? (
-          <MediaShareButton
+          <FileActionCells
             name={name}
             mediaType={attachment.media_type}
             noun="Video"
@@ -1670,7 +1669,7 @@ export const AttachmentRail = memo(function AttachmentRail({
                   >
                     <span className="min-w-0 flex-1 truncate">{label}</span>
                     {iterationId ? (
-                      <MediaShareButton
+                      <FileActionCells
                         name={file.name}
                         mediaType={file.media}
                         load={() =>
@@ -4178,7 +4177,7 @@ function MessageActions({ text, base, onFork, isForking = false }: {
   if (!text && !onFork) return null;
   return (
     <div className="flex shrink-0 items-center icon-row" data-message-actions>
-      {text && <CopyButton value={text} label="Copy message" size="sm" className={messageAction} />}
+      {text && <Button copy={text} label="Copy message" size="sm" className={messageAction} />}
       {text && base && <ShareToCouncil text={text} base={base} className={messageAction} />}
       {onFork && (
         <Button
@@ -4224,15 +4223,6 @@ function withHistory(turn: HeldTurn, history: HeldStep[] | null): HeldStep[] {
     if (step.revision >= (steps.get(step.id)?.revision ?? 0)) steps.set(step.id, step);
   }
   return [...steps.values()].sort((a, b) => a.position - b.position);
-}
-
-function EarlierStepsButton({ failed, onClick }: { failed: boolean; onClick: () => void }) {
-  return (
-    <LoadMore aria-label={failed ? 'Try loading earlier steps again' : 'Load earlier steps'}
-      variant={failed ? 'destructive' : undefined} onClick={onClick}>
-      {failed ? 'Try again' : 'Load earlier steps'}
-    </LoadMore>
-  );
 }
 
 type TurnTraceProps = Omit<ComponentProps<typeof StepTrace>, 'steps'> & {
@@ -4334,7 +4324,12 @@ function WindowedTurnTrace({ turn, searching, ...props }: TurnTraceProps) {
       {isArmed && (
         <div ref={markRef} aria-hidden="true" data-anchor="skip" data-earlier-steps="" data-search-wait={searching || undefined} className="h-px" />
       )}
-      {canRead && !isArmed && <EarlierStepsButton failed={!!historyError} onClick={() => void readHistory()} />}
+      {canRead && !isArmed && (
+        <LoadMore aria-label={historyError ? 'Try loading earlier steps again' : 'Load earlier steps'}
+          variant={historyError ? 'destructive' : undefined} onClick={() => void readHistory()}>
+          {historyError ? 'Try again' : 'Load earlier steps'}
+        </LoadMore>
+      )}
       {historyError && <p role="alert" className="type-trace-detail text-err-ink">{historyError}</p>}
       <StepTrace {...props} steps={steps} whole={props.whole || mountsWhole} />
     </>
@@ -4861,7 +4856,7 @@ function UserRecording({ attachment, stored }: { attachment: HeldAttachment; sto
       transcriptionSegments={attachment.transcription_segments ?? undefined}
       transcriptionStatus={attachment.transcription_status}
       action={load ? (
-        <MediaShareButton
+        <FileActionCells
           name={shareName}
           mediaType={attachment.media_type}
           noun="Recording"
@@ -5359,7 +5354,7 @@ function InlineChip({
           }}
           className={kind === 'council' ? 'border-dialog-edge/40 shadow-float outline-none' : 'outline-none'}
         >
-          <CloseButton
+          <Button variant="close"
             aria-label={`Close ${label}`}
             size="sm"
             onClick={close}
@@ -5569,7 +5564,7 @@ function UserMediaAttachments({
             meta={mediaMeta(att)}
             action={
               src ? (
-                <MediaShareButton
+                <FileActionCells
                   name={att.filename || 'video'}
                   mediaType={att.media_type}
                   noun="Video"

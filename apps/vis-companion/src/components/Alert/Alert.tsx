@@ -2,7 +2,7 @@ import type { VariantProps } from 'class-variance-authority';
 import { forwardRef, type ComponentPropsWithoutRef, type ReactNode } from 'react';
 import { cn } from '@/lib/utils';
 import { alertVariants } from './alert-variants';
-import { CloseButton } from '@/components/Button/Button';
+import { Button } from '@/components/Button/Button';
 
 type AlertProps = Omit<ComponentPropsWithoutRef<'div'>, 'title'> & VariantProps<typeof alertVariants> & {
   title?: ReactNode;
@@ -31,12 +31,12 @@ export const Alert = forwardRef<HTMLDivElement, AlertProps>(function Alert({
             <div className="block type-title emphasis-strong">{title}</div>
             <div className="block truncate type-body text-footer-strong">{children}</div>
           </div>
-          {dismiss ? <CloseButton size="band" aria-label={dismiss.label} onClick={dismiss.onClick} /> : null}
+          {dismiss ? <Button variant="close" size="band" aria-label={dismiss.label} onClick={dismiss.onClick} /> : null}
         </>
       ) : dismiss ? (
         <>
           <div className="min-w-0 flex-1 py-(--layout-xs)">{children}</div>
-          <CloseButton aria-label={dismiss.label} onClick={dismiss.onClick} />
+          <Button variant="close" aria-label={dismiss.label} onClick={dismiss.onClick} />
         </>
       ) : (
         children

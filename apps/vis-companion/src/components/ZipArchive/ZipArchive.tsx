@@ -18,7 +18,7 @@ import {
 import { DataTable } from '@/components/DataTable/DataTable';
 import { parseCsv } from '@/components/DataTable/table-data';
 import { ChevronIcon } from '@/components/Icons/Icons';
-import { MediaShareButton } from '@/components/MediaShareButton/MediaShareButton';
+import { FileActionCells } from '@/components/FileActionCells/FileActionCells';
 import { TextBody } from '@/components/TextBody/TextBody';
 import { CollapsibleContent } from '@/components/Collapsible/Collapsible';
 import { Item } from '@/components/Item/Item';
@@ -184,7 +184,7 @@ export function ZipArchive({ blob, name }: { blob: Blob; name: string }) {
                   </span>
                 </Item>
                 {canExtractZipEntry(entry) ? (
-                  <MediaShareButton
+                  <FileActionCells
                     name={entry.name.split('/').pop() || entry.name}
                     mediaType={media}
                     load={async () => new Blob([await extractZipEntry(archive.buffer, entry)], { type: media })}

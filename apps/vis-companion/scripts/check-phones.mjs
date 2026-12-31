@@ -109,7 +109,7 @@ export async function checkPhones(browser, base) {
         };
       });
       assert.deepEqual(result, { sizes: [header, action, row], overflow: 0 }, 'Settings at ' + width);
-      for (const selector of ['[aria-label="All settings"]', '[data-slot="close-button"]']) {
+      for (const selector of ['[aria-label="All settings"]', '[data-action="close"]']) {
         assert.ok(await page.locator(selector).first().evaluate((node) => {
           const box = node.getBoundingClientRect();
           return [1, 43].every((y) => node.contains(document.elementFromPoint(box.x + box.width / 2, y)));

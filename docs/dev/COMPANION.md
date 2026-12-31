@@ -15,6 +15,8 @@
 - A helper of one component stays in its folder. Shared class roles and hooks of controls live in `src/lib/ui/`.
 - Progress or a failure above the composer: add a line in `PhaseAndQueue` of `SessionFooter.tsx`.
   A running turn folds it into the ring beside the queue. Never a new row component.
+- Use `Button` for actions. Pass `copy` and `label` for clipboard actions. Keep task state in a hook or its owner.
+  Show actions in their existing examples. A different verb or icon does not need another gallery entry.
 - Use shared corner roles. Keep square defaults outside Modern. No pills.
 - Define shared roles in `src/tokens.css`. Override them with an unlayered `:root` rule.
   Colours: `--palette-<role>` in `src/lib/themes.generated.css`. Gateway branding uses `--vis-color-<role>` on the wire.

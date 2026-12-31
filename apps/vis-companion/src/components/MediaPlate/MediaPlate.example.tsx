@@ -1,6 +1,6 @@
 import { ClipVideo } from '@/components/ClipVideo/ClipVideo';
 import { ExpandableImage } from '@/components/ImageViewer/ImageViewer';
-import { MediaShareButton } from '@/components/MediaShareButton/MediaShareButton';
+import { FileActionCells } from '@/components/FileActionCells/FileActionCells';
 import { Example, Row } from '@/design/Example';
 import { mediaContentClass } from '@/lib/media-frame';
 import { CLIP, PICTURES, PICTURE_SIZE } from '@/test-data/media-sample';
@@ -20,7 +20,7 @@ export default function MediaPlateExample() {
       </Row>
       <Row label="with an action">
         <div className="w-full max-w-sm">
-          <MediaPlate name="clip.webm" meta="WEBM" action={<MediaShareButton name="clip.webm" load={async () => new Blob(['An example file'])} />}>
+          <MediaPlate name="clip.webm" meta="WEBM" action={<FileActionCells name="clip.webm" load={async () => new Blob(['An example file'])} />}>
             <ClipVideo src={CLIP} controls aria-label="A moving square" className={mediaContentClass} />
           </MediaPlate>
         </div>

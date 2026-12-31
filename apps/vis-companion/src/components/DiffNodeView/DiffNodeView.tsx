@@ -15,7 +15,6 @@ import { BandSlotContext } from '@/lib/ui/band-slot';
 import { Button } from '@/components/Button/Button';
 import { iconSize } from '@/lib/ui/classes';
 import { CollapsibleContent } from '@/components/Collapsible/Collapsible';
-import { CopyButton } from '@/components/CopyButton/CopyButton';
 import { DropdownMenu, type DropdownMenuEntry } from '@/components/DropdownMenu/DropdownMenu';
 import { DraftEditor } from '@/components/DraftEditor/DraftEditor';
 import { cn } from '@/lib/utils';
@@ -479,8 +478,8 @@ function FileHeader({ file, review, canFold, isOpen, onToggle }: FileHeaderProps
           <span className="size-(--icon-row) shrink-0" aria-hidden />
           {label}
         </div>
-        <CopyButton
-          value={file.path}
+        <Button
+          copy={file.path}
           label={`Copy path ${file.path}`}
           title="Copy file path"
           size="sm"
@@ -506,8 +505,8 @@ function FileHeader({ file, review, canFold, isOpen, onToggle }: FileHeaderProps
         <ChevronIcon open={isOpen} className="size-(--icon-row) text-dialog-hint" />
         {label}
       </Button>
-      <CopyButton
-        value={file.path}
+      <Button
+        copy={file.path}
         label={`Copy path ${file.path}`}
         title="Copy file path"
         size="sm"

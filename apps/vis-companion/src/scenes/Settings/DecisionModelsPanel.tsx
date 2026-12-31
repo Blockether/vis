@@ -10,7 +10,8 @@ import type { DecisionModel } from '@/lib/wire.generated';
 import { LicenceNotice } from '@/components/LicenceNotice/LicenceNotice';
 import { matchesEngineModel } from './engine-model-search';
 import { DecisionIcon, DownloadIcon, LoadingIcon, PlayIcon, TestModelIcon } from '@/components/Icons/Icons';
-import { ModelDisclosure } from '@/components/ModelDisclosure/ModelDisclosure';
+import { SettingsDisclosure } from '@/components/SettingsDisclosure/SettingsDisclosure';
+import { modelCount } from './model-count';
 import { SettingsItemList } from '@/components/SettingsItemList/SettingsItemList';
 
 const RESIDENCY_POLL_MS = 5_000;
@@ -111,8 +112,8 @@ export function DecisionModelsPanel({ defaultOpen = false, client, search }: {
 
   return (
     <>
-      <ModelDisclosure icon={<DecisionIcon className="size-(--icon-row)" />} label="Decision"
-        count={matches?.length} failed={Boolean(catalogError)}
+      <SettingsDisclosure icon={<DecisionIcon className="size-(--icon-row)" />} label="Decision"
+        value={modelCount(matches?.length, Boolean(catalogError))}
         isOpen={expanded} onClick={() => setExpanded(!expanded)} />
       {expanded && (
         <SettingsItemList className="settings-expanded pl-(--layout-indent)">

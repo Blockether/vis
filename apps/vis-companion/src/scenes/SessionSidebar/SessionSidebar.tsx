@@ -14,7 +14,7 @@ import { iconSize } from '@/lib/ui/classes';
 import { BrowserPanel } from '@/scenes/BrowserPanel/BrowserPanel';
 import { FileFinder } from '@/scenes/FileFinder/FileFinder';
 import { PanelLoading } from '@/components/PanelLoading/PanelLoading';
-import { CloseButton } from '@/components/Button/Button';
+import { Button } from '@/components/Button/Button';
 import { ConversationSidebar } from '@/components/ConversationSidebar/ConversationSidebar';
 import { ConversationTabs } from '@/components/ConversationTabs/ConversationTabs';
 
@@ -253,7 +253,7 @@ function Workspace({ fileGroup, plugins, storage, scope, sid, kinds: builtins, s
                 }
               }} />
               {box.y === 0 && box.x + box.w >= 99.999 &&
-                <CloseButton aria-label="Close right sidebar" onClick={onClose} />}
+                <Button variant="close" aria-label="Close right sidebar" onClick={onClose} />}
           </>}>
           {current.kind === 'files' && current.id !== 'files' && fileGroup ? fileGroup(current.id)
             : !isPanelTool(current.kind) && panels[current.kind]}

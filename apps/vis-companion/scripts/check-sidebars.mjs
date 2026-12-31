@@ -64,7 +64,7 @@ export async function checkSidebars(browser, base) {
         } else {
           settings.set(width, await search(field));
         }
-        const close = page.locator('.settings-view > [data-slot=dialog-header] [data-slot=close-button] svg');
+        const close = page.locator('.settings-view > [data-slot=dialog-header] [data-action=close] svg');
         assert.equal(await close.evaluate((el) => el.getBoundingClientRect().width), expectedScale(width, !touch && width >= 640).action);
       }
       await resize(390);
@@ -131,7 +131,7 @@ export async function checkSidebars(browser, base) {
             scrollbar: getComputedStyle(strip).scrollbarWidth, vertical: getComputedStyle(strip).overflowY, bar: bar.height, tabs: [...new Set([...node.querySelectorAll('header [role=tab]')].map((tab) => tab.offsetHeight))],
             rows: [...node.querySelectorAll('nav button')].map((el) => el.offsetHeight),
             labels: [...node.querySelectorAll('header [role=tab]')].every((el) => el.innerText.trim() && el.clientWidth >= el.scrollWidth),
-            icons: ['[data-slot=close-button] svg', '.search-actions svg', '[title="src/"] svg', '[title="src/"] .lucide-folder'].map((selector) => box(selector).width),
+            icons: ['[data-action=close] svg', '.search-actions svg', '[title="src/"] svg', '[title="src/"] .lucide-folder'].map((selector) => box(selector).width),
             missed,
           };
         }, touch);

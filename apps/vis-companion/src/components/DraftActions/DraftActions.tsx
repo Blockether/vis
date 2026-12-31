@@ -3,7 +3,7 @@ import { DraftVoiceContext } from '@/lib/draft-voice';
 import { keepKeyboard } from '@/lib/keyboard';
 import { CheckIcon, CloseIcon, SendIcon } from '@/components/Icons/Icons';
 import { Button } from '@/components/Button/Button';
-import { DictateButton } from '@/components/DictateButton/DictateButton';
+import { useDictation } from '@/hooks/use-dictation';
 
 interface DraftActionsProps {
   field: RefObject<HTMLTextAreaElement | null>;
@@ -31,15 +31,18 @@ export function DraftActions({
     onChange(node.value);
     node.focus();
   };
-  const mic = voice?.client.transcribeVoice && (
-    <DictateButton client={voice.client} sid={voice.sid} disabled={saving}
-      onBusy={active => {
-        if (active) setError('');
-        onBusy(active);
-      }}
-      onError={setError} onText={insert}
-    />
-  );
+  const microphone = useDictation({
+    client: voice?.client.transcribeVoice ? voice.client : undefined,
+    sid: voice?.sid ?? null,
+    disabled: saving,
+    onBusy: active => {
+      if (active) setError('');
+      onBusy(active);
+    },
+    onError: setError,
+    onText: insert,
+  });
+  const mic = microphone && <Button {...microphone} />;
   const alert = error && <p role="alert" className="break-words type-detail text-err-ink">{error}</p>;
   if (!onCancel) {
     return (

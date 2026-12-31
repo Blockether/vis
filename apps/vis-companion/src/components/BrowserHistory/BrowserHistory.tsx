@@ -3,7 +3,7 @@ import { proxied } from '@/lib/browser-proxy';
 import { isPrivateLink } from '@/lib/private-links';
 import type { BrowserVisit, useBrowserHistory } from '@/lib/browser-history';
 import { DropdownChevronIcon, MoreIcon, SearchIcon, WebLinkIcon } from '@/components/Icons/Icons';
-import { Button, ButtonBase, CloseButton } from '@/components/Button/Button';
+import { Button, ButtonBase } from '@/components/Button/Button';
 import { Checkbox } from '@/components/Checkbox/Checkbox';
 import { iconSize } from '@/lib/ui/classes';
 import { DropdownMenu } from '@/components/DropdownMenu/DropdownMenu';
@@ -93,7 +93,7 @@ export function BrowserHistory({ recent, open, close }: {
           <DropdownMenu label="History menu" icon={<MoreIcon />} align="end" items={[
             { id: 'clear', label: 'Clear history', disabled: !recent.pages.length },
           ]} onSelect={() => { select(recent.pages); setConfirm(true); }} />
-          {close && <CloseButton aria-label="Close history" onClick={close} />}
+          {close && <Button variant="close" aria-label="Close history" onClick={close} />}
         </>}
       </header>
       <div className="min-h-0 flex-1 overflow-y-auto">

@@ -1,10 +1,10 @@
+import { Button } from '@/components/Button/Button';
 import { useLayoutEffect, useState, type ReactNode } from 'react';
 import { SyntaxCodeBlock } from '@/components/SyntaxCodeBlock/SyntaxCodeBlock';
 import { CodeIcon, ViewOptionsIcon } from '@/components/Icons/Icons';
 import { iconSize } from '@/lib/ui/classes';
 import { ButtonBase } from '@/components/Button/Button';
 import { Tabs } from '@/components/Tabs/Tabs';
-import { CopyButton } from '@/components/CopyButton/CopyButton';
 import { componentRoles, role, source } from './tokens';
 
 const copySize = 'size-(--icon-chip) [&_svg]:size-(--icon-chip)';
@@ -27,7 +27,7 @@ export function Variables({ names }: { names: string[] }) {
       <dt className="flex min-w-0 items-center gap-(--layout-sm)">
         {name.startsWith('--palette-') && <span className="size-(--icon-action) shrink-0 border border-edge" style={{ backgroundColor: 'var(' + name + ')' }} />}
         <code className="break-all">{name}</code>
-        <CopyButton size="sm" className={copySize} label={'Copy ' + name} value={'var(' + name + ')'} />
+        <Button size="sm" className={copySize} label={'Copy ' + name} copy={'var(' + name + ')'} />
       </dt>
       <dd className="max-w-full break-all text-dialog-hint">{values[index]}</dd>
     </div>)}
@@ -98,7 +98,7 @@ export function Section({ id, title, source: name, summary, children, variables 
       {detail === 'Script' && name && <div>
         <div className="flex items-center justify-between gap-(--layout-sm) pb-(--layout-sm)">
           <code className="min-w-0 break-all emphasis-strong">src/components/{name}/{name}.tsx</code>
-          <CopyButton size="sm" className={copySize} label={'Copy ' + name + ' script'} value={source(name)} />
+          <Button size="sm" className={copySize} label={'Copy ' + name + ' script'} copy={source(name)} />
         </div>
         <div className="max-h-[60dvh] overflow-auto border border-edge bg-code">
           <SyntaxCodeBlock language="tsx" value={source(name)} startLine={1} compact={false} bare frameless />

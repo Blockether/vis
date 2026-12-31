@@ -27,7 +27,7 @@
   @apply text-scale-body;
 }
 
-[data-transcript-preview] :is([data-assistant-footer], [data-message-actions], [data-slot="copy-button"]) {
+[data-transcript-preview] :is([data-assistant-footer], [data-message-actions], [data-action="copy"]) {
   display: none;
 }
 

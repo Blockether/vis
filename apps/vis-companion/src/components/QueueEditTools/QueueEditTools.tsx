@@ -2,15 +2,17 @@ import { useRef, useState, type ChangeEvent } from 'react';
 import { keepKeyboard } from '@/lib/keyboard';
 import { PlusIcon } from '@/components/Icons/Icons';
 import { Button } from '@/components/Button/Button';
-import { DictateButton, type DictateButtonProps } from '@/components/DictateButton/DictateButton';
+import { useDictation, type DictationOptions } from '@/hooks/use-dictation';
 
-export type QueueEditToolsProps = Omit<DictateButtonProps, 'onWaiting' | 'disabled'> & {
+export type QueueEditToolsProps = Omit<DictationOptions, 'onWaiting' | 'disabled'> & {
   onFiles: (files: File[]) => void;
 };
 
 export function QueueEditTools({ onFiles, ...voice }: QueueEditToolsProps) {
   const picker = useRef<HTMLInputElement>(null);
   const [waiting, setWaiting] = useState(false);
+
+  const mic = useDictation({ ...voice, onWaiting: setWaiting });
 
   function receiveFiles(event: ChangeEvent<HTMLInputElement>) {
     const input = event.currentTarget;
@@ -41,7 +43,7 @@ export function QueueEditTools({ onFiles, ...voice }: QueueEditToolsProps) {
       >
         <PlusIcon className="size-(--icon-action)" />
       </Button>
-      <DictateButton {...voice} onWaiting={setWaiting} />
+      {mic && <Button {...mic} />}
     </>
   );
 }

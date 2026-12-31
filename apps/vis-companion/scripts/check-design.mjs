@@ -32,7 +32,7 @@ async function checkSections(page, names) {
 }
 
 async function checkCopySize(page) {
-  const button = page.locator('#button [data-slot="copy-button"]');
+  const button = page.locator('#button [data-action="copy"]');
   await button.evaluate(node => node.scrollIntoView({ block: 'center' }));
   const box = () => button.evaluate(node => {
     const { x, y, width, height } = node.getBoundingClientRect();

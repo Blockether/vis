@@ -6,7 +6,7 @@ import { changeSessionSharing, permissionRight, type SharedSession, type Session
 import type { SpacePermission, SpaceRight } from '@/lib/wire.generated';
 import { PrivateSpaceSession } from '@/scenes/PrivateSpaceSession/PrivateSpaceSession';
 import { AppIcon } from '@/components/Icons/Icons';
-import { Button, CloseButton } from '@/components/Button/Button';
+import { Button } from '@/components/Button/Button';
 import { Select } from '@/components/Select/Select';
 
 const rightLabels: Record<SpaceRight, string> = {
@@ -75,7 +75,7 @@ export function SpaceShortcuts({ docked, tab, onTab, onClose, mention, source, s
           { id: 'sessions', label: 'Sessions', icon: <AppIcon name="chat" /> },
         ]}
         onSelect={id => { if (id === 'people' || id === 'sessions') onTab(id); }}
-        actions={<CloseButton aria-label="Close right sidebar" onClick={onClose} />}>
+        actions={<Button variant="close" aria-label="Close right sidebar" onClick={onClose} />}>
         {tab === 'people' && !paused && <ul className="min-h-0 flex-1 overflow-y-auto overscroll-contain">
           {members.people.map(person => <li key={person.id} className="flex items-center gap-(--layout-sm) border-b border-edge px-(--layout-md) py-(--layout-sm)">
             <span className="min-w-0 flex-1 wrap-anywhere"><bdi>{person.name}</bdi>{person.mine && ' · You'}</span>

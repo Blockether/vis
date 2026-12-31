@@ -1,6 +1,7 @@
 import { Select } from '@/components/Select/Select';
 import { FormLabel } from '@/components/FormLabel/FormLabel';
-import { useState, type ReactNode } from 'react';
+import { ChevronIcon, PlusIcon } from '@/components/Icons/Icons';
+import { useEffect, useState, type ReactNode } from 'react';
 import type { ProviderAdd, ProviderPreset } from '@/lib/wire.generated';
 import { ProviderMark } from '@/components/ProviderMark/ProviderMark';
 import { Button } from '@/components/Button/Button';
@@ -11,6 +12,32 @@ import { Text } from '@/components/Text/Text';
 import { type ProviderAuth, presetHint } from '@/lib/provider-auth';
 import { providerField } from '@/components/AddProviderPicker/provider-field';
 
+export function AddProviderBand({ auth }: { auth: ProviderAuth }) {
+  const [isOpen, setOpen] = useState(false);
+  const { presets, loadPresets, pending } = auth;
+  useEffect(() => {
+    if (presets === null && pending !== 'presets') void loadPresets();
+  }, [presets, pending, loadPresets]);
+  if (presets === null) return null;
+  return (
+    <>
+      <Button
+        variant="plain"
+        className="flex min-h-(--layout-row) w-full items-center gap-(--layout-gap) px-(--layout-gutter) text-left hover:text-accent-ink"
+        aria-label={isOpen ? 'Hide the providers this machine can add' : 'Add a provider'}
+        aria-expanded={isOpen}
+        onClick={() => setOpen(open => !open)}
+      >
+        <PlusIcon className="size-(--icon-row) text-dialog-hint" />
+        <Text variant="label">More providers</Text>
+        <Text variant="setting-value" className="ml-auto">{presets.length} available</Text>
+        <ChevronIcon open={isOpen} className="size-(--icon-row) text-dialog-hint" />
+      </Button>
+      {isOpen && <AddProviderPicker auth={auth} onClose={() => setOpen(false)} />}
+    </>
+  );
+}
+
 export function AddProviderPicker({ auth, onClose }: { auth: ProviderAuth; onClose: () => void }) {
   const { presets, pending } = auth;
   const [chosen, setChosen] = useState<ProviderPreset | null>(null);
@@ -19,7 +46,7 @@ export function AddProviderPicker({ auth, onClose }: { auth: ProviderAuth; onClo
   if (chosen) return <ProviderEndpoint auth={auth} chosen={chosen} onBack={() => setChosen(null)} onClose={onClose} />;
 
   return (
-    <AddProviderBand>
+    <ProviderFields>
       <div className="min-w-0">
         <SearchInput aria-label="Search providers" placeholder="Search providers" value={query}
           onChange={event => setQuery(event.target.value)} onClear={() => setQuery('')} />
@@ -58,11 +85,11 @@ export function AddProviderPicker({ auth, onClose }: { auth: ProviderAuth; onClo
           );
         })}
       </div>
-    </AddProviderBand>
+    </ProviderFields>
   );
 }
 
-function AddProviderBand({ children }: { children: ReactNode }) {
+function ProviderFields({ children }: { children: ReactNode }) {
   return <div className="settings-expanded pl-(--layout-indent)">{children}</div>;
 }
 
@@ -99,7 +126,7 @@ function ProviderEndpoint({auth, chosen, onBack, onClose}: {
   const invalid = !validEndpoint(chosen, baseUrl, id, modelIds, auth);
 
   return (
-    <AddProviderBand>
+    <ProviderFields>
       <div className="space-y-(--layout-md) pl-(--layout-gutter) pr-(--layout-md) pb-(--layout-md)">
         <div className="space-y-(--layout-sm)">
           {custom && <>
@@ -160,6 +187,6 @@ function ProviderEndpoint({auth, chosen, onBack, onClose}: {
           </Button>
         </div>
       </div>
-    </AddProviderBand>
+    </ProviderFields>
   );
 }

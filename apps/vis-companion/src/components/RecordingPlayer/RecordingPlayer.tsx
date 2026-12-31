@@ -64,29 +64,6 @@ function useRecordingPlayback({
   return { playFrom, isLoading };
 }
 
-function RecordingPlayButton({
-  onClick, isDisabled, isLoading, hasError, isPlaying,
-}: {
-  onClick: () => void;
-  isDisabled: boolean;
-  isLoading: boolean;
-  hasError: boolean;
-  isPlaying: boolean;
-}) {
-  return (
-    <Button
-      size="icon"
-      onClick={onClick}
-      variant="default"
-      disabled={isLoading || isDisabled}
-      aria-busy={isLoading}
-      aria-label={isLoading ? 'Loading recording' : hasError ? 'Retry playback' : isPlaying ? 'Pause' : 'Play'}
-    >
-      {isLoading ? <Spinner variant="accent" /> : isPlaying ? <PauseIcon className="size-(--icon-action)" /> : <PlayIcon className="size-(--icon-action)" />}
-    </Button>
-  );
-}
-
 /** Play and seek a recording without loading its audio until playback starts. */
 export function RecordingPlayer({
   src,
@@ -158,13 +135,16 @@ export function RecordingPlayer({
             onError?.();
           }}
         />
-        <RecordingPlayButton
+        <Button
+          size="icon"
           onClick={toggle}
-          isDisabled={!src && !resolveSrc}
-          isLoading={isLoading}
-          hasError={hasError}
-          isPlaying={isPlaying}
-        />
+          variant="default"
+          disabled={isLoading || (!src && !resolveSrc)}
+          aria-busy={isLoading}
+          aria-label={isLoading ? 'Loading recording' : hasError ? 'Retry playback' : isPlaying ? 'Pause' : 'Play'}
+        >
+          {isLoading ? <Spinner variant="accent" /> : isPlaying ? <PauseIcon className="size-(--icon-action)" /> : <PlayIcon className="size-(--icon-action)" />}
+        </Button>
         <AudioWaveform
           peaks={peaks?.map((peak) => peak / 100)}
           value={total > 0 ? position / total : 0}

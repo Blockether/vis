@@ -11,7 +11,7 @@ import { keepKeyboard } from '@/lib/keyboard';
 import { MicIcon } from '@/components/Icons/Icons';
 import { ExpandableImage } from '@/components/ImageViewer/ImageViewer';
 import { ClipVideo } from '@/components/ClipVideo/ClipVideo';
-import { Button, CloseButton } from '@/components/Button/Button';
+import { Button } from '@/components/Button/Button';
 
 export type ComposerPayloadCommands = {
   editAttachment: (id: string, edited: Blob) => void | Promise<void>;
@@ -78,7 +78,7 @@ export function ComposerPayloadShelf({
               {comment.detail && (
                 <span className="min-w-0 flex-1 truncate text-dialog-hint">{comment.detail}</span>
               )}
-              <CloseButton
+              <Button variant="close"
                 aria-label={`Remove comment on ${comment.label}`}
                 onMouseDown={keepKeyboard}
                 onClick={() => commands.removeComment?.(comment)}
@@ -133,7 +133,7 @@ export function ComposerPayloadShelf({
                   </span>
                 </ExpandableImage>
               )}
-              <CloseButton
+              <Button variant="close"
                 aria-label={`Remove ${attachment.filename}`}
                 onMouseDown={keepKeyboard}
                 onClick={() => commands.removeAttachment(attachment.id)}

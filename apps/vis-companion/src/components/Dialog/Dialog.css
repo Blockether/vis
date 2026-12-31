@@ -21,11 +21,11 @@
     margin-block-end: var(--layout-header-reach);
   }
 
-  [data-slot='dialog-header'] [data-slot='button'].icon-control::after {
+  [data-slot='dialog-header'] [data-slot='button'].icon-control:where(:not([data-action]))::after {
     top: calc(50% + (var(--layout-header-reach) + var(--layout-pixel)) / 2);
   }
 
-  [data-slot='dialog-header'] [data-slot='close-button']::after {
+  [data-slot='dialog-header'] [data-action='close']::after {
     content: '';
     position: absolute;
     inset-inline: 0;

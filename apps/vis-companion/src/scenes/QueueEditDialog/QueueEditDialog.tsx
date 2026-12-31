@@ -16,7 +16,7 @@ import type { ComposerEditorElement } from '@/components/ComposerEditor/composer
 import type { ComposerMark } from '@/components/MarkChip/MarkChip';
 import { SendIcon } from '@/components/Icons/Icons';
 import { QueueEditTools } from '@/components/QueueEditTools/QueueEditTools';
-import { Button, CloseButton } from '@/components/Button/Button';
+import { Button } from '@/components/Button/Button';
 import { useDialogFocus } from '@/lib/ui/use-dialog-focus';
 import { Dialog } from '@/components/Dialog/Dialog';
 
@@ -199,7 +199,7 @@ export function QueueEditDialog({ client, edit, limits, onSaved, onClose }: {
         onKeyDown={dialogKey}
         onMouseDown={keepKeyboardInside}
       >
-        <div className="absolute right-(--layout-gutter) top-(--layout-gutter) flex text-dialog-hint"><CloseButton className="edge-end-action text-cancel" aria-label="Cancel" onClick={cancel} /></div>
+        <div className="absolute right-(--layout-gutter) top-(--layout-gutter) flex text-dialog-hint"><Button variant="close" className="edge-end-action text-cancel" aria-label="Cancel" onClick={cancel} /></div>
         {paste ? (
           <textarea ref={inner} aria-label="Paste text" defaultValue={paste.content} spellCheck={false}
             className={`${fieldClass} h-(--layout-queue-paste) resize-none`} />

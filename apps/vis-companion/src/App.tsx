@@ -22,7 +22,7 @@ import { SessionSubscriptionHub } from './lib/subscriptions';
 import { type WebLaunch } from './lib/web-launch';
 import { paintThemePref } from './lib/theme';
 import { getThemePref } from './lib/storage';
-import { Button, SidebarToggle } from '@/components/Button/Button';
+import { Button } from '@/components/Button/Button';
 import { iconSize } from '@/lib/ui/classes';
 import { BrandLogo } from '@/components/BrandLogo/BrandLogo';
 import { useBrand, VIS_NAME } from './lib/brand';
@@ -392,8 +392,10 @@ function sessionNavigation(
       </Button>
     </>
   );
+  const sidebarLabel = isSidebarShown ? 'Hide the session list' : 'Show the session list';
   const sidebarToggle = (
-    <SidebarToggle className="w-auto! mouse:w-auto!" open={isSidebarShown} onOpenChange={toggleSidebar} />
+    <Button variant="sidebar" className="w-auto! mouse:w-auto!" aria-label={sidebarLabel}
+      title={sidebarLabel} aria-expanded={isSidebarShown} onClick={toggleSidebar} />
   );
   const navigation = isRailUp ? (
     (isScreenUp || spaceOpen) && <div className="edge-start flex shrink-0 items-center icon-row">{sidebarToggle}{arrows}</div>

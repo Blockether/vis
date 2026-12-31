@@ -85,7 +85,7 @@
   border-bottom-color: color-mix(in srgb, var(--palette-fg) 22%, var(--palette-surface));
 }
 
-.settings-view > [data-slot="dialog-header"] [data-slot="close-button"] svg {
+.settings-view > [data-slot="dialog-header"] [data-action="close"] svg {
   width: var(--icon-action);
   height: var(--icon-action);
 }
