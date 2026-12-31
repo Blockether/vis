@@ -142,7 +142,13 @@ impl Pokka {
         let part = Part {
             language: language.to_owned(),
             voice: voice.to_owned(),
-            text: sample_text(language).to_owned(),
+            // Exercise the full audio path with a short, complete phrase.
+            text: match language {
+                "en" => "Ready to speak.",
+                "pl" => "Głos jest gotowy.",
+                _ => sample_text(language),
+            }
+            .to_owned(),
             seed: SEED,
         };
         let turns = Turns {
@@ -698,11 +704,21 @@ impl Worker {
         said
     }
 
-    /// Open the model and get the language of the last speech ready.
+    /// Only the background loader waits for missing file pages.
+    pub(crate) fn preload_pokka(&self) -> Result<(), String> {
+        let pokka = self.pokka()?;
+        pokka.model.prefetch();
+        self.warm_voice(&pokka)
+    }
+
+    /// The live connection can use a speaker that is already warm.
     pub(crate) fn warm_pokka(&self) -> Result<(), String> {
+        self.warm_voice(self.pokka()?.as_ref())
+    }
+
+    fn warm_voice(&self, pokka: &Pokka) -> Result<(), String> {
         let language = self.main_language("", None);
         let voice = self.voice_for(&language, None)?;
-        let pokka = self.pokka()?;
         let mut warmed = pokka.warmed_voice.lock().map_err(|_| FAILED)?;
         if warmed.as_deref() != Some(voice) {
             if pokka.warm(&self.cores, voice, &language)? == 0 {
@@ -878,6 +894,54 @@ mod tests {
     }
 
     #[test]
+    fn offline_pokka_preloads_before_voice_without_extending_idle_time() {
+        use vis_contract::voice::{SpeechDirection, SpeechModelStatus};
+        use vis_gateway_core::ports::{Inference, SpeechModel};
+
+        if std::env::var("VIS_INFERENCE_TEST_LIVE_POKKA").as_deref() != Ok("1") {
+            return;
+        }
+        let home = crate::env_path("VIS_INFERENCE_TEST_HOME").unwrap();
+        let port = crate::NativeInference::open(&home);
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .build()
+            .unwrap();
+        let probe = || {
+            runtime.block_on(port.speech_readiness(SpeechModel {
+                engine: ENGINE.into(),
+                direction: SpeechDirection::Synthesize,
+                voice: None,
+                license_accepted: false,
+            }))
+        };
+        let start = Instant::now();
+        assert_eq!(probe().unwrap().status, SpeechModelStatus::Ready);
+        let requested = start.elapsed();
+        let ready = || {
+            let slot = port.work.pokka.try_lock().ok()?;
+            let (model, used) = slot.as_ref()?;
+            model.warmed_voice.try_lock().ok()?.as_ref()?;
+            Some(*used)
+        };
+        let used = loop {
+            if let Some(used) = ready() {
+                break used;
+            }
+            assert!(start.elapsed() < Duration::from_secs(10), "no warm speaker");
+            std::thread::sleep(Duration::from_millis(10));
+        };
+        let warmed = start.elapsed();
+        probe().unwrap();
+        assert_eq!(ready(), Some(used));
+        let before = Instant::now();
+        port.work.live_tts().unwrap();
+        println!(
+            "probe {requested:?}, ready {warmed:?}, start {:?}",
+            before.elapsed()
+        );
+    }
+
+    #[test]
     fn offline_pokka_warms_a_whole_phrase_before_listening() {
         if std::env::var("VIS_INFERENCE_TEST_LIVE_POKKA").as_deref() != Ok("1") {
             return;
@@ -886,8 +950,13 @@ mod tests {
         let port = crate::NativeInference::open(&home);
         let work = &port.work;
         let voice = work.voice_for("pl", None).unwrap();
+        let open = Instant::now();
         let pokka = work.pokka().unwrap();
-        let now = std::time::Instant::now();
+        let opened = open.elapsed();
+        let preset = Instant::now();
+        pokka.voice(voice).unwrap();
+        let loaded = preset.elapsed();
+        let now = Instant::now();
         let samples = pokka.warm(&work.cores, voice, "pl").unwrap();
         let warmed = now.elapsed();
         work.tts_stream(
@@ -897,7 +966,7 @@ mod tests {
         )
         .unwrap();
         println!(
-            "warm {warmed:?}, first sound {:?}, {samples} samples",
+            "model {opened:?}, voice {loaded:?}, warm {warmed:?}, first sound {:?}, {samples} samples",
             now.elapsed().saturating_sub(warmed)
         );
         assert!(samples >= RATE as usize / 2);

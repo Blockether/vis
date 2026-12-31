@@ -3,12 +3,15 @@ use crate::{AsrResult, assets::Assets};
 use std::{
     fs,
     path::Path,
-    sync::{Arc, Mutex},
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicBool, Ordering},
+    },
     time::Instant,
 };
 use vis_contract::{
     gateway::LoadedModels,
-    voice::{SpeechJobSpeechSpans, SpeechSegment, SpeechVoice},
+    voice::{SpeechDirection, SpeechJobSpeechSpans, SpeechSegment, SpeechVoice},
 };
 use vis_gateway_core::ports::{Audio, SpeechSession, SpeechWork};
 
@@ -67,7 +70,8 @@ pub(crate) fn model_bytes(dir: &Path) -> u64 {
 pub(crate) struct Worker {
     pub(crate) assets: Arc<Assets>,
     limits: Mutex<Limits>,
-    preloading: std::sync::atomic::AtomicBool,
+    loading_asr: AtomicBool,
+    loading_tts: AtomicBool,
     pub(crate) lexicon: crate::lexicon::Lexicon,
     pub(crate) asr: crate::Transcriber,
     pub(crate) pokka: Mutex<Option<(Arc<crate::pokka::Pokka>, Instant)>>,
@@ -84,7 +88,8 @@ impl Worker {
             asr: crate::Transcriber::new(Arc::clone(&assets)),
             assets,
             limits: Mutex::default(),
-            preloading: std::sync::atomic::AtomicBool::new(false),
+            loading_asr: AtomicBool::new(false),
+            loading_tts: AtomicBool::new(false),
             lexicon: crate::lexicon::Lexicon::open(home),
             pokka: Mutex::default(),
             cores: crate::speech_cores::SpeechCores::new(crate::asr::threads::beside().0),
@@ -136,26 +141,45 @@ impl Worker {
         }
     }
 
-    /// Open the installed speech recognition model in the background, so that the
-    /// first recording does not wait for it. Skip it under memory pressure.
-    pub(crate) fn preload_recognizer(self: &Arc<Self>) {
-        use std::sync::atomic::Ordering;
-        let asset = self.assets.entry(crate::asr::ASSET);
-        if !self.assets.installed(asset)
-            || crate::pressure::would_press(model_bytes(&self.assets.dir(asset)))
-            || self.preloading.swap(true, Ordering::AcqRel)
-        {
+    fn loading(&self, direction: SpeechDirection) -> &AtomicBool {
+        match direction {
+            SpeechDirection::Transcribe => &self.loading_asr,
+            SpeechDirection::Synthesize => &self.loading_tts,
+        }
+    }
+
+    /// One background load per direction. A status poll must not renew an idle voice.
+    pub(crate) fn preload(self: &Arc<Self>, direction: SpeechDirection) {
+        let id = match direction {
+            SpeechDirection::Transcribe => crate::asr::ASSET,
+            SpeechDirection::Synthesize => {
+                if !self.pokka.try_lock().is_ok_and(|slot| slot.is_none()) {
+                    return;
+                }
+                crate::pokka::ASSET
+            }
+        };
+        let asset = self.assets.entry(id);
+        if !self.assets.installed(asset) || self.loading(direction).swap(true, Ordering::AcqRel) {
             return;
         }
         let worker = Arc::clone(self);
         let started = std::thread::Builder::new()
             .name("vis-speech-preload".into())
             .spawn(move || {
-                let _ = worker.asr.prepare();
-                worker.preloading.store(false, Ordering::Release);
+                let bytes = model_bytes(&worker.assets.dir(worker.assets.entry(id)));
+                if !crate::pressure::would_press(bytes)
+                    && worker.limits().memory.is_none_or(|limit| bytes <= limit)
+                {
+                    let _ = match direction {
+                        SpeechDirection::Transcribe => worker.asr.prepare(),
+                        SpeechDirection::Synthesize => worker.preload_pokka(),
+                    };
+                }
+                worker.loading(direction).store(false, Ordering::Release);
             });
         if started.is_err() {
-            self.preloading.store(false, Ordering::Release);
+            self.loading(direction).store(false, Ordering::Release);
         }
     }
 

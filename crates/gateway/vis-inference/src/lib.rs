@@ -319,7 +319,7 @@ impl NativeInference {
     pub fn preload_recognizer(&self) {
         // Not on a new thread: the first audio could take the lock of the decoder before it.
         if !self.work.asr.refresh() {
-            self.work.preload_recognizer();
+            self.work.preload(SpeechDirection::Transcribe);
         }
     }
 
@@ -411,7 +411,7 @@ impl NativeInference {
         }
         self.work.set_limits(speech);
         if preload {
-            self.work.preload_recognizer();
+            self.work.preload(SpeechDirection::Transcribe);
         }
     }
 
@@ -530,12 +530,14 @@ async fn blocking<T: Send + 'static>(
         .map_err(failure)
 }
 
-/// A client reads the transcription model state when it shows a voice control.
-/// Start to open a ready recognition model then, so that the first recording does
-/// not wait for the load.
+/// The composer checks both selected models before the first microphone click.
 fn preload(worker: &Arc<speech::Worker>, request: &SpeechModel, state: &SpeechModelState) {
-    if request.engine == asr::ENGINE && state.status == SpeechModelStatus::Ready {
-        worker.preload_recognizer();
+    if state.status == SpeechModelStatus::Ready {
+        match request.engine.as_str() {
+            asr::ENGINE => worker.preload(SpeechDirection::Transcribe),
+            pokka::ENGINE => worker.preload(SpeechDirection::Synthesize),
+            _ => {}
+        }
     }
 }
 
