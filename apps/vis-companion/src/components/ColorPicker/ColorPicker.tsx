@@ -54,6 +54,7 @@ function fromChannels(format: Exclude<Format, 'HEX'>, values: number[], lastHue:
 
 const formats = ['HEX', 'RGB', 'HSL'] as const;
 const formatOptions = formats.map(value => ({ value, label: value }));
+const fieldColumn = 'grid min-w-0 flex-1 gap-(--layout-xs) text-center';
 const fieldFrame = 'h-6 border border-field-edge bg-input enabled:hover:border-accent-edge focus:border-accent-edge';
 const fieldInk = cn(fieldFrame, 'py-0 px-(--layout-xs) text-center figures-table focus:ring-(length:--focus-thin-width) focus:ring-accent-edge');
 
@@ -96,7 +97,7 @@ function ChannelField({ label, caption, value, max, unit, hsv, onValue, onRestor
     if (valid(next)) onValue(Number(next));
   }
   return (
-    <label className="grid min-w-0 flex-1 gap-(--layout-xs) text-center">
+    <label className={fieldColumn}>
       <Input aria-label={label} inputMode="numeric" role="spinbutton" value={text}
         aria-valuemin={0} aria-valuemax={max} aria-valuenow={value}
         title={label + ' (0–' + max + ')'} aria-invalid={!valid(text)} inputClassName={fieldInk}
@@ -199,17 +200,20 @@ export function ColorPicker({ color, onColor, label, onPick }: {
         <span className="size-6 shrink-0 border border-edge-strong"
           style={{ backgroundColor: preview }} />
         {format === 'HEX' ? (
-          <Input className="flex-1" aria-label="Hex colour" value={draft ?? preview} aria-invalid={draft !== null} spellCheck={false}
-            inputClassName={cn(fieldInk, 'casing-heading text-left')} onBlur={() => setDraft(null)}
-            onFocus={event => event.currentTarget.select()}
-            onKeyDown={event => {
-              if (event.key === 'Enter' || event.key === 'Escape') event.currentTarget.blur();
-            }}
-            onChange={event => {
-              const text = event.currentTarget.value;
-              if (/^#?[0-9a-f]{6}$/i.test(text)) update(fromHex('#' + text.replace(/^#/, ''), hsv.hue), true);
-              else setDraft(text);
-            }} />
+          <label className={fieldColumn}>
+            <Input aria-label="Hex colour" value={draft ?? preview} aria-invalid={draft !== null} spellCheck={false}
+              inputClassName={cn(fieldInk, 'casing-heading text-left')} onBlur={() => setDraft(null)}
+              onFocus={event => event.currentTarget.select()}
+              onKeyDown={event => {
+                if (event.key === 'Enter' || event.key === 'Escape') event.currentTarget.blur();
+              }}
+              onChange={event => {
+                const text = event.currentTarget.value;
+                if (/^#?[0-9a-f]{6}$/i.test(text)) update(fromHex('#' + text.replace(/^#/, ''), hsv.hue), true);
+                else setDraft(text);
+              }} />
+            <span aria-hidden="true" className="text-dialog-hint">Code</span>
+          </label>
         ) : (
           <ChannelFields key={format} format={format} hsv={hsv} onChange={next => update(next, true)} />
         )}

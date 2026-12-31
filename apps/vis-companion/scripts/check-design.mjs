@@ -115,13 +115,20 @@ async function checkButtonIcons(page) {
 async function checkColourFields(page) {
   const picker = page.locator('#color-picker');
   const selector = picker.getByRole('combobox', { name: 'Colour format' });
-  for (const format of ['HEX', 'RGB', 'HSL']) {
-    if (format !== 'HEX') {
+  const geometry = () => selector.evaluate(trigger => {
+    const panel = trigger.closest('[data-slot="color-picker"]').getBoundingClientRect();
+    const button = trigger.getBoundingClientRect();
+    return [panel.height, button.top - panel.top, button.left - panel.left, button.width];
+  });
+  const initial = await geometry();
+  for (const format of ['HEX', 'RGB', 'HSL', 'HEX']) {
+    if (await selector.innerText() !== format) {
       await selector.click();
       await page.getByRole('option', { name: format, exact: true }).click();
     }
     await page.mouse.move(0, 0);
     await selector.blur();
+    assert.deepEqual(await geometry(), initial, format + ' must keep the picker and selector in place');
     const fields = picker.locator('input:not([type=range]), [role=combobox]');
     assert.equal(await fields.count(), format === 'HEX' ? 2 : 4);
     for (const field of await fields.all()) {
