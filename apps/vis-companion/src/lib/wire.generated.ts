@@ -458,6 +458,20 @@ export interface SdkShellRequest {
 }
 
 export interface SdkShell {
+  already_running?: boolean;
+  attach?: string | null;
+  cpu_ms?: number | null;
+  cpu_percent?: number | null;
+  duration_ms?: number | null;
+  finished_at?: number | null;
+  idle_ms?: number;
+  keys?: string | null;
+  note?: string | null;
+  rss_bytes?: number | null;
+  stage?: 'run' | 'send';
+  started_at?: number;
+  uptime_ms?: number;
+  waiting_for_input?: boolean;
   shell: 'bash' | 'pwsh';
   id: string;
   name: string;

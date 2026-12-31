@@ -117,11 +117,25 @@ impl Client {
 impl Rig {
     /// `settle`: how long a shell runs before a client hears about it.
     async fn new(settle: Duration) -> Self {
+        Self::configured(settle, None).await
+    }
+
+    async fn configured(settle: Duration, resources: Option<PathBuf>) -> Self {
         let root = jailed_scratch().unwrap().1.canonicalize().unwrap();
         let (store, opened, _worker) = NativeStore::start(":memory:".into(), root.clone()).unwrap();
         opened.await.unwrap().unwrap();
+        let store = store.with_identity(resources.is_some());
+        let mut configuration = vis_gateway_core::services::Configuration::default();
+        let mut project = root.clone();
+        if resources.is_some() {
+            project.push("project");
+            std::fs::create_dir(&project).unwrap();
+            let state = root.join("state");
+            std::fs::create_dir(&state).unwrap();
+            configuration.paths.home = state.to_string_lossy().into_owned();
+        }
         let new = NewSession {
-            root: Some(root.to_string_lossy().into_owned()),
+            root: Some(project.to_string_lossy().into_owned()),
             ..NewSession::default()
         };
         let sid = store.session_create(new).await.unwrap().facts.session.id;
@@ -129,10 +143,10 @@ impl Rig {
         let host = Arc::new(Installed {
             store: store.clone(),
             home: root.clone(),
-            configuration: Default::default(),
+            configuration,
             packages: Vec::new(),
             _runtime_store: None,
-            resources: None,
+            resources,
             resources_error: None,
             active_prompts: Default::default(),
             setting_catalogs: Default::default(),
@@ -263,6 +277,62 @@ impl Rig {
                 .handle(request(method, &path, &json!({})))
                 .await,
         )
+    }
+}
+
+#[cfg(all(
+    feature = "identity-bootstrap",
+    any(target_os = "macos", target_os = "linux")
+))]
+pub(crate) async fn probe_sdk_shell(script: &str) {
+    use vis_contract::gateway::{ClientLease, ClientLeaseRequest};
+    let resources = std::env::var_os("VIS_JAIL_TEST_RESOURCES").unwrap();
+    let rig = Rig::configured(SETTLE, Some(resources.into())).await;
+    let path = format!("/v1/sessions/{}/shell", rig.sid);
+    let launch = |is_tty| {
+        let body = ShellStart {
+            is_tty,
+            ..ShellStart::new(script)
+        };
+        request("POST", &path, &serde_json::to_value(body).unwrap()).owned_stdio()
+    };
+    assert_eq!(rig.gateway.handle(launch(false)).await.status, 403);
+    let registration = ClientLeaseRequest {
+        name: Some("sdk-probe".into()),
+        ..Default::default()
+    };
+    let register = request(
+        "POST",
+        "/v1/clients",
+        &serde_json::to_value(registration).unwrap(),
+    )
+    .owned_stdio();
+    let lease: ClientLease =
+        serde_json::from_value(json_of(rig.gateway.handle(register).await)).unwrap();
+    let shell = async |mut req: Request| {
+        req.headers
+            .insert(Header::ClientId, lease.client_id.clone());
+        let response = rig.gateway.handle(req).await;
+        let Body::Bytes(bytes) = response.body else {
+            panic!("expected a shell result")
+        };
+        assert_eq!(response.status, 200, "{}", String::from_utf8_lossy(&bytes));
+        serde_json::from_slice::<vis_contract::shell::ShellResult>(&bytes).unwrap()
+    };
+    for is_tty in [false, true] {
+        let started = shell(launch(is_tty)).await;
+        let read = format!("{path}/{}", started.id);
+        let deadline = Instant::now() + Duration::from_secs(20);
+        loop {
+            assert!(Instant::now() < deadline, "SDK shell timed out");
+            let result = shell(request("GET", &read, &Value::Null).owned_stdio()).await;
+            if result.exit.is_some() {
+                assert_eq!(result.exit, Some(0), "{result:?}");
+                assert_eq!(result.stdout.as_deref().map(str::trim), Some("refused"));
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
     }
 }
 

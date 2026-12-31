@@ -1140,7 +1140,7 @@ mod native {
 pub(crate) use native::{Shells, log_files};
 
 #[cfg(all(test, unix))]
-mod task_tests;
+pub(super) mod task_tests;
 
 #[cfg(test)]
 mod tests {

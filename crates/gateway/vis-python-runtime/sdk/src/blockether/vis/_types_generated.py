@@ -1735,6 +1735,20 @@ class SdkViewArchived(TypedDict):
 
 
 class SdkShell(TypedDict):
+    already_running: NotRequired[bool]
+    attach: NotRequired[str | None]
+    cpu_ms: NotRequired[int | None]
+    cpu_percent: NotRequired[float | None]
+    duration_ms: NotRequired[int | None]
+    finished_at: NotRequired[int | None]
+    idle_ms: NotRequired[int]
+    keys: NotRequired[str | None]
+    note: NotRequired[str | None]
+    rss_bytes: NotRequired[int | None]
+    stage: NotRequired[Literal["run", "send"]]
+    started_at: NotRequired[int]
+    uptime_ms: NotRequired[int]
+    waiting_for_input: NotRequired[bool]
     shell: Literal["bash", "pwsh"]
     id: str
     name: str

@@ -905,6 +905,10 @@ mod tests {
         assert!(control.status.success());
         assert_eq!(control.stdout, b"connected");
         socket.accept().unwrap();
+        #[cfg(feature = "identity-bootstrap")]
+        tokio::runtime::Runtime::new()
+            .unwrap()
+            .block_on(crate::host::runtime::sdk_shell::task_tests::probe_sdk_shell(&script));
         let area = Area::new("member-agent");
         assert_eq!(
             jailed(&area, &area.policy().unwrap(), &script).trim(),

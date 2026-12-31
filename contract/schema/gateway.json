@@ -10703,6 +10703,48 @@
     "sdk_shell": {
       "type": "object",
       "properties": {
+        "already_running": {
+          "$ref": "shell-result.json#/$defs/shell_result/properties/already_running"
+        },
+        "attach": {
+          "$ref": "shell-result.json#/$defs/shell_result/properties/attach"
+        },
+        "cpu_ms": {
+          "$ref": "shell-result.json#/$defs/shell_result/properties/cpu_ms"
+        },
+        "cpu_percent": {
+          "$ref": "shell-result.json#/$defs/shell_result/properties/cpu_percent"
+        },
+        "duration_ms": {
+          "$ref": "shell-result.json#/$defs/shell_result/properties/duration_ms"
+        },
+        "finished_at": {
+          "$ref": "shell-result.json#/$defs/shell_result/properties/finished_at"
+        },
+        "idle_ms": {
+          "$ref": "shell-result.json#/$defs/shell_result/properties/idle_ms"
+        },
+        "keys": {
+          "$ref": "shell-result.json#/$defs/shell_result/properties/keys"
+        },
+        "note": {
+          "$ref": "shell-result.json#/$defs/shell_result/properties/note"
+        },
+        "rss_bytes": {
+          "$ref": "shell-result.json#/$defs/shell_result/properties/rss_bytes"
+        },
+        "stage": {
+          "$ref": "shell-result.json#/$defs/shell_result/properties/stage"
+        },
+        "started_at": {
+          "$ref": "shell-result.json#/$defs/shell_result/properties/started_at"
+        },
+        "uptime_ms": {
+          "$ref": "shell-result.json#/$defs/shell_result/properties/uptime_ms"
+        },
+        "waiting_for_input": {
+          "$ref": "shell-result.json#/$defs/shell_result/properties/waiting_for_input"
+        },
         "shell": {
           "enum": [
             "bash",
