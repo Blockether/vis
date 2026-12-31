@@ -1,3 +1,4 @@
+import { BAND_NAME } from '@/lib/ui/classes';
 import { keyed } from '@/lib/keyed';
 import { useLayoutEffect, useMemo, useRef, useState, type ComponentProps, type RefObject } from 'react';
 import { flushSync } from 'react-dom';
@@ -172,15 +173,14 @@ function SessionTranscript({ data, client, top, onOpen }: {
           >
             <div className="mb-(--layout-action)">
               <section aria-label="Session metrics" className="border-b border-edge-strong">
-                <CollapsibleTrigger variant="step" open={showsMetrics} onClick={() => setShowsMetrics((open) => !open)}>
+                <CollapsibleTrigger className={`${BAND_NAME} text-white`} open={showsMetrics} onClick={() => setShowsMetrics((open) => !open)}>
                   Metrics
                 </CollapsibleTrigger>
                 <CollapsibleContent open={showsMetrics}>{() => <SessionStatsPanel session={session} usage={data.usage} phase="ready" wide />}</CollapsibleContent>
               </section>
               {failures.length > 0 && (
                 <section aria-label="Failed tools" className="border-b border-edge-strong">
-                  <CollapsibleTrigger
-                    variant="step"
+                  <CollapsibleTrigger className={`${BAND_NAME} text-white`}
                     open={showsFailures}
                     onClick={() => setShowsFailures((open) => !open)}
                     tally={<span className="emphasis-regular text-dialog-hint">{failures.length}</span>}

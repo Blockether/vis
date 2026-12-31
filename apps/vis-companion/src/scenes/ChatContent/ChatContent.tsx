@@ -532,9 +532,7 @@ const ToolCard = memo(function ToolCard({
         <div className="flex min-h-7 items-center gap-(--layout-gap) mouse:min-h-6">
           <CollapsibleTrigger
             open={resultOpen}
-            variant="execution"
-            inlineChevron
-            className="min-w-0"
+            className="disclosure-reach text-code-result min-w-0"
             aria-label={resultOpen ? 'Collapse error details' : 'Expand error details'}
             data-search-toggle
             onClick={() => setResultOpen((open) => !open)}
@@ -1059,9 +1057,7 @@ const ThinkingBand = memo(function ThinkingBand({
       {collapsible ? (
         <CollapsibleTrigger
           open={expanded}
-          variant="thinking"
-          inlineChevron
-          className="min-h-(--layout-transcript-row)"
+          className={`${THINKING_LABEL} min-h-(--layout-transcript-row)`}
           tally={!expanded ? <Text variant="tally"> +{hiddenRows} more</Text> : undefined}
           data-search-toggle
           onClick={() => setExpandRequested((value) => !value)}
@@ -1643,7 +1639,7 @@ export const AttachmentRail = memo(function AttachmentRail({
       )}
       {head && (
         <div className="mt-(--layout-sm) min-w-0">
-          <CollapsibleTrigger open={open} onClick={() => setOpen((current) => !current)}>
+          <CollapsibleTrigger className="type-control-badge" open={open} onClick={() => setOpen((current) => !current)}>
             <ArrowOutIcon className="size-(--icon-mark) shrink-0 opacity-(--secondary-opacity)" />
             <span className="min-w-0 truncate">
               {head.name}
@@ -2093,12 +2089,9 @@ function StepDigest({
       ref={isOpen && parts.length > 1 ? trackStepHeight : undefined}
     >
       <CollapsibleTrigger
-        variant="chronology"
-        alignsWithMarks
         size="lg"
         open={isOpen}
-        className={`${traceChevron} relative flex-1 min-h-6 rhythm-row after:absolute after:inset-x-0 after:-inset-y-2.5 after:-z-10 after:content-[""] mouse:after:inset-y-0`}
-        inlineChevron
+        className={`gap-(--layout-gap) text-code-result ${traceChevron} relative flex-1 min-h-6 rhythm-row after:absolute after:inset-x-0 after:-inset-y-2.5 after:-z-10 after:content-[""] mouse:after:inset-y-0`}
         tally={parts.length > 0 && (
           <span className="ml-auto max-w-[65%] shrink-0 pl-(--layout-sm) text-right [&>span>span]:whitespace-nowrap">
             <ActivityTally parts={parts} />
@@ -3046,7 +3039,7 @@ export function SpeechBlock({ text }: { text: string }) {
           one row of wave and clock — and the reader opens it for the text, so the
           name is the app's field caption, caps at chip size, and keeps its chevron
           because it still opens something. */}
-      <CollapsibleTrigger open={open} variant="caption" onClick={() => setOpen((was) => !was)}>
+      <CollapsibleTrigger className="type-control-badge w-auto casing-heading spacing-group text-dialog-hint" open={open} onClick={() => setOpen((was) => !was)}>
         Transcript
       </CollapsibleTrigger>
       <section className="border border-edge-strong bg-panel">

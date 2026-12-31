@@ -8,7 +8,7 @@ export function ViewCollapsible({ label, description, icon, isOpen, onToggle, ch
   const id = useId();
   return (
     <div className="min-w-0 rounded-none border border-edge-strong">
-      <CollapsibleTrigger aria-controls={id} open={isOpen} inlineChevron variant="branch" size="lg" className="justify-between px-(--layout-lg) py-(--layout-md) [&>svg:last-child]:mt-(--layout-hairline) [&>svg:last-child]:self-start" onClick={onToggle}>
+      <CollapsibleTrigger aria-controls={id} open={isOpen} size="lg" className="emphasis-strong text-white justify-between px-(--layout-lg) py-(--layout-md) [&>svg:last-child]:mt-(--layout-hairline) [&>svg:last-child]:self-start" onClick={onToggle}>
         <span className="min-w-0">
           <span className="flex items-center gap-(--layout-gap)">{icon}{label}</span>
           {description && <span className="block type-detail emphasis-regular text-dialog-hint">{description}</span>}

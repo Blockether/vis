@@ -44,10 +44,8 @@ export function LiveViewList({
             <span className="flex min-w-0 items-center gap-(--layout-gap)">
               <ToneMark tone={runTone(view.nodes)} />
               <CollapsibleTrigger
-                className="min-w-0 flex-1"
+                className="emphasis-strong text-white min-w-0 flex-1"
                 open={isOpen}
-                variant="branch"
-                inlineChevron
                 aria-label={view.title}
                 tally={
                   summary ? (

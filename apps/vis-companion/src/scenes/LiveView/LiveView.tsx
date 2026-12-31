@@ -1295,10 +1295,8 @@ const LiveTableChunk = memo(function LiveTableChunk({
         return (
           <tr key={`group:${item.id}`}>
             <td className="px-(--layout-live-inset) py-(--layout-xs)" colSpan={span}>
-              <CollapsibleTrigger
+              <CollapsibleTrigger className="gap-(--layout-gap) emphasis-strong text-white"
                 open={item.isOpen}
-                variant="branch"
-                alignsWithMarks
                 aria-label={item.label}
                 onClick={() => onToggleGroup(item.id)}
               >
@@ -2058,10 +2056,8 @@ function LogDisclosure({ node, load, presentation }: Pick<NodeCellProps, 'load' 
   return (
     <>
       <CollapsibleTrigger
-        className="max-w-fit"
+        className="emphasis-strong text-white max-w-fit"
         open={isOpen}
-        variant="branch"
-        inlineChevron
         size="lg"
         aria-label={label}
         aria-controls={isOpen ? contentId : undefined}

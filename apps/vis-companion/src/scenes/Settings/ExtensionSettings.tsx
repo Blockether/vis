@@ -117,7 +117,7 @@ function ReloadDetails({ details, open, onToggle }: {
   if (!details.length) return null;
   return (
     <>
-      <CollapsibleTrigger className="mt-(--layout-xs)" open={open} onClick={onToggle}>
+      <CollapsibleTrigger className="type-control-badge mt-(--layout-xs)" open={open} onClick={onToggle}>
         Details
       </CollapsibleTrigger>
       <CollapsibleContent open={open} className="settings-expanded">

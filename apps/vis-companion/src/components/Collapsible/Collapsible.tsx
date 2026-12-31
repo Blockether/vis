@@ -15,17 +15,20 @@ import {
 import { cn } from '@/lib/utils';
 import { ButtonBase } from '@/components/Button/Button';
 import { ChevronIcon } from '@/components/Icons/Icons';
-import { collapsibleTriggerVariants } from './collapsible-variants';
+
+const triggerSizes = {
+  sm: 'relative min-h-(--layout-small-action) type-compact-control after:absolute after:inset-x-0 after:-inset-y-2.5 after:-z-10 after:content-[""] mouse:after:-inset-y-0.5',
+  md: 'min-h-(--layout-disclosure) mouse:min-h-(--layout-disclosure) type-ui',
+  lg: 'min-h-(--layout-choice-height) mouse:min-h-(--layout-choice-height) type-ui',
+} as const;
 
 // Only the button state changes. Keep the SVG and its path out of toggle renders.
 const chevronClass = `${iconSize.mark} shrink-0 [[aria-expanded=true]>&>path]:rotate-90`;
-const leadingChevron = <ChevronIcon className={`${chevronClass} opacity-(--secondary-opacity)`} />;
 const trailingMark = <ChevronIcon className={chevronClass} />;
 
 /**
  * The transcript uses `data-disclosure-toggle` to hold scroll position when a row opens.
- * Execution and thinking put the chevron after the name and before the tally.
- * A caption opens from its own words. The other triggers fill the row.
+ * The chevron follows the label and precedes optional metadata.
  * Put small operation rows in an isolated container so the extra touch area
  * stays behind visible controls.
  */
@@ -33,28 +36,19 @@ export const CollapsibleTrigger = forwardRef<HTMLButtonElement, ButtonHTMLAttrib
   asChild?: boolean;
   open: boolean;
   onOpenChange?: (open: boolean) => void;
-  variant?: 'step' | 'thinking' | 'muted' | 'caption' | 'branch' | 'chronology' | 'execution';
-  size?: 'default' | 'sm' | 'lg';
-  /** Keep the chevron on the leading edge and the target flush on the trailing edge. */
+  size?: keyof typeof triggerSizes;
+  /** Omit the chevron when the label supplies its own indicator. */
+  chevron?: 'right' | 'none';
   bleed?: boolean;
-  /** Put the chevron after the label. */
-  inlineChevron?: boolean;
-  /** The label alone opens the body. */
-  hidesChevron?: boolean;
-  /** Align the label with rows that start with a 12px mark and 8px gap. */
-  alignsWithMarks?: boolean;
   /** Metadata after the chevron. */
   tally?: ReactNode;
 }>(function CollapsibleTrigger({
   asChild = false,
   open,
   onOpenChange,
-  variant = 'muted',
-  size,
+  size = 'md',
+  chevron = 'right',
   bleed,
-  inlineChevron = false,
-  hidesChevron = false,
-  alignsWithMarks,
   tally,
   className,
   children,
@@ -62,7 +56,6 @@ export const CollapsibleTrigger = forwardRef<HTMLButtonElement, ButtonHTMLAttrib
   onClick,
   ...props
 }, ref) {
-  const trailingChevron = inlineChevron || variant === 'execution' || variant === 'thinking';
   return (
     <ButtonBase
       asChild={asChild}
@@ -72,16 +65,20 @@ export const CollapsibleTrigger = forwardRef<HTMLButtonElement, ButtonHTMLAttrib
       data-disclosure-toggle
       aria-expanded={open}
       disabled={disabled}
-      className={cn(collapsibleTriggerVariants({ variant, size, bleed, alignsWithMarks }), className)}
+      className={cn(
+        'flex min-w-0 select-none items-center gap-(--layout-compact) text-left face-app text-footer-muted enabled:hover:text-accent-ink transition-colors focus-visible:outline-none focus-visible:ring-(length:--focus-width) focus-visible:ring-accent-edge motion-reduce:transition-none',
+        triggerSizes[size],
+        bleed ? '-ml-(--layout-sm) w-[calc(100%_+_0.5rem)] px-(--layout-sm)' : 'w-full',
+        className,
+      )}
       onClick={(event) => {
         onClick?.(event);
         if (!event.defaultPrevented && !disabled) onOpenChange?.(!open);
       }}
       {...props}
     >
-      {!hidesChevron && !trailingChevron && leadingChevron}
       {asChild ? <Slottable>{children}</Slottable> : children}
-      {!hidesChevron && trailingChevron && trailingMark}
+      {chevron === 'right' && trailingMark}
       {tally}
     </ButtonBase>
   );

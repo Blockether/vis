@@ -262,8 +262,8 @@ export function QueuedTurnsTray({
         <CollapsibleContent key={inPhaseLine ? 'line' : 'header'} open={isShown} isKept growsUp hidden={false}>
         <div data-chip-frame className="@container overflow-clip border-b border-edge bg-panel sm:border sm:border-b-0 sm:border-field-edge">
           {!inPhaseLine && <div data-digest-row className={`relative flex footer-row-height items-center gap-(--layout-gap) edge-inner face-app type-team ${open ? 'border-b border-edge' : ''}`}>
-            <CollapsibleTrigger variant="chronology" size="lg" inlineChevron open={open} onOpenChange={setOpen}
-              aria-label="Queued" title="Queued messages" aria-controls={listId} data-step-digest className="w-auto min-h-0 rhythm-trace after:absolute after:inset-0">
+            <CollapsibleTrigger size="lg" open={open} onOpenChange={setOpen}
+              aria-label="Queued" title="Queued messages" aria-controls={listId} data-step-digest className="text-code-result w-auto min-h-0 rhythm-trace after:absolute after:inset-0">
               <ListPlus aria-hidden="true" className="size-(--icon-row) text-white" />
             </CollapsibleTrigger>
             {paused && !isReadOnly && (

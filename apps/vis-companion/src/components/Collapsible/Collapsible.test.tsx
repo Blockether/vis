@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { act, render } from '@testing-library/react';
 import { expect, it, vi } from 'vitest';
-import { CollapsibleContent } from './Collapsible';
+import { CollapsibleContent, CollapsibleTrigger } from './Collapsible';
 
 it('keeps the dock tall until the closing animation takes over', () => {
   const view = render(<CollapsibleContent open>Team</CollapsibleContent>);
@@ -79,4 +79,17 @@ it('uses the opening measurement until the observer delivers a new size', () => 
   } finally {
     vi.unstubAllGlobals();
   }
+});
+
+it('keeps one chevron after the label and before optional metadata', () => {
+  const view = render(
+    <CollapsibleTrigger open={false} tally={<span>3</span>}><span>Details</span></CollapsibleTrigger>,
+  );
+  const button = view.getByRole('button');
+  expect(button.firstElementChild).toHaveTextContent('Details');
+  expect(button.children[1]).toHaveClass('lucide-chevron-right');
+  expect(button.lastElementChild).toHaveTextContent('3');
+  view.rerender(<CollapsibleTrigger open chevron="none">Details</CollapsibleTrigger>);
+  expect(button.querySelector('svg')).toBeNull();
+  expect(button).toHaveAttribute('aria-expanded', 'true');
 });

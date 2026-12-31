@@ -1,3 +1,4 @@
+import { BAND_NAME } from '@/lib/ui/classes';
 import { useRef, useState, type ReactNode } from 'react';
 import type { TranscriptionSegment, TranscriptionStatus } from '@/lib/wire.generated';
 import { CollapsibleTrigger, CollapsibleContent } from '@/components/Collapsible/Collapsible';
@@ -134,9 +135,8 @@ export function MediaRecording({
       </div>
       {spoken ? (
         <div className="mt-(--layout-compact) min-w-0">
-          <CollapsibleTrigger
+          <CollapsibleTrigger className={`${BAND_NAME} text-white`}
             open={isTranscriptOpen}
-            variant="step"
             bleed
             onClick={() => setIsTranscriptOpen(!isTranscriptOpen)}
           >

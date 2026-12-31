@@ -101,8 +101,7 @@ function HealthDetails({ snapshot }: { snapshot: RequestHealth }) {
     <div className="mt-(--layout-lg) border-t border-edge-strong py-(--layout-compact)">
       {breakdown?.length ? (
         <>
-          <CollapsibleTrigger
-            variant="branch"
+          <CollapsibleTrigger className="emphasis-strong text-white"
             open={partsOpen}
             aria-controls={`${id}-parts`}
             onClick={() => setPartsOpen(!partsOpen)}
@@ -152,8 +151,7 @@ function HealthDetails({ snapshot }: { snapshot: RequestHealth }) {
 
       {roots ? (
         <>
-          <CollapsibleTrigger
-            variant="branch"
+          <CollapsibleTrigger className="emphasis-strong text-white"
             open={rootsOpen}
             aria-controls={`${id}-roots`}
             onClick={() => setRootsOpen(!rootsOpen)}

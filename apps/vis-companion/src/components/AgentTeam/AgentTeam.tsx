@@ -136,13 +136,13 @@ export function TeamDigest({ agents, open, body, onToggle, dock, clock, stages }
   return (
     <div data-digest-row data-team-line className={`@container/team relative isolate flex ${dock ? 'edge-inner footer-row-height' : 'py-(--layout-fixed-7) mouse:py-(--layout-fixed-5)'} min-w-0 items-center gap-x-(--layout-gap) ${dock && open ? 'border-b border-edge-strong' : ''}`}>
       {!dock && open && <span aria-hidden="true" className="pointer-events-none absolute inset-x-0 bottom-0 border-b border-edge-strong" />}
-      <CollapsibleTrigger variant="chronology" size="lg" open={open} inlineChevron
+      <CollapsibleTrigger size="lg" open={open}
         aria-controls={body} aria-labelledby={`${label} ${tally}`} data-step-digest
         onClick={() => {
           if (!open) stages.setOpen(false);
           onToggle();
         }}
-        className="w-auto min-h-6 shrink-0 rhythm-trace after:absolute after:inset-0">
+        className="text-code-result w-auto min-h-6 shrink-0 rhythm-trace after:absolute after:inset-0">
         <Users className="size-(--icon-row) shrink-0 text-white" />
         <span id={label} className={cn(FOOTER_TITLE, 'text-code-duration', !dock && 'slant-upright')}>Team</span>
       </CollapsibleTrigger>
@@ -503,7 +503,7 @@ function DependencyMap({ rows, tracks, vertical }: {
   const { width, height, points } = dependencyLayout(rows, tracks, vertical);
   return (
     <div className="border-t border-edge">
-      <CollapsibleTrigger variant="chronology" inlineChevron open={open} aria-controls={body}
+      <CollapsibleTrigger className="type-control-badge text-code-result" open={open} aria-controls={body}
         onClick={() => toggle(value => !value)}>
         Graph
       </CollapsibleTrigger>

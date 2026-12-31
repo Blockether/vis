@@ -3,3 +3,8 @@
     --layout-disclosure: var(--height-sm);
   }
 }
+
+/* Extend the hit area of a single-line disclosure without moving adjacent rows. */
+@utility disclosure-reach {
+  @apply relative after:absolute after:inset-x-0 after:-inset-y-2.5 after:-z-10 after:content-[""] mouse:after:inset-y-0;
+}

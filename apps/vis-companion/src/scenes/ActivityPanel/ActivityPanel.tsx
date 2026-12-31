@@ -349,9 +349,8 @@ function ActivityFileRow({ id, diff }: { id: string; diff?: Extract<ActivityEvid
     );
   return (
     <li className="min-w-0">
-      <CollapsibleTrigger
+      <CollapsibleTrigger className="type-control-badge text-code-result"
         open={open}
-        variant="chronology"
         bleed
         aria-label={`${open ? 'Collapse' : 'Expand'} the diff of ${id}`}
         onClick={() => setOpen((wasOpen) => !wasOpen)}
@@ -745,10 +744,8 @@ function ActivitySectionHeading({ section, isRich, open, onToggle }: {
       {section.content.length > 0 ? (
         <CollapsibleTrigger
           open={open}
-          variant="execution"
           size="sm"
-          inlineChevron
-          className={stacked ? 'col-start-1 row-start-1 min-w-0 items-start [&>svg]:mt-(--layout-line)' : linkedSummary ? 'min-w-0 w-auto! max-w-[45%]' : 'min-w-0 max-w-full'}
+          className={`text-code-result ${stacked ? 'col-start-1 row-start-1 min-w-0 items-start [&>svg]:mt-(--layout-line)' : linkedSummary ? 'min-w-0 w-auto! max-w-[45%]' : 'min-w-0 max-w-full'}`}
           tally={separateSummary ? undefined : summary || undefined}
           onClick={onToggle}
         >
@@ -1256,11 +1253,9 @@ function StepHeading({ row, step, open, onToggle }: StepProps & { open: boolean;
       {openable ? (
         <CollapsibleTrigger
           open={open}
-          variant="execution"
           size="sm"
-          inlineChevron
-          hidesChevron={column}
-          className={`min-h-(--layout-activity-row) rhythm-trace after:inset-y-0 ${layout}`}
+          chevron={column ? 'none' : 'right'}
+          className={`text-code-result min-h-(--layout-activity-row) rhythm-trace after:inset-y-0 ${layout}`}
           tally={detail}
           onClick={onToggle}
         >
@@ -1729,11 +1724,10 @@ function ActivityGroup({
       </>}
       {!singleton && !search && (
         <CollapsibleTrigger
-          variant="execution"
           size="sm"
-          hidesChevron={verbChevron}
+          chevron={verbChevron ? 'none' : 'right'}
           open={open}
-          className="min-h-(--layout-activity-row) rhythm-trace after:inset-y-0"
+          className="text-code-result min-h-(--layout-activity-row) rhythm-trace after:inset-y-0"
           tally={<GroupTally group={group} lone={lone} />}
           onClick={() => setOpen((value) => !value)}
         >
@@ -1857,9 +1851,7 @@ export function ActivityPanel({
       {!inline && (
         <div className="flex min-w-0 items-center gap-(--layout-gap)">
           <CollapsibleTrigger
-            className="min-w-0 flex-1"
-            variant="execution"
-            inlineChevron
+            className="disclosure-reach text-code-result min-w-0 flex-1"
             tally={heading && <ActivityTally parts={heading.parts} placement="trailing" />}
             open={open}
             aria-label={open ? 'Collapse Activity' : 'Expand Activity'}
