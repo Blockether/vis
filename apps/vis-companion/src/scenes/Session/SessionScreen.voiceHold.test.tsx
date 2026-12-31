@@ -812,9 +812,11 @@ it('replaces live speech in the dictation preview and clears it on end', async (
     expect(notice.closest('[class*="max-sm:py-"]')).toBeNull();
     change({ transcript: 'One two', final: true });
     expect(editor().value).toBe('One two');
-    // Voice sends by itself, so the place of Send ends the voice.
+    // Keep the call controls together even when the microphone changes to Stop speech.
     expect(screen.queryByRole('button', { name: 'Send message' })).toBeNull();
-    expect(screen.getByRole('button', { name: 'End voice mode' })).toBeVisible();
+    const end = screen.getByRole('button', { name: 'End voice mode' });
+    expect(screen.getByRole('button', { name: 'Mute microphone' }).nextElementSibling).toBe(end);
+    expect(end).toHaveClass('text-err-ink');
     change({
       transcript: '',
       state: {
@@ -823,6 +825,8 @@ it('replaces live speech in the dictation preview and clears it on end', async (
       },
     });
     expect(editor().value).toBe('');
+    expect(editor()).toHaveAttribute('data-placeholder', 'Speaking…');
+    expect(screen.getByRole('button', { name: 'Stop speech' }).nextElementSibling).toBe(end);
     expect(screen.getByRole('button', { name: 'Stop speech' })).toHaveClass('text-warn');
     expect(screen.queryByRole('button', { name: 'Mute microphone' })).toBeNull();
     change({ muted: true });

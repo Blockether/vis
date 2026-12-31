@@ -214,16 +214,23 @@ impl Worker {
 
     /// Load what a live session uses. A provider engine replaces its local model.
     pub(crate) fn prepare_live(&self, local_asr: bool, local_tts: bool) -> Result<(), String> {
-        if local_asr {
-            self.asr.refresh();
-            self.asr.prepare()?;
+        let listen = || {
+            if local_asr {
+                self.asr.refresh();
+                self.asr.prepare()?;
+            }
+            self.asr.speech_detector()?;
+            Ok(())
+        };
+        if !local_tts {
+            return listen();
         }
-        self.asr.speech_detector()?;
-        if local_tts {
-            // Load the model now and keep it for the first sentence.
-            self.live_tts()?;
-        }
-        Ok(())
+        std::thread::scope(|scope| {
+            let speech = scope.spawn(|| self.live_tts());
+            let listening = listen();
+            let ready = speech.join().map_err(|_| "The speech worker failed")?;
+            listening.and(ready)
+        })
     }
 
     pub(crate) fn sample(&self, engine: &str, id: &str) -> Result<Option<Audio>, String> {

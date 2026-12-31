@@ -5,6 +5,7 @@ import { Capacitor } from '@capacitor/core';
 import {
   CircleAlertIcon,
   CloseIcon,
+  EndVoiceIcon,
   LoadingIcon,
   MicIcon,
   MicOffIcon,
@@ -72,7 +73,6 @@ export function LiveVoicePanel({
   startRequest = 0,
   controlsTarget,
   toolbar,
-  endTarget,
   onActive,
   onBegin,
   onDownload,
@@ -87,8 +87,6 @@ export function LiveVoicePanel({
   startRequest?: number;
   controlsTarget?: Element | null;
   toolbar?: Element | null;
-  /** Holds the button that ends the voice, in the place of Send. */
-  endTarget?: Element | null;
   onActive: (active: boolean) => void;
   onBegin: () => void;
   /** The model that a start waits for. Null when nothing downloads. */
@@ -238,7 +236,6 @@ export function LiveVoicePanel({
     setRequested(true);
   }, [needsConsent, ownSession, start]);
   const ownToolbar = controlsTarget ? null : toolbar;
-  const ownEnd = controlsTarget ? null : endTarget;
   const renderControls = (content: ReactNode) =>
     controlsTarget ? createPortal(content, controlsTarget) : content;
   if (!requested && !view) return null;
@@ -249,7 +246,6 @@ export function LiveVoicePanel({
         connecting
         waiting={download && voiceModelLabel(download.kind, download.model)}
         toolbar={ownToolbar}
-        endTarget={ownEnd}
         disabled={disabled}
         reason={null}
         onStart={() => undefined}
@@ -273,7 +269,6 @@ export function LiveVoicePanel({
     <LiveVoicePanelContent
       view={view}
       toolbar={ownToolbar}
-      endTarget={ownEnd}
       disabled={disabled}
       mobile={needsConsent}
       allowMobileTest={consent}
@@ -318,7 +313,6 @@ export function LiveVoicePanelContent({
   connecting = false,
   waiting = null,
   toolbar,
-  endTarget,
   disabled,
   reason,
   onFailure,
@@ -340,8 +334,6 @@ export function LiveVoicePanelContent({
   /** What the connection waits for, such as a download. */
   waiting?: string | null;
   toolbar?: Element | null;
-  /** Holds the End button. Without it End stands beside the other controls. */
-  endTarget?: Element | null;
   disabled: boolean;
   onFailure?: (line: StatusLine | null) => void;
   reason: string | null;
@@ -368,7 +360,7 @@ export function LiveVoicePanelContent({
   if (failure) return onFailure ? null : <StatusLines lines={[failure]} />;
   const actions = status && face && (
     <VoiceActions {...{
-      toolbar, endTarget, face, details, live, status, onMute, stoppable, onStopSpeech, onEnd, menu, setMenu, view,
+      toolbar, face, details, live, status, onMute, stoppable, onStopSpeech, onEnd, menu, setMenu, view,
       onOutputMute, cancelTarget, onCancelTask,
     }} />
   );
@@ -464,11 +456,10 @@ function voicePresentation({ connecting, waiting, view, reason }: {
 }
 
 function VoiceActions({
-  toolbar, endTarget, face, details, live, status, onMute, stoppable, onStopSpeech, onEnd, menu, setMenu, view,
+  toolbar, face, details, live, status, onMute, stoppable, onStopSpeech, onEnd, menu, setMenu, view,
   onOutputMute, cancelTarget, onCancelTask,
 }: {
   toolbar: Element | null | undefined;
-  endTarget: Element | null | undefined;
   face: NonNullable<ReturnType<typeof voicePresentation>['face']>;
   details: string[];
   live: boolean;
@@ -487,37 +478,35 @@ function VoiceActions({
   // One button for what the reader wants now: stop the speech, or close the microphone.
   const stopsSpeech = stoppable && status.state === 'speaking';
   const end = (
-    <Button size="inline" variant="outline" className="shrink-0" aria-label="End voice mode" title="End voice mode" onClick={onEnd}>
+    <Button size="inline" variant="ghost" className="shrink-0 gap-(--layout-xs) px-0 text-err-ink enabled:hover:text-err" aria-label="End voice mode" title="End voice mode" onClick={onEnd}>
+      <EndVoiceIcon className="size-(--icon-row)" />
       End voice
     </Button>
   );
   return (
-    <>
-      <div className="flex shrink-0 items-center icon-row">
-        {toolbar && <span className="sr-only" role="status">{[face.title, ...details].join('. ')}</span>}
-        {live ? (
-          <Button
-            size="icon"
-            variant="ghost"
-            className={toolbar ? face.ink : undefined}
-            aria-label={stopsSpeech ? 'Stop speech' : status.muted ? 'Unmute microphone' : 'Mute microphone'}
-            title={stopsSpeech ? 'Stop speech' : status.muted ? 'Unmute microphone' : 'Mute microphone'}
-            aria-pressed={stopsSpeech ? undefined : status.muted}
-            onClick={() => stopsSpeech ? onStopSpeech() : onMute(!status.muted)}
-          >
-            {toolbar || stopsSpeech ? <face.Icon /> : status.muted ? <MicIcon /> : <MicOffIcon />}
-          </Button>
-        ) : toolbar ? (
-          <LoadingIcon className="size-(--icon-row) text-accent-ink" />
-        ) : null}
-        <VoiceOptions {...{
-          live, menu, setMenu, view, onOutputMute, cancelTarget, onCancelTask,
-          onMute: stopsSpeech ? onMute : undefined, onStopSpeech: stoppable && !stopsSpeech ? onStopSpeech : undefined,
-        }} />
-        {!endTarget && end}
-      </div>
-      {endTarget && createPortal(end, endTarget)}
-    </>
+    <div className="flex shrink-0 items-center icon-row">
+      {toolbar && <span className="sr-only" role="status">{[face.title, ...details].join('. ')}</span>}
+      {live ? (
+        <Button
+          size="icon"
+          variant="ghost"
+          className={toolbar ? face.ink : undefined}
+          aria-label={stopsSpeech ? 'Stop speech' : status.muted ? 'Unmute microphone' : 'Mute microphone'}
+          title={stopsSpeech ? 'Stop speech' : status.muted ? 'Unmute microphone' : 'Mute microphone'}
+          aria-pressed={stopsSpeech ? undefined : status.muted}
+          onClick={() => stopsSpeech ? onStopSpeech() : onMute(!status.muted)}
+        >
+          {toolbar || stopsSpeech ? <face.Icon /> : status.muted ? <MicIcon /> : <MicOffIcon />}
+        </Button>
+      ) : toolbar ? (
+        <LoadingIcon className="size-(--icon-row) text-accent-ink" />
+      ) : null}
+      {end}
+      <VoiceOptions {...{
+        live, menu, setMenu, view, onOutputMute, cancelTarget, onCancelTask,
+        onMute: stopsSpeech ? onMute : undefined, onStopSpeech: stoppable && !stopsSpeech ? onStopSpeech : undefined,
+      }} />
+    </div>
   );
 }
 

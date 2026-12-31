@@ -1,3 +1,4 @@
+import { LiveVoiceIcon } from '@/components/Icons/Icons';
 import { ButtonBase } from '@/components/Button/Button';
 import { startTransition } from 'react';
 import { ComposerEditor } from '@/components/ComposerEditor/ComposerEditor';
@@ -23,14 +24,14 @@ function supportsPrediction(model: SessionViewModel) {
   );
 }
 
-function editorPlaceholder(model: SessionViewModel, showPrediction: boolean) {
+function editorPlaceholder(model: SessionViewModel, showPrediction: boolean, speaking: boolean) {
   const { liveView, inVoice } = model.speechTranscription;
   const { voicePhase, voiceStarting } = model.voiceState;
   const { sessionAgentName, running } = model.turnState;
   if (inVoice) {
     if (!liveView || liveView.phase === 'starting') return 'Connecting…';
     if (liveView.muted) return 'Microphone muted';
-    if (liveView.state?.output === 'playing' && !liveView.outputMuted) return 'Speaking…';
+    if (speaking) return 'Speaking…';
     return 'Listening…';
   }
   if (showPrediction) return '';
@@ -68,7 +69,7 @@ export function DraftEditor({ model }: { model: SessionViewModel }) {
   const { voicePhase } = model.voiceState;
   const { scrollRef } = model.followState;
   const { recallAttachments } = model.queuedDrafts;
-  const { inVoice, voicePreview } = model.speechTranscription;
+  const { inVoice, voicePreview, liveView } = model.speechTranscription;
   const { recordComposerDraft } = model.draftStorage;
   const { markCommands, dropDeletedAttachments, handlePaste, handleComposerCopy } = model.composerPayload;
   const { send } = model.sessionSubmission;
@@ -79,6 +80,8 @@ export function DraftEditor({ model }: { model: SessionViewModel }) {
 
   const canSuggest = supportsPrediction(model);
   const showPrediction = canSuggest && !prompt;
+  const speaking = inVoice && liveView?.phase === 'live' && liveView.state?.output === 'playing'
+    && !liveView.outputMuted && !liveView.muted && !voicePreview;
   function acceptPrediction() {
     if (!showPrediction || composerRef.current?.value) return;
     dismissPrediction();
@@ -91,6 +94,11 @@ export function DraftEditor({ model }: { model: SessionViewModel }) {
       {/* A suggestion is ghost text in the empty box, as in Codex. Box and ghost
         share one grid cell, so the box grows to the ghost's height. */}
       <div className="grid min-w-0">
+        {speaking && (
+          <span aria-hidden="true" className="pointer-events-none col-start-1 row-start-1 flex items-center text-ok-ink">
+            <LiveVoiceIcon className="size-(--icon-row)" />
+          </span>
+        )}
         <ComposerEditor
           editorRef={composerRef}
           marks={composerMarks}
@@ -99,7 +107,7 @@ export function DraftEditor({ model }: { model: SessionViewModel }) {
           disabled={
             inVoice || voicePhase === 'recording' || (voicePhase === 'transcribing' && !!voicePreview) || isArchived
           }
-          placeholder={editorPlaceholder(model, showPrediction)}
+          placeholder={editorPlaceholder(model, showPrediction, speaking)}
           aria-label={`Message ${sessionAgentName ?? 'Vis'}`}
           // Both completion menus are anchored to this box and are mutually
           // exclusive (`fileMention` is only computed while the slash menu is shut),
@@ -116,7 +124,7 @@ export function DraftEditor({ model }: { model: SessionViewModel }) {
           // The box grows with its text up to 80px, then scrolls. Its own height is
           // one line between 6px paddings, so the text stands 12px from the top and the sides.
           // Confirmed words keep their color while the person dictates the next ones.
-          className={`${isArchived ? 'text-cancelled-foreground' : 'text-dialog-foreground'} col-start-1 row-start-1`}
+          className={`${speaking ? 'empty:before:ml-(--layout-xl)' : ''} ${isArchived ? 'text-cancelled-foreground' : 'text-dialog-foreground'} col-start-1 row-start-1`}
           onPaste={handlePaste}
           onCopy={handleComposerCopy}
           onFocus={pinBeforeComposerGrowth}

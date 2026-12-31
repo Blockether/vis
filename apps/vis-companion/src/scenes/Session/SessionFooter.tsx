@@ -138,7 +138,6 @@ function SessionComposer({ model, hidden }: { model: SessionViewModel; hidden?: 
     setLiveVoiceActive,
     setSpeechDownload,
     voiceToolbar,
-    voiceEnd,
     voiceControlsTarget,
     voiceStarting,
     liveVoiceRequest,
@@ -179,7 +178,6 @@ function SessionComposer({ model, hidden }: { model: SessionViewModel; hidden?: 
               startRequest={liveVoiceRequest.sid === sid ? liveVoiceRequest.count : 0}
               controlsTarget={voiceControlsTarget}
               toolbar={voiceToolbar}
-              endTarget={voiceEnd}
               disabled={voiceStarting || voicePhase !== 'idle'}
               onActive={setLiveVoiceActive}
               onDownload={setSpeechDownload}

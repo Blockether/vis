@@ -59,13 +59,14 @@ function ComposerRecorder({ model }: { model: SessionViewModel }) {
 function ComposerActions({ model }: { model: SessionViewModel }) {
   const { isArchived } = model.conversation;
   const { running, runningTurn } = model.turnState;
-  const { voicePhase, setVoiceToolbar, setVoiceEnd, speechDownload } = model.voiceState;
+  const { voicePhase, setVoiceToolbar, speechDownload } = model.voiceState;
   const { inVoice } = model.speechTranscription;
   const { nativeBusy, attachmentIntake } = model.recorderOptions;
   const { attachmentCommands } = model.fileIntake;
   const { send, cancel } = model.sessionSubmission;
   const { responseControls } = model.responseControls;
   const { activeWork } = model.sessionTeam;
+  const showStop = activeWork && !runningTurn?.cancelling;
   return (
     <>
       {/* No control carries a box of its own: one gap spaces both groups. */}
@@ -100,7 +101,9 @@ function ComposerActions({ model }: { model: SessionViewModel }) {
           <>
             <ComposerResponseControls controls={responseControls} />
             {/* Take back the button's padding so both sides have one gap. */}
-            <Separator decorative data-composer-rule className="-ml-(--layout-composer-model-inset)" />
+            {(!inVoice || showStop) && (
+              <Separator decorative data-composer-rule className="-ml-(--layout-composer-model-inset)" />
+            )}
           </>
         )}
         {/* The stop affordance retires the moment the cancel is
@@ -110,15 +113,14 @@ function ComposerActions({ model }: { model: SessionViewModel }) {
         cancel. */}
         {/* Stop shows only while a turn runs; the draft has its own row, so the
         rail may change width without moving the caret. */}
-        {activeWork && !runningTurn?.cancelling && (
+        {showStop && (
           <div className="grid shrink-0 place-items-center icon-row">
             <Button variant="composer-stop" onMouseDown={keepKeyboard} onClick={cancel} aria-label="Stop response">
               <StopIcon className="text-err" />
             </Button>
           </div>
         )}
-        {/* Voice sends each message itself, so its End takes the place of Send. */}
-        {inVoice ? <div className="contents" ref={setVoiceEnd} /> : (
+        {!inVoice && (
           <ConversationComposerSend
             onSend={() => void send()}
             onHold={running ? () => void send({ isNow: true }) : undefined}

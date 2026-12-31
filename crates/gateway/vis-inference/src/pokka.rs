@@ -61,6 +61,7 @@ pub(crate) struct Pokka {
     dir: PathBuf,
     /// The voices that spoke since the model opened.
     voices: Mutex<HashMap<String, Arc<Vec<f32>>>>,
+    warmed_voice: Mutex<Option<String>>,
 }
 
 impl fmt::Debug for Pokka {
@@ -81,6 +82,7 @@ impl Pokka {
             frontend: PokkaFrontend::from_bundle_dir(dir).map_err(|_| CLOSED)?,
             dir: dir.to_owned(),
             voices: Mutex::default(),
+            warmed_voice: Mutex::default(),
         })
     }
 
@@ -136,15 +138,25 @@ impl Pokka {
     }
 
     /// Load the voice, the dictionary and the weights before a person waits for them.
-    fn warm(&self, cores: &SpeechCores, voice: &str, language: &str) -> Result<(), String> {
-        let latents = self.voice(voice)?;
-        let tokens = self.frontend.encode(language, sample_text(language), None);
-        self.with_speaker(true, |speaker| {
-            let _turn = cores.take(Need::Ahead, cores.slots(), &|| false);
-            speaker
-                .say(&tokens, &latents, u64::from(SEED), 1, |_| true)
-                .map_err(|_| "Pokka cannot speak this text".into())
-        })
+    fn warm(&self, cores: &SpeechCores, voice: &str, language: &str) -> Result<usize, String> {
+        let part = Part {
+            language: language.to_owned(),
+            voice: voice.to_owned(),
+            text: sample_text(language).to_owned(),
+            seed: SEED,
+        };
+        let turns = Turns {
+            cores,
+            is_wide: true,
+            need: &|| Need::Ahead,
+            cancelled: &|| false,
+        };
+        let mut samples = 0_usize;
+        self.say(&part, true, &turns, &mut |pcm| {
+            samples = samples.saturating_add(pcm.len());
+            true
+        })?;
+        Ok(samples)
     }
 
     /// Speak one sentence. `sink` returns false to stop. It runs while the sentence holds no cores.
@@ -690,7 +702,15 @@ impl Worker {
     pub(crate) fn warm_pokka(&self) -> Result<(), String> {
         let language = self.main_language("", None);
         let voice = self.voice_for(&language, None)?;
-        self.pokka()?.warm(&self.cores, voice, &language)
+        let pokka = self.pokka()?;
+        let mut warmed = pokka.warmed_voice.lock().map_err(|_| FAILED)?;
+        if warmed.as_deref() != Some(voice) {
+            if pokka.warm(&self.cores, voice, &language)? == 0 {
+                return Err("Pokka produced no sound".into());
+            }
+            *warmed = Some(voice.to_owned());
+        }
+        Ok(())
     }
 
     pub(crate) fn pokka_synthesize(&self, work: &SpeechWork) -> Result<(u32, Audio), String> {
@@ -855,6 +875,32 @@ mod tests {
         }
         assert!(!seconds("cs", 6.0));
         assert!(expected_samples("en", "Yes.").contains(&12_000));
+    }
+
+    #[test]
+    fn offline_pokka_warms_a_whole_phrase_before_listening() {
+        if std::env::var("VIS_INFERENCE_TEST_LIVE_POKKA").as_deref() != Ok("1") {
+            return;
+        }
+        let home = crate::env_path("VIS_INFERENCE_TEST_HOME").unwrap();
+        let port = crate::NativeInference::open(&home);
+        let work = &port.work;
+        let voice = work.voice_for("pl", None).unwrap();
+        let pokka = work.pokka().unwrap();
+        let now = std::time::Instant::now();
+        let samples = pokka.warm(&work.cores, voice, "pl").unwrap();
+        let warmed = now.elapsed();
+        work.tts_stream(
+            "Jasne, sprawdź. Nowy pasek jest już gotowy.",
+            &|| false,
+            &mut |_| false,
+        )
+        .unwrap();
+        println!(
+            "warm {warmed:?}, first sound {:?}, {samples} samples",
+            now.elapsed().saturating_sub(warmed)
+        );
+        assert!(samples >= RATE as usize / 2);
     }
 
     #[test]

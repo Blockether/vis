@@ -8,6 +8,7 @@ import { iconSize } from '@/lib/ui/classes';
  */
 import {
   AudioLines,
+  Phone,
   LetterA,
   PenTool,
   TextCursor,
@@ -490,6 +491,10 @@ export function TimerIcon({ className }: { className?: string }) {
 
 export function MemoryIcon({ className }: { className?: string }) {
   return <Mark icon={MemoryStick} className={className} />;
+}
+
+export function EndVoiceIcon({ className }: { className?: string }) {
+  return <Mark icon={Phone} className={`rotate-135 ${className ?? ''}`} />;
 }
 
 export function MicIcon({ className }: { className?: string }) {
