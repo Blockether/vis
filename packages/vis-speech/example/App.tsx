@@ -1,29 +1,31 @@
-import { Speech, type Transcript } from '@blockether/vis-speech';
+import { Speech, type Dictation, type DictationUpdate, type Transcript } from '@blockether/vis-speech';
 import { Asset } from 'expo-asset';
 import {
   requestRecordingPermissionsAsync,
   setAudioModeAsync,
   useAudioStream,
 } from 'expo-audio';
-import { File } from 'expo-file-system';
 import { StatusBar } from 'expo-status-bar';
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Button, ScrollView, StyleSheet, Text, View } from 'react-native';
 
 const RATE = 16_000;
 
-type Work = 'download' | 'record' | 'transcribe';
+type Work = 'download' | 'load' | 'listen' | 'transcribe';
 
 export default function App() {
   const [ready, setReady] = useState<boolean>();
   const [work, setWork] = useState<Work>();
   const [progress, setProgress] = useState(0);
-  const [result, setResult] = useState<Transcript & { seconds: number }>();
+  const [result, setResult] = useState<Transcript & { seconds?: number }>();
+  const [live, setLive] = useState<DictationUpdate>();
+  const dictation = useRef<Dictation>(undefined);
   const [error, setError] = useState<string>();
   const { stream } = useAudioStream({
     sampleRate: RATE,
     channels: 1,
-    encoding: 'int16',
+    encoding: 'float32',
+    onBuffer: ({ data }) => dictation.current?.feed(data),
   });
 
   const refresh = async () => setReady((await Speech.status()) === 'ready');
@@ -70,30 +72,46 @@ export default function App() {
     if (sample?.localUri) await transcribe(sample.localUri);
   };
 
-  const record = async () => {
+  const dictate = async () => {
     setError(undefined);
+    setResult(undefined);
+    setWork('load');
     try {
       const { granted } = await requestRecordingPermissionsAsync();
       if (!granted) throw new Error('Allow the microphone in Settings');
       await setAudioModeAsync({ allowsRecording: true, playsInSilentMode: true });
+      dictation.current = await Speech.dictate({
+        language: 'pl',
+        mode: 'clean',
+        onUpdate: (update) => {
+          setLive(update);
+          if (update.ended) stop();
+        },
+      });
       await stream.start();
       // Android can fall back to another rate.
       if (stream.sampleRate !== RATE) {
         throw new Error(`The microphone records at ${stream.sampleRate} Hz`);
       }
-      await stream.startFileRecordingAsync({ format: 'wav' });
-      setWork('record');
+      setWork('listen');
     } catch (cause) {
       stream.stop();
+      await dictation.current?.cancel();
+      dictation.current = undefined;
+      setLive(undefined);
       setError(cause instanceof Error ? cause.message : String(cause));
+      setWork(undefined);
     }
   };
 
+  /** Runs once for each dictation: after silence or after the button. */
   const stop = async () => {
-    const recording = await stream.stopFileRecordingAsync();
+    const open = dictation.current;
+    if (!open) return;
+    dictation.current = undefined;
     stream.stop();
-    await transcribe(recording.uri);
-    new File(recording.uri).delete();
+    await run('transcribe', async () => setResult(await open.finish()));
+    setLive(undefined);
   };
 
   return (
@@ -108,27 +126,38 @@ export default function App() {
       )}
       {ready && (
         <View style={styles.row}>
-          {work === 'record' ? (
+          {work === 'listen' ? (
             <Button title="Stop" onPress={stop} />
           ) : (
-            <Button title="Record" disabled={work !== undefined} onPress={record} />
+            <Button title="Dictate" disabled={work !== undefined} onPress={dictate} />
           )}
           <Button
             title="Transcribe sample"
             disabled={work !== undefined}
             onPress={transcribeSample}
           />
-          {work === 'transcribe' && <Button title="Cancel" onPress={Speech.cancel} />}
+          {work === 'transcribe' && !live && <Button title="Cancel" onPress={Speech.cancel} />}
         </View>
       )}
-      {(work === 'download' || work === 'transcribe') && (
+      {(work === 'download' || (work === 'transcribe' && !live)) && (
         <Text style={styles.text}>{Math.round(progress * 100)}%</Text>
+      )}
+      {work === 'load' && <Text style={styles.text}>Loading</Text>}
+      {live && (
+        <ScrollView>
+          <Text style={styles.transcript}>
+            {live.text && `${live.text} `}
+            <Text style={styles.preview}>{live.preview}</Text>
+          </Text>
+        </ScrollView>
       )}
       {error && <Text style={styles.error}>{error}</Text>}
       {result && (
         <ScrollView>
           <Text style={styles.transcript}>{result.text || 'No speech'}</Text>
-          <Text style={styles.text}>{result.seconds.toFixed(1)} s</Text>
+          {result.seconds !== undefined && (
+            <Text style={styles.text}>{result.seconds.toFixed(1)} s</Text>
+          )}
           {result.words.map((word, index) => (
             <View key={index} style={styles.word}>
               <Text style={styles.time}>{(word.start_ms / 1000).toFixed(2)}</Text>
@@ -148,6 +177,7 @@ const styles = StyleSheet.create({
   text: { color: '#fff', fontSize: 16 },
   error: { color: '#ff6961', fontSize: 16 },
   transcript: { color: '#fff', fontSize: 24, marginBottom: 8 },
+  preview: { color: '#8ab4f8' },
   word: { flexDirection: 'row', gap: 16, paddingVertical: 4 },
   grow: { flex: 1 },
   time: { color: '#fff', fontSize: 16, fontVariant: ['tabular-nums'], minWidth: 48 },
