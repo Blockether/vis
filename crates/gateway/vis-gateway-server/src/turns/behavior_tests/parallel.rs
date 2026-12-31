@@ -151,7 +151,7 @@ impl Seen {
 }
 
 /// Read one connection of a session until `events` events came, or until the task is
-/// dropped. Each event after the open has the next `seq`.
+/// dropped. Replay can coalesce updates; live events must be consecutive.
 async fn read(h: &Harness, sid: &str, seen: &Seen, events: usize) {
     let after = seen.cursor.load(Ordering::SeqCst);
     let mut request = Request::new("GET", &format!("/v1/events?sids={sid}:{after}"));
@@ -161,9 +161,12 @@ async fn read(h: &Harness, sid: &str, seen: &Seen, events: usize) {
     let Body::Stream(mut stream) = h.gateway.handle(request).await.body else {
         panic!("expected an event stream")
     };
+    // The ready cursor is the replay start. Sample the head after subscribing,
+    // before notifying producers, as an upper bound on the replay window.
+    let through = h.gateway.events().head(sid).unwrap_or(after);
     seen.opened.fetch_add(1, Ordering::SeqCst);
     let mut decoder = vis_codec::sse::Decoder::default();
-    let mut live = u64::MAX;
+    let mut ready = false;
     let mut count = 0;
     while let Some(bytes) = poll_fn(|cx| stream.as_mut().poll_next(cx)).await {
         for item in decoder.push(&bytes).unwrap() {
@@ -172,14 +175,21 @@ async fn read(h: &Harness, sid: &str, seen: &Seen, events: usize) {
             };
             let event: Value = serde_json::from_str(&event.data).unwrap();
             if event["type"] == "subscription.ready" {
-                live = event["cursor"].as_u64().unwrap();
+                assert!(!ready);
+                assert_eq!(event["cursor"].as_u64(), Some(after));
+                ready = true;
                 continue;
             }
             let last = seen.cursor.load(Ordering::SeqCst);
             let seq = event["seq"].as_u64().unwrap();
             assert!(seq > last, "{sid}: {seq} came after {last}: {event}");
-            if last >= live {
-                assert_eq!(seq, last + 1, "{sid}: an event is lost before {event}");
+            assert!(ready, "{sid}: event before subscription.ready");
+            if seq > through {
+                assert_eq!(
+                    seq,
+                    last.max(through) + 1,
+                    "{sid}: an event is lost before {event}"
+                );
             }
             seen.events.lock().push(event);
             seen.cursor.store(seq, Ordering::SeqCst);
@@ -482,21 +492,68 @@ impl Life {
         }
     }
 }
+async fn harness(home: &Home) -> Arc<Harness> {
+    let factories = Talkers(Scripted {
+        script: Arc::default(),
+        titles: false,
+    });
+    Arc::new(
+        Harness::start_with(home, factories, "{}", |_| {
+            (Arc::new(TestRouting), Services::default().providers)
+        })
+        .await,
+    )
+}
+
+#[test]
+fn replay_coalesces_progress_but_live_updates_are_consecutive() {
+    crate::gateway_runtime().unwrap().block_on(async {
+        let home = Home::on_disk();
+        let h = harness(&home).await;
+        let sid = h.session(None).await;
+        let seen = Arc::new(Seen::default());
+        let hub = h.gateway.services().events.hub();
+        let progress = |text: &str| {
+            let update = vis_contract::event::TurnProgress::new("turn".into(), text.into());
+            hub.publish(
+                &sid,
+                1,
+                vis_events::Payload::TurnProgress(update.into()),
+                false,
+            )
+            .unwrap()
+            .seq()
+        };
+        seen.cursor.store(progress("first") - 1, Ordering::SeqCst);
+        let retained = progress("second");
+        let publish = async {
+            wait("replayed progress", || {
+                seen.cursor.load(Ordering::SeqCst) == retained
+            })
+            .await;
+            [retained, progress("third"), progress("fourth")]
+        };
+        let (_, expected) = tokio::time::timeout(LIMIT, async {
+            tokio::join!(read(&h, &sid, &seen, 3), publish)
+        })
+        .await
+        .unwrap();
+        let sequences: Vec<_> = seen
+            .events
+            .lock()
+            .iter()
+            .map(|event| event["seq"].as_u64().unwrap())
+            .collect();
+        assert_eq!(sequences, expected);
+        Arc::into_inner(h).unwrap().stop().await;
+    });
+}
 
 #[test]
 fn many_sessions_run_at_once_and_lose_nothing() {
     crate::gateway_runtime().unwrap().block_on(async {
         let home = Home::on_disk();
-        let factories = Talkers(Scripted {
-            script: Arc::default(),
-            titles: false,
-        });
-        let h = Arc::new(
-            Harness::start_with(&home, factories, "{}", |_| {
-                (Arc::new(TestRouting), Services::default().providers)
-            })
-            .await,
-        );
+        let h = harness(&home).await;
         // Time goes on, and the retention releases each session that nobody uses.
         let ticks = tokio::spawn({
             let h = h.clone();

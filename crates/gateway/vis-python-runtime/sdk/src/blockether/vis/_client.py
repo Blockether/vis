@@ -33,6 +33,7 @@ from typing import TYPE_CHECKING, Literal, ParamSpec, Self, TypeVar, Unpack, cas
 from blockether.vis import _binding, errors
 from blockether.vis._backend import _proxy
 from blockether.vis._backend._native import NativeBackend, finish_worker
+from blockether.vis._backend._native_auth import Session as NativeSession
 from blockether.vis._backend._route_methods import AsyncRoutes, Routes
 from blockether.vis._backend._routes import RouteRequest, _task_reader
 from blockether.vis._backend._service import _HOST, _Record, _targets
@@ -42,7 +43,6 @@ from blockether.vis._binding import Binding
 
 if TYPE_CHECKING:
     from blockether.vis import _types_generated as _types
-    from blockether.vis._backend._native_auth import Session as NativeSession
     from blockether.vis._backend._transport import CallOptions
     from blockether.vis._entities.view import _Data, _EventRelay
 
