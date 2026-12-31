@@ -208,6 +208,21 @@ pub(in crate::identity_files::protection::host::password) fn terminal_devices() 
 }
 
 #[test]
+fn local_model_choice_is_scoped_to_one_admission() {
+    use crate::identity_files::protection::host::model_choice;
+    let host = Host::new();
+    host.initialize();
+    let choice = |change| model_choice(&host.root, &[7; 32], change).unwrap();
+    assert!(!choice(None));
+    assert!(choice(Some(true)));
+    assert!(choice(None));
+    assert!(!model_choice(&host.root, &[8; 32], None).unwrap());
+    assert!(model_choice(&host.root, &[0; 32], Some(true)).is_err());
+    assert!(!choice(Some(false)));
+    assert!(!choice(None));
+}
+
+#[test]
 fn local_site_restores_only_approved_devices_and_honors_revocation() {
     let host = Host::new();
     let pair = host.initialize().installation;

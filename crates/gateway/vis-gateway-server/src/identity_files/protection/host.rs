@@ -140,7 +140,13 @@ pub(crate) fn model_choice(
 ) -> Result<bool, StoreError> {
     let files = LocalFiles::open(root, Custodian::Gateway)?;
     let (grant, _lock) = Grant::locked(&files)?;
-    if !matches!(grant.mode, Mode::Remote) || *admission == [0; 32] {
+    if matches!(grant.mode, Mode::Local) {
+        grant.check(root, &grant.home)?;
+        if grant.group != password::GROUP {
+            return Err(Conflict);
+        }
+    }
+    if *admission == [0; 32] {
         return Err(Corrupt);
     }
     let name = std::ffi::CString::new(format!(
