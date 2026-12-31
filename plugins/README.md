@@ -5,6 +5,25 @@ manifest, a synchronous backend and a React view with its own React runtime.
 The SDK builds the file independently. Installing it needs no Vis rebuild,
 Node installation or separate service.
 
+Start with [a working panel and a custom agent tool](PANEL.md).
+The example shows how an editor button and `await notice.set(text="Ready")`
+change the same state.
+
+## What to import
+
+| Import | Purpose |
+| --- | --- |
+| `vis/components/Button`, `vis/lib/utils`, `vis/hooks/…` | Companion source and TypeScript types for the app view. |
+| `vis/styles.css` | Companion typography, tokens and utility styles. |
+| `vis-plugin-sdk/plugin` | `definePlugin` validates calls and runs the app's synchronous worker on the gateway. |
+| `vis-plugin-sdk/frame` | The build calls `mount` for you. Views can call `useReviewDraft` to request a user review. |
+| `vis-plugin-sdk/theme` | Theme names and the `theme` CSS helper. |
+| `vis-plugin-sdk/tsconfig.json` | Base TypeScript configuration for external apps. |
+
+The `vis` and `vis-plugin-sdk` dependencies have separate export maps.
+[`sdk/ui.test.ts`](sdk/ui.test.ts) tests both maps. The builder collects
+the app's actions from `contract.json`. Adding a tool needs no SDK export.
+
 ## Install a plugin
 
 1. Save a package such as [kanban.visplugin](kanban/kanban.visplugin) on a phone or desktop.
@@ -90,10 +109,10 @@ access to host services. The build bundles the selected code, styles
 and fonts. Rebuild and reinstall the package to pick up source changes.
 The host sends theme changes to running plugins.
 
-## Create another plugin
+## Build reference
 
-Start with the contract, backend and view in [Kanban](kanban/). For an app in
-`notes/`, run `node sdk/build.mjs notes` and distribute `notes/notes.visplugin`.
+See [the panel walkthrough](PANEL.md) for a minimal app and
+[Kanban](kanban/) for a larger one with separate server and worker files.
 
 - In `contract.json`, change the id constant in `$defs.invocation`, title,
   description and `x-plugin` metadata. The id starts with a lowercase ASCII
@@ -111,7 +130,7 @@ Start with the contract, backend and view in [Kanban](kanban/). For an app in
 - In `web.tsx`, default-export a React view with the generated props
   `state`, `busy` and `dispatch`. It runs in a sandboxed frame. The SDK
   uses a MessageChannel for state, actions and theme changes. Use
-  `theme('palette-fg')` from `../sdk/theme` or `var(--palette-fg)` in CSS.
+  `theme('palette-fg')` from `vis-plugin-sdk/theme` or `var(--palette-fg)` in CSS.
   Vis maintainers refresh the public theme types with
   `npm run gen:plugin-theme` in `apps/vis-companion`.
 
