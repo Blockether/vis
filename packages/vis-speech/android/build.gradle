@@ -1,0 +1,20 @@
+plugins {
+  id 'com.android.library'
+  id 'expo-module-gradle-plugin'
+}
+
+group = 'com.blockether.vis.speech'
+version = '0.1.0'
+
+android {
+  namespace 'com.blockether.vis.speech'
+
+  defaultConfig {
+    versionCode 1
+    versionName '0.1.0'
+    consumerProguardFiles 'consumer-rules.pro'
+  }
+
+  // The app must contain the licenses and the model list.
+  sourceSets.main.assets.srcDirs = ['../resources']
+}

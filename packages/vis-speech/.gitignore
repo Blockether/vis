@@ -1,0 +1,10 @@
+node_modules/
+build/
+*.tgz
+
+# Written by scripts/build-native
+/resources/
+/ios/VisTranscribe.xcframework/
+/android/consumer-rules.pro
+/android/src/main/java/dev/
+/android/src/main/jniLibs/
