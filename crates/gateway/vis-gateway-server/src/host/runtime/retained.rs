@@ -235,14 +235,18 @@ pub(super) fn inode(path: &Path) -> io::Result<(u64, u64)> {
 
 impl Key {
     pub fn permits(&self, home: &Path, root: &Path, policy: &Policy) -> bool {
-        self.home == home && self.root == root && *self.policy == *policy
+        self.home == home && self.root == root && same_policy(&self.policy, policy)
+    }
+}
+
+pub(super) fn same_policy(saved: &Policy, policy: &Policy) -> bool {
+    saved == policy
             // A literal and a glob can have the same canonical spelling.
             && [&policy.deny_read, &policy.deny_write, &policy.deny_exec]
                 .into_iter()
-                .zip([&self.policy.deny_read, &self.policy.deny_write, &self.policy.deny_exec])
-                .chain(policy.write_rules.iter().zip(&self.policy.write_rules))
+                .zip([&saved.deny_read, &saved.deny_write, &saved.deny_exec])
+                .chain(policy.write_rules.iter().zip(&saved.write_rules))
                 .all(|(a, b)| a.iter().zip(b).all(|(a, b)| a.is_glob() == b.is_glob()))
-    }
 }
 
 pub(super) struct Entry {

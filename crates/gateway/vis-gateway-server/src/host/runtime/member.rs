@@ -566,6 +566,19 @@ mod tests {
     }
 
     #[test]
+    fn identity_owner_cannot_disable_session_isolation() {
+        let area = Area::new("identity-owner");
+        let (state, home, root) = (area.at("state"), area.at("home"), area.at("alice"));
+        let settings = Sandboxes::default();
+        let policy =
+            crate::host::runtime::session_policy(&state, &home, &root, &settings, true).unwrap();
+        assert!(policy.enabled && policy.pin_roots);
+        assert_eq!(policy.read_write, [root]);
+        assert!(policy.read_only.is_empty() && !policy.keychain);
+        assert_eq!(policy.network.denied_domains, ["*"]);
+    }
+
+    #[test]
     fn no_configuration_opens_the_project_of_a_member() {
         let area = Area::new("member-config");
         reserve(&area.at("people")).unwrap();

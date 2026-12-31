@@ -319,6 +319,7 @@ enum Job {
 
 #[derive(Clone)]
 pub(crate) struct NativeStore {
+    identity: bool,
     pub(crate) turns: std::sync::Arc<vis_codec::lock::Lock<crate::turns::WeakTurns>>,
     public: context::Public,
     shells: context::ShellSamples,
@@ -453,9 +454,19 @@ impl NativeStore {
         Ok((store, ready, worker))
     }
 
+    pub(crate) fn with_identity(mut self, identity: bool) -> Self {
+        self.identity = identity;
+        self
+    }
+
+    pub(crate) fn has_identity(&self) -> bool {
+        self.identity
+    }
+
     fn handle(jobs: mpsc::Sender<Job>, home: PathBuf) -> Self {
         Self {
             jobs,
+            identity: false,
             turns: Default::default(),
             public: Default::default(),
             shells: Default::default(),

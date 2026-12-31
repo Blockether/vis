@@ -2570,12 +2570,13 @@ impl LazyWorker {
         sandboxes: &Sandboxes,
     ) -> io::Result<Option<(PathBuf, Policy)>> {
         let root = self.facts.root.as_ref().map(PathBuf::from);
+        let identity = self.store.has_identity();
         let (saved_root, state) = (key.root.clone(), self.home.clone());
         let sandboxes = sandboxes.clone();
         let admitted = crate::host::spawn_blocking(move || {
             let (state, home) = host_roots(&state)?;
             let root = root.map_or(Ok(saved_root), |root| session_root(&root))?;
-            let policy = filesystem_policy(&state, &home, &root, &sandboxes)?;
+            let policy = session_policy(&state, &home, &root, &sandboxes, identity)?;
             let inode = retained::inode(&root)?;
             Ok::<_, io::Error>((home, root, policy, inode))
         })
@@ -2597,13 +2598,14 @@ impl LazyWorker {
         let raw = config.raw();
         let package = interpreter::bind_scope(self.package.clone(), &self.home).await?;
         #[cfg(feature = "identity-bootstrap")]
-        if self.facts.is_member() {
+        if self.store.has_identity() || self.facts.is_member() {
             member::check_boot(&self.home, &package.boot_paths())?;
         }
         let interpreter = interpreter::worker_identity(&package);
         let resources = self.resources.clone();
         let home = self.home.clone();
         let root_dir = self.facts.root.as_ref().map(PathBuf::from);
+        let identity = self.store.has_identity();
         let is_member = self.facts.is_member();
         let sid = self.facts.session.id.clone();
         let reviewed = self.package.clone();
@@ -2645,7 +2647,7 @@ impl LazyWorker {
         let (jail, scope, authority, scratch, named_roots) =
             crate::host::spawn_blocking(move || {
                 let (jail, scope, authority, scratch) =
-                    prepare(&home, root_dir, sid, &resources, &sandboxes)?;
+                    prepare_session(&home, root_dir, sid, &resources, &sandboxes, identity)?;
                 // The host does not index the folder of a member on its own.
                 if !is_member {
                     super::files::search_settings(&home, &scope.root, &raw);
@@ -2682,7 +2684,11 @@ impl LazyWorker {
             &self.facts.session.id,
             &format!("{} runtime", descriptor.display_name),
         );
-        let (start_peer, started) = session_peer::live::factory(package, launcher, scope.clone());
+        let mut peer_scope = scope.clone();
+        if identity {
+            peer_scope.home.clone_from(&scope.root);
+        }
+        let (start_peer, started) = session_peer::live::factory(package, launcher, peer_scope);
         let mcp_help = Arc::<super::mcp::Help>::default();
         mcp_help.set(help);
         let help = Arc::clone(&mcp_help);
@@ -2731,7 +2737,7 @@ impl LazyWorker {
             capabilities: None,
         });
         let proxy = egress::session_proxy(authority.clone(), self.home.clone()).await?;
-        let variables = (!is_member).then(|| {
+        let variables = (!identity && !is_member).then(|| {
             let root = self.facts.root.clone();
             let origin = environment::Origin::new(&self.configuration, root, self.sources);
             environment::Reader::new(origin)
@@ -2746,7 +2752,7 @@ impl LazyWorker {
                     authority: authority.clone(),
                     temp: scratch.clone(),
                     environment: Box::new(
-                        ShellEnv::of(&scope, is_member)
+                        ShellEnv::of(&scope, identity || is_member)
                             .with_variables(variables.clone())
                             .with_proxy(proxy.clone()),
                     ),
@@ -2771,7 +2777,7 @@ impl LazyWorker {
                     scope: scope.clone(),
                     authority: authority.clone(),
                     environment: Box::new(
-                        ShellEnv::of(&scope, is_member)
+                        ShellEnv::of(&scope, identity || is_member)
                             .with_variables(variables.clone())
                             .with_proxy(proxy.clone()),
                     ),
@@ -2892,13 +2898,25 @@ pub(super) fn prepare(
     resources: &Path,
     sandboxes: &Sandboxes,
 ) -> io::Result<Prepared> {
+    prepare_session(state, root_dir, sid, resources, sandboxes, false)
+}
+
+fn prepare_session(
+    state: &Path,
+    root_dir: Option<PathBuf>,
+    sid: String,
+    resources: &Path,
+    sandboxes: &Sandboxes,
+    identity: bool,
+) -> io::Result<Prepared> {
     let (state, home) = host_roots(state)?;
     let settings_root = root_dir.as_deref().unwrap_or(&state);
     #[cfg(feature = "identity-bootstrap")]
     let is_member = member::owns(settings_root);
     #[cfg(not(feature = "identity-bootstrap"))]
     let is_member = false;
-    let (namespace, scratch) = if is_member
+    let (namespace, scratch) = if identity
+        || is_member
         || policy_settings::policy(&sandboxes.session, settings_root, &home, &state)?.enabled
     {
         jailed_scratch()?
@@ -2907,7 +2925,7 @@ pub(super) fn prepare(
     };
     let cleanup = ScratchDir(scratch.clone());
     let root_dir = root_dir.map_or_else(|| Ok(scratch.clone()), |root| session_root(&root))?;
-    let policy = filesystem_policy(&state, &home, &root_dir, sandboxes)?;
+    let policy = session_policy(&state, &home, &root_dir, sandboxes, identity)?;
     let scope = Scope {
         session: sid,
         namespace,
@@ -3190,6 +3208,31 @@ pub(super) fn host_roots(state: &Path) -> io::Result<(PathBuf, PathBuf)> {
 /// from an extension, so the session keeps the router default without them.
 fn default_needs_extensions(default_provider: Option<&str>) -> bool {
     default_provider.is_none_or(|id| vis_llm_providers::presets::preset(id).is_none())
+}
+
+pub(super) fn session_policy(
+    state: &Path,
+    home: &Path,
+    root_dir: &Path,
+    sandboxes: &Sandboxes,
+    identity: bool,
+) -> io::Result<Policy> {
+    let configured = filesystem_policy(state, home, root_dir, sandboxes)?;
+    if !identity {
+        return Ok(configured);
+    }
+    #[cfg(feature = "identity-bootstrap")]
+    {
+        let mut policy = member::member_policy(state, home, root_dir)?;
+        policy.deny_read = configured.deny_read;
+        policy.deny_write = configured.deny_write;
+        policy.deny_exec = configured.deny_exec;
+        policy.write_rules = configured.write_rules;
+        policy.no_search = configured.no_search;
+        Ok(policy)
+    }
+    #[cfg(not(feature = "identity-bootstrap"))]
+    Err(io::ErrorKind::PermissionDenied.into())
 }
 
 pub(super) fn filesystem_policy(

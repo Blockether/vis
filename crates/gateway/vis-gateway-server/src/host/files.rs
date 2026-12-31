@@ -1,6 +1,7 @@
 //! Select the read policy of the session named by the route or ticket.
 
 use super::runtime;
+use crate::store::NativeStore;
 use serde_json::Value;
 use std::{io, path::PathBuf, sync::Arc};
 use vis_config::{Config, ConfigSources};
@@ -16,7 +17,7 @@ use vis_tools::native::index;
 use vis_tools::native::{FileGrant, Scope};
 
 pub(super) struct SessionFiles {
-    pub store: Arc<dyn Store>,
+    pub store: Arc<NativeStore>,
     pub configuration: Configuration,
 }
 
@@ -50,12 +51,12 @@ impl SessionFiles {
     }
 
     async fn grant(&self, sid: String) -> Result<FileGrant, ApiError> {
-        grant(&*self.store, &self.configuration, sid).await
+        grant(&self.store, &self.configuration, sid).await
     }
 }
 
 pub(super) async fn grant(
-    store: &dyn Store,
+    store: &NativeStore,
     configuration: &Configuration,
     sid: String,
 ) -> Result<FileGrant, ApiError> {
@@ -71,7 +72,7 @@ async fn session_scope(store: &dyn Store, sid: &str) -> Result<SessionScope, Api
 }
 
 async fn grant_for(
-    store: &dyn Store,
+    store: &NativeStore,
     configuration: &Configuration,
     sid: String,
     facts: SessionScope,
@@ -79,6 +80,7 @@ async fn grant_for(
     runtime::check_open_project(store, facts.binding())
         .await
         .map_err(|_| denied())?;
+    let identity = store.has_identity();
     let is_member = facts.is_member();
     let root_dir = facts.root.ok_or_else(unavailable)?;
     let mut paths = configuration.paths.clone();
@@ -99,7 +101,7 @@ async fn grant_for(
         if !is_member {
             search_settings(&state, &root_dir, &raw);
         }
-        let policy = runtime::filesystem_policy(&state, &home, &root_dir, &sandboxes)?;
+        let policy = runtime::session_policy(&state, &home, &root_dir, &sandboxes, identity)?;
         file_grant(sid, root_dir, home, state, policy)
     })
     .await
@@ -200,7 +202,7 @@ impl FileHost for SessionFiles {
             if facts.is_member() {
                 return;
             }
-            let grant = grant_for(&*self.store, &self.configuration, sid, facts).await;
+            let grant = grant_for(&self.store, &self.configuration, sid, facts).await;
             if let Ok(grant) = grant {
                 index::prewarm(grant.scope.root);
             }
@@ -230,7 +232,7 @@ impl FileHost for SessionFiles {
             if facts.is_member() && matches!(call, FileCall::Open { .. } | FileCall::Openers) {
                 return Err(denied());
             }
-            let grant = grant_for(&*self.store, &self.configuration, sid, facts).await?;
+            let grant = grant_for(&self.store, &self.configuration, sid, facts).await?;
             match call {
                 FileCall::Sdk(action) => grant.sdk_action(action).await,
                 FileCall::Suggest { .. } => {

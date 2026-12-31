@@ -270,12 +270,20 @@ mod native {
     struct Entry {
         actor: ShellActor,
         root: PathBuf,
+        root_inode: Option<(u64, u64)>,
         authority: Arc<LivePolicy>,
         scratch: PathBuf,
         used: Lock<Instant>,
     }
 
     impl Entry {
+        fn permits(&self, root: &Path, inode: Option<(u64, u64)>, policy: &Policy) -> bool {
+            self.root == root
+                && self.root_inode == inode
+                && (inode.is_none()
+                    || super::super::retained::same_policy(&self.authority.policy(), policy))
+        }
+
         fn expired(&self, now: Instant, ttl: Duration) -> bool {
             now.saturating_duration_since(self.used.get()) >= ttl
         }
@@ -399,7 +407,9 @@ mod native {
         /// root in the meantime: then both calls use that one.
         fn keep(&self, key: Key, entry: Arc<Entry>) -> Result<Arc<Entry>, ApiError> {
             let mut entries = self.0.lock();
-            if let Some(saved) = entries.get(&key).filter(|saved| saved.root == entry.root) {
+            if let Some(saved) = entries.get(&key).filter(|saved| {
+                saved.permits(&entry.root, entry.root_inode, &entry.authority.policy())
+            }) {
                 return Ok(saved.clone());
             }
             if entries.len() >= MAX_SHELLS && !entries.contains_key(&key) {
@@ -673,17 +683,17 @@ mod native {
         extra: Option<(String, Vec<PathBuf>, Vec<PathBuf>)>,
     ) -> Result<Arc<Entry>, ApiError> {
         let confinement = || denied("This session requires a confined Shell process.");
-        let mut grant = files::grant(
-            &*gateway.services().store,
-            &host.configuration,
-            session.clone(),
-        )
-        .await
-        .map_err(|error| match error.status {
-            403 => confinement(),
-            404 => error.public("No such session."),
-            _ => error,
-        })?;
+        let identity = host.store.has_identity();
+        if identity && extra.is_some() {
+            return Err(confinement());
+        }
+        let mut grant = files::grant(&host.store, &host.configuration, session.clone())
+            .await
+            .map_err(|error| match error.status {
+                403 => confinement(),
+                404 => error.public("No such session."),
+                _ => error,
+            })?;
         let root_dir = grant.scope.root.clone();
         let current = gateway
             .services()
@@ -712,8 +722,14 @@ mod native {
         {
             return Err(confinement());
         }
+        let root_inode = identity
+            .then(|| super::super::retained::inode(&root_dir))
+            .transpose()
+            .map_err(|_| confinement())?;
         let existing = host.shells.get(&key);
-        let entry = if let Some(entry) = existing.filter(|entry| entry.root == root_dir) {
+        let entry = if let Some(entry) =
+            existing.filter(|entry| entry.permits(&root_dir, root_inode, &source.policy()))
+        {
             *entry
                 .authority
                 .0
@@ -734,14 +750,14 @@ mod native {
                 crate::host::runtime::egress::session_proxy(authority.clone(), host.home.clone())
                     .await
                     .map_err(|_| unavailable())?;
-            let variables = if is_member {
+            let variables = if identity || is_member {
                 None
             } else {
                 let root = Some(root_dir.to_string_lossy().into_owned());
                 Some(variables(host, &session, root).await?)
             };
             let (environment, egress) = (
-                ShellEnv::of(&scope, is_member)
+                ShellEnv::of(&scope, identity || is_member)
                     .with_variables(variables.clone())
                     .with_proxy(proxy.clone()),
                 crate::host::runtime::egress::egress(proxy.as_deref()),
@@ -801,6 +817,7 @@ mod native {
             let entry = Arc::new(Entry {
                 actor,
                 root: root_dir,
+                root_inode,
                 authority,
                 scratch: scratch.clone(),
                 used: Lock::new(Instant::now()),
@@ -867,10 +884,33 @@ mod native {
         Arc::new(Entry {
             actor,
             root: root.clone(),
+            root_inode: Some(super::super::retained::inode(&root).unwrap()),
             scratch: root,
             authority,
             used: Lock::new(now),
         })
+    }
+
+    #[cfg(all(test, unix))]
+    #[tokio::test]
+    async fn sdk_replaces_actor_when_project_directory_is_replaced() {
+        let parent = jailed_scratch().unwrap().1;
+        let root = parent.join("work");
+        std::fs::create_dir(&root).unwrap();
+        let shells = Shells::default();
+        let key = ("client".to_owned(), "session".to_owned());
+        let open = || {
+            shells
+                .keep(key.clone(), test_entry(&root, Instant::now()))
+                .ok()
+                .unwrap()
+        };
+        let first = open();
+        std::fs::rename(&root, parent.join("old")).unwrap();
+        std::fs::create_dir(&root).unwrap();
+        let second = open();
+        std::fs::remove_dir_all(parent).unwrap();
+        assert!(!Arc::ptr_eq(&first, &second));
     }
 
     #[cfg(all(test, unix))]

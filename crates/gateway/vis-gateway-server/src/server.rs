@@ -898,6 +898,7 @@ pub(crate) async fn serve(mut options: Options) -> io::Result<()> {
     )))]
     let has_identity = false;
     let (store, mut store_ready, worker) = NativeStore::open(backend, options.home.clone())?;
+    let store = store.with_identity(has_identity);
     let mut store_starting = true;
     let config = Config {
         host: options.host.clone(),
