@@ -1,5 +1,23 @@
 :root {
   --hue-stops: #f00, #ff0, #0f0, #0ff, #00f, #f0f, #f00;
   --hue-track: linear-gradient(to right, var(--hue-stops));
-  --hue-swatch: conic-gradient(var(--hue-stops));
+}
+
+[data-slot="color-picker"] input::-webkit-slider-runnable-track {
+  height: var(--space-sm);
+}
+
+[data-slot="color-picker"] input::-moz-range-track {
+  height: var(--space-sm);
+}
+
+[data-slot="color-picker"] input::-webkit-slider-thumb {
+  margin-top: calc((var(--layout-sm) - var(--layout-md)) / 2);
+  background: var(--palette-dialog-fg);
+  outline: var(--layout-pixel) solid var(--palette-input-field-bg);
+}
+
+[data-slot="color-picker"] input::-moz-range-thumb {
+  background: var(--palette-dialog-fg);
+  outline: var(--layout-pixel) solid var(--palette-input-field-bg);
 }

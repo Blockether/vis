@@ -447,7 +447,7 @@ function imageColourAt(image: HTMLImageElement, x: number, y: number) {
 }
 
 const viewerBar = 'absolute inset-x-0 top-[env(safe-area-inset-top)] edge-start edge-end flex h-(--layout-header) items-center icon-row';
-const settingsClass = cn(PANEL_SIZES.menu.className, 'max-w-[calc(100cqw-1rem)] space-y-(--layout-sm) overflow-clip py-(--layout-md)');
+const settingsClass = cn(PANEL_SIZES.menu.className, 'max-w-[calc(100cqw-1rem)] overflow-clip p-0');
 
 function SelectionTools({ isText, onEdit, onDelete }: {
   isText: boolean;
@@ -925,10 +925,8 @@ function useAnnotationControls({ editor, setError }: {
   }
 
   const colours = (
-    <DropdownMenuItem className={cn(COMPACT_MENU.item, 'flex-wrap gap-y-0 py-0')}>
-      <ColorPicker inline label="Custom colour"
-        color={activeColor} onColor={changeColour} onPick={() => { setError(''); setPanel('sample'); }} />
-    </DropdownMenuItem>
+    <ColorPicker label="Pen colour settings"
+      color={activeColor} onColor={changeColour} onPick={() => { setError(''); setPanel('sample'); }} />
   );
   return { widthSlider, sampleColour, colours };
 }

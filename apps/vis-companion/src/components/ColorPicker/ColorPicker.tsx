@@ -126,7 +126,8 @@ function ChannelField({ label, caption, value, max, unit, hsv, onValue, onRestor
   );
 }
 
-function ColourEditor({ color, onColor, onPick }: {
+export function ColorPicker({ color, onColor, label, onPick }: {
+  label: string;
   color: string;
   onColor: (value: string) => void;
   onPick?: () => void;
@@ -136,6 +137,13 @@ function ColourEditor({ color, onColor, onPick }: {
   const [draft, setDraft] = useState<string | null>(null);
   const draggingHue = useRef(false);
   const preview = toHex(hsv);
+  // Follow resets without losing hue on grey or rounding a drag on each edit.
+  const [previous, setPrevious] = useState(color);
+  if (previous !== color) {
+    setPrevious(color);
+    if (color.toLowerCase() !== preview) setHsv(fromHex(color, hsv.hue));
+    setDraft(null);
+  }
   function update(next: HSV, commit: boolean) {
     setHsv(next);
     setDraft(null);
@@ -149,11 +157,11 @@ function ColourEditor({ color, onColor, onPick }: {
   }
 
   return (
-    <div data-slot="color-editor" role="group" aria-label="Custom colour settings" className="grid min-w-0 basis-full gap-(--layout-xs) pt-(--layout-md) bg-menu face-app type-ui text-white">
+    <div data-slot="color-picker" role="group" aria-label={label} className="grid w-full min-w-0 gap-(--layout-xs) border border-edge bg-menu p-(--layout-md) face-app type-ui text-white">
       <div role="slider" aria-label="Colour spectrum" tabIndex={0} aria-valuenow={Math.round(hsv.saturation * 100)}
         aria-valuetext={preview} aria-description="Left and right adjust saturation. Up and down adjust brightness."
-        className="relative h-[clamp(3rem,15dvh,7rem)] touch-none cursor-crosshair overflow-clip focus-visible:outline focus-visible:outline-accent-edge"
-        style={{ background: `linear-gradient(transparent,black),linear-gradient(to right,white,hsl(${hsv.hue} 100% 50%))` }}
+        className="relative h-[clamp(4rem,20dvh,9rem)] touch-none cursor-crosshair overflow-clip focus-visible:outline focus-visible:outline-accent-edge"
+        style={{ background: `linear-gradient(transparent,var(--absolute-black)),linear-gradient(to right,var(--absolute-white),hsl(${hsv.hue} 100% 50%))` }}
         onPointerDown={(event) => {
           if (!event.isPrimary || event.button !== 0) return;
           event.currentTarget.setPointerCapture(event.pointerId);
@@ -169,14 +177,14 @@ function ColourEditor({ color, onColor, onPick }: {
           event.preventDefault();
           update({ ...hsv, saturation: clamp(hsv.saturation + dx / 100), value: clamp(hsv.value + dy / 100) }, true);
         }}>
-        <span className="pointer-events-none absolute size-2.5 -translate-x-1/2 -translate-y-1/2 border border-white outline outline-1 outline-black"
-          style={{ left: `clamp(6px,${100 * hsv.saturation}%,100% - 6px)`, top: `clamp(6px,${100 * (1 - hsv.value)}%,100% - 6px)` }} />
+        <span className="pointer-events-none absolute size-3 -translate-x-1/2 -translate-y-1/2 border border-(--absolute-white) outline outline-1 outline-(--absolute-black)"
+          style={{ left: `clamp(7px,${100 * hsv.saturation}%,100% - 7px)`, top: `clamp(7px,${100 * (1 - hsv.value)}%,100% - 7px)` }} />
       </div>
       <div className="flex items-center gap-(--layout-md)">
         {onPick && <Button nativeClick size="icon" variant="outline" aria-label="Pick colour from image"
           className="mx-(--layout-xs)" title="Pick colour from image" onClick={onPick}><PipetteIcon className="size-(--icon-action)" /></Button>}
         <RangeSlider aria-label="Hue" min={0} max={360} value={Math.round(hsv.hue)}
-          className="min-h-(--layout-inline-height) flex-1 mouse:min-h-(--layout-inline-height)" style={{ '--range-gradient': 'var(--hue-track)' } as CSSProperties}
+          className="flex-1" style={{ '--range-gradient': 'var(--hue-track)' } as CSSProperties}
           onPointerDown={() => { draggingHue.current = true; }}
           onPointerCancel={() => { draggingHue.current = false; setHsv(fromHex(color)); }}
           onPointerUp={(event) => {
@@ -186,8 +194,8 @@ function ColourEditor({ color, onColor, onPick }: {
           onBlur={() => { draggingHue.current = false; }}
           onChange={(event) => update({ ...hsv, hue: event.currentTarget.valueAsNumber }, !draggingHue.current)} />
       </div>
-      <div className="flex items-start gap-(--layout-sm) pb-(--layout-sm)">
-        <span className="mt-(--layout-hairline) size-5 shrink-0 border border-edge-strong"
+      <div className="flex items-start gap-(--layout-sm)">
+        <span className="size-6 shrink-0 border border-edge-strong"
           style={{ backgroundColor: preview }} />
         {format === 'HEX' ? (
           <Input className="flex-1" aria-label="Hex colour" value={draft ?? preview} aria-invalid={draft !== null} spellCheck={false}
@@ -211,39 +219,5 @@ function ColourEditor({ color, onColor, onPick }: {
           }} />
       </div>
     </div>
-  );
-}
-
-export function ColorPicker({ color, onColor, label, presets, onPick, inline = false }: {
-  color: string;
-  onColor: (value: string, preset?: boolean) => void;
-  label: string;
-  inline?: boolean;
-  presets?: readonly { value: string; label: string }[];
-  onPick?: () => void;
-}) {
-  const [open, setOpen] = useState(false);
-  if (inline) return <ColourEditor color={color} onColor={onColor} onPick={onPick} />;
-  return (
-    <>
-      <div data-slot="color-picker" className={cn('flex min-w-0 items-center gap-(--layout-md)', presets && 'min-h-(--layout-menu-row) flex-1')}>
-        {!presets && <span className="face-app type-ui casing-heading">{color}</span>}
-        <Button nativeClick variant="plain" aria-label={label} title={label} aria-expanded={open}
-          onClick={() => setOpen(!open)}
-          className="size-5 shrink-0 border border-edge-strong aria-expanded:outline aria-expanded:outline-1 aria-expanded:outline-offset-2 aria-expanded:outline-white"
-          style={{ background: presets && presets.some(p => p.value === color) ? 'var(--hue-swatch)' : color }} />
-        {presets && (
-          <div role="group" aria-label="Pen colours" className="flex min-w-0 flex-1 flex-wrap justify-between gap-(--layout-gap)">
-            {presets.map((pen) => (
-              <Button key={pen.value} variant="plain" nativeClick aria-label={pen.label + ' pen'} title={pen.label}
-                aria-pressed={color === pen.value} onClick={() => { setOpen(false); onColor(pen.value, true); }}
-                className="size-5 shrink-0 border border-edge-strong aria-pressed:outline aria-pressed:outline-1 aria-pressed:outline-offset-2 aria-pressed:outline-white"
-                style={{ backgroundColor: pen.value }} />
-            ))}
-          </div>
-        )}
-      </div>
-      {open && <ColourEditor color={color} onColor={onColor} onPick={onPick} />}
-    </>
   );
 }

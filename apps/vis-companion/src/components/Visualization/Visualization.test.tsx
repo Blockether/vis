@@ -88,7 +88,8 @@ it('uses Vis controls outside the frame and accepts settings only from its own p
   ]}] }, source);
   await user.click(screen.getByRole('button', { name: 'Add to prompt' }));
   expect(prepare).toHaveBeenCalledWith(expect.stringMatching(/Full.*Player.*31px.*#ff0011/s), 'Full');
-  await user.click(screen.getByRole('button', { name: 'Ink' }));
+  expect(screen.queryByRole('button', { name: 'Ink' })).toBeNull();
+  expect(screen.getByRole('group', { name: 'Ink' })).toContainElement(screen.getByRole('slider', { name: 'Colour spectrum' }));
   const hex = screen.getByLabelText('Hex colour');
   await user.clear(hex);
   await user.type(hex, '#12345');
