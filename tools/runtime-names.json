@@ -373,6 +373,7 @@
     "docs/subsystems/guest.md": 2,
     "docs/subsystems/providers.md": 1,
     "docs/subsystems/session-interpreters.md": 2,
+    "packages/vis-speech/scripts/check-package": 1,
     "plugins/README.md": 1,
     "resources/vis-docs/assets/diagrams/execution-model.mmd": 2,
     "resources/vis-docs/assets/diagrams/execution-model.svg": 2,
