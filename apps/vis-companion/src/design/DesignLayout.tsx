@@ -262,15 +262,16 @@ export function DesignLayout({ page, initial }: { page: ReferencePage; initial: 
 
   return <div data-reference-layout={section} className="fixed inset-0 flex flex-col bg-ink face-app type-ui text-white"
     onKeyDown={event => { if (event.key === 'Escape' && !event.nativeEvent.isComposing) dismiss(); }}>
-    <header className="grid shrink-0 grid-cols-[1fr_auto] items-center gap-x-(--layout-md) gap-y-(--layout-sm) border-b border-edge edge-start edge-end py-(--layout-md) md:grid-cols-[1fr_min(52vw,44rem)_1fr]">
-      <div className="flex min-w-0 items-center gap-(--layout-md)">
+    <header className="grid shrink-0 grid-cols-[minmax(0,1fr)_auto] items-center gap-x-(--layout-xs) border-b border-edge edge-start edge-end md:grid-cols-[1fr_min(52vw,44rem)_1fr] md:gap-x-(--layout-md)">
+      <div className="flex min-w-0 items-center gap-(--layout-sm)">
         <Button variant="ghost" size="icon" aria-label={navigation} aria-expanded={expanded}
-          className="md:hidden" onClick={toggleNavigation}><SidebarIcon className={iconSize.action} /></Button>
-        <img className="hidden size-(--layout-xxl) md:block" src={page.logo ?? (import.meta.env.DEV ? '/vis-logo.png' : '/vis-cut-48.png')} alt="Vis" />
+          className="mr-(--layout-xs) md:hidden" onClick={toggleNavigation}><SidebarIcon className={iconSize.action} /></Button>
+        <img className="size-(--layout-xl) shrink-0"
+          src={page.logo ?? (import.meta.env.DEV ? '/vis-logo.png' : '/vis-cut-48.png')} alt="Vis" />
         <h1 className="mr-auto min-w-0 truncate type-title emphasis-heading">{title}</h1>
       </div>
-      <div id="reference-search" hidden={compact && !searchOpen}
-        className="col-span-full row-start-2 w-full min-w-0 justify-self-center [&>[data-slot=search-input]]:m-0 md:col-span-1 md:col-start-2 md:row-start-1">{search}</div>
+      <div id="reference-search" inert={compact && !searchOpen}
+        className="col-span-full row-start-2 w-full min-w-0 md:col-span-1 md:col-start-2 md:row-start-1">{search}</div>
       <div className="ml-auto grid min-w-0 auto-cols-(--layout-touch-target) grid-flow-col place-items-center md:flex md:gap-(--layout-xxl) md:pr-(--layout-xs)">
         {compact && <SearchTrigger ref={trigger} iconOnly label="Search"
           aria-controls="reference-search" aria-expanded={searchOpen}

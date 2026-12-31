@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { checkTouchAreas } from './check-touch.mjs';
 
 export async function checkReferenceSearch(browser, base, options) {
   const page = await browser.newPage(options);
@@ -18,15 +19,41 @@ export async function checkReferenceSearch(browser, base, options) {
   assert.equal(await field.isVisible(), !compact, 'Start with one row and a search icon on narrow screens');
   const input = await field.elementHandle();
   const closedHeight = await header.evaluate(el => el.offsetHeight);
+  assert.equal(closedHeight, options.hasTouch ? 44 : 28, 'Use one Vis header row with space for touch targets');
+  const searchRow = header.locator('#reference-search');
+  const waitForMotion = async () => {
+    await searchRow.evaluate(node => Promise.all(node.getAnimations().map(motion => motion.finished)));
+  };
+  const checkClosed = async () => {
+    await waitForMotion();
+    assert(!await field.isVisible());
+    assert.equal(await header.evaluate(el => el.offsetHeight), closedHeight);
+  };
   const bar = await header.elementHandle();
+  const checkLogo = async () => {
+    const logo = header.getByRole('img', { name: 'Vis', includeHidden: true });
+    await logo.evaluate(el => el.decode());
+    const mark = await logo.boundingBox();
+    assert(mark, 'Show the Vis logo in the shared header');
+    const title = await header.locator('h1').boundingBox();
+    assert(Math.abs(mark.y + mark.height / 2 - title.y - title.height / 2) <= 1);
+    const gap = title.x - mark.x - mark.width;
+    assert(gap >= 0 && gap <= 12, 'Place Vis immediately before the section title');
+    assert(await header.locator('h1').evaluate(el => el.scrollWidth <= el.clientWidth), 'Keep the section title legible');
+    if (compact) {
+      const search = await toggleSearch.boundingBox();
+      assert(title.x + title.width <= search.x);
+    }
+  };
   const checkHeader = async () => {
     assert(await bar.evaluate(node => node.isConnected), 'Keep one React header');
     assert(await input.evaluate(node => node.isConnected), 'Keep one search input');
-    assert.equal(await field.isVisible(), !compact, 'Selecting a result closes mobile search');
+    if (compact) await checkClosed();
+    else assert(await field.isVisible());
     assert.equal(await toggleSearch.isVisible(), compact);
+    await checkLogo();
     if (compact) {
       assert.equal(await toggleSearch.getAttribute('aria-expanded'), 'false');
-      assert.equal(await header.evaluate(el => el.offsetHeight), closedHeight);
       assert(await toggleSearch.evaluate(el => el.getBoundingClientRect().left > innerWidth / 2));
     }
     const theme = header.getByRole('combobox', { name: 'Theme' });
@@ -49,6 +76,9 @@ export async function checkReferenceSearch(browser, base, options) {
       await pressSearch();
       assert.equal(await toggleSearch.getAttribute('aria-expanded'), 'true');
       assert(await field.evaluate(el => document.activeElement === el), 'Focus search immediately');
+      await waitForMotion();
+      assert(await header.evaluate(el => el.offsetHeight) > closedHeight);
+      await checkLogo();
     }
     assert(await field.evaluate(node => {
       const width = node.closest('[data-slot=search-input]').getBoundingClientRect().width;
@@ -80,13 +110,14 @@ export async function checkReferenceSearch(browser, base, options) {
     await openSearch();
     if (compact) {
       await field.fill('Button');
+      if (options.hasTouch) await checkTouchAreas(page, '[data-reference-layout] > header');
       await pressSearch();
-      assert(!await field.isVisible());
+      await checkClosed();
       assert(!await layout.locator('aside').first().isVisible(), 'Close search results with the field');
       await openSearch();
       assert.equal(await field.inputValue(), '');
       await field.press('Escape');
-      assert(!await field.isVisible());
+      await checkClosed();
       assert(await toggleSearch.evaluate(el => el === document.activeElement));
       await openSearch();
     }
@@ -95,7 +126,8 @@ export async function checkReferenceSearch(browser, base, options) {
       await layout.locator('nav').getByRole('button', { name: /Show all .* in Docs/ }).click();
       assert.equal(await layout.locator('nav a').first().textContent(), 'Button');
       await field.press('Escape');
-      assert.equal(await field.isVisible(), !compact);
+      if (compact) await checkClosed();
+      else assert(await field.isVisible());
       assert.equal(await field.inputValue(), '');
       if (compact) await openSearch();
     }
@@ -111,11 +143,19 @@ export async function checkReferenceSearch(browser, base, options) {
     await checkHeader();
     assert.equal(new URL(page.url()).searchParams.get('theme'), 'blockether-dark');
   }
-  if (!compact) {
+  if (compact) {
+    const duration = () => searchRow.evaluate(el => parseFloat(getComputedStyle(el).transitionDuration));
+    assert(await duration() > 0, 'Animate the search row');
+    await page.emulateMedia({ reducedMotion: 'reduce' });
+    assert.equal(await duration(), 0, 'Respect reduced motion');
+    await openSearch();
+    await pressSearch();
+    await checkClosed();
+  } else {
     await field.fill('Button');
     await page.setViewportSize({ width: 390, height: options.viewport.height });
     await toggleSearch.waitFor();
-    assert(!await field.isVisible());
+    await checkClosed();
     await header.getByRole('button', { name: 'Design navigation' }).click();
     assert.equal(await field.inputValue(), '', 'A hidden search must not filter navigation after a resize');
   }

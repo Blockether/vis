@@ -9,7 +9,7 @@ function coveredFaces(root, selector) {
   const name = control => (control.getAttribute('aria-label') || control.textContent || control.localName).trim().slice(0, 40);
   const found = new Set();
   for (const control of root.querySelectorAll(selector)) {
-    if (control.disabled) continue;
+    if (control.disabled || !control.checkVisibility({ visibilityProperty: true })) continue;
     control.scrollIntoView({ block: 'center', inline: 'nearest' });
     const face = control.getBoundingClientRect();
     if (face.width < 4 || face.height < 4) continue;
