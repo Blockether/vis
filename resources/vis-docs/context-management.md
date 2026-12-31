@@ -23,7 +23,7 @@ Add a one-line docstring for `defs()`. Use `doc(name)` for the full text. `aprop
 
 Redefining a name replaces the saved copy. Check callers, aliases, and captured defaults before redefining it or using `del name`. Existing references keep the old object.
 
-Missing a helper or variable? Check [what survives a restart](python-sandbox.md#sandbox-state-after-a-restart). To reuse a helper outside the session, check its dependencies, preconditions, and tests, then make it an [extension](extending.md). Use [skills](skills.md) for instructions Vis loads on demand.
+Missing a helper or variable? Check [what survives a restart](python-sandbox.md#sandbox-state-after-a-restart). To reuse a helper outside the session, check its dependencies, preconditions, and tests, then make it a [plugin](extending.md). Use [skills](skills.md) for instructions Vis loads on demand.
 
 ## How Vis keeps the context small
 

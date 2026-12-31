@@ -92,12 +92,12 @@ mod unix {
             }
             if matches!(*slot, Process::Live(_)) {
                 self.log(format_args!(
-                    "Respawning shared extension worker: previous worker stopped."
+                    "Respawning shared plugin worker: previous worker stopped."
                 ));
             }
             let process = start(owner, &self.session).await.inspect_err(|error| {
                 self.log(format_args!(
-                    "Could not start shared extension worker: {error}"
+                    "Could not start shared plugin worker: {error}"
                 ));
             })?;
             *slot = process.clone().map_or(Process::Unsupported, Process::Live);
@@ -258,7 +258,7 @@ mod unix {
             runtime,
             run.clone(),
             run,
-            vis_tools::native::track_workers(Arc::new(launch), session, "Shared extensions"),
+            vis_tools::native::track_workers(Arc::new(launch), session, "Shared plugins"),
             host,
             Namespace(id),
         );

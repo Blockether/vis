@@ -138,7 +138,7 @@ def _items_field(
 
 
 def _prompt_audiences() -> tuple[str, ...]:
-    """The sessions that can get an extension prompt. The gateway schema owns the names."""
+    """The sessions that can get a plugin prompt. The gateway schema owns the names."""
     from blockether.vis import _contracts
 
     return tuple(
@@ -161,29 +161,27 @@ def _validate_extension(
     global_app_type: type,
 ) -> None:
     if not isinstance(self.name, str) or not self.name.strip():
-        raise ValueError("vis.Extension requires name=<non-empty string>")
+        raise ValueError("vis.Plugin requires name=<non-empty string>")
     if not isinstance(self.description, str) or not self.description.strip():
-        raise ValueError("vis.Extension requires description=<non-empty string>")
+        raise ValueError("vis.Plugin requires description=<non-empty string>")
     if self.symbols and (not isinstance(self.alias, str) or not self.alias.strip()):
-        raise ValueError(
-            "vis.Extension requires alias=<string> when symbols are declared"
-        )
+        raise ValueError("vis.Plugin requires alias=<string> when symbols are declared")
     for name in ("version", "kind", "alias"):
         if getattr(self, name) is not None and not isinstance(getattr(self, name), str):
-            raise TypeError(f"vis.Extension {name} must be a string")
+            raise TypeError(f"vis.Plugin {name} must be a string")
     for name in ("ctx", "activation"):
         if getattr(self, name) is not None and not callable(getattr(self, name)):
-            raise ValueError(f"vis.Extension {name} must be a callable")
+            raise ValueError(f"vis.Plugin {name} must be a callable")
     if self.prompt is not None and not isinstance(self.prompt, str):
         raise TypeError(
-            "vis.Extension prompt must be text; use ctx= for text that changes"
+            "vis.Plugin prompt must be text; use ctx= for text that changes"
         )
     # The default needs no schema read.
     if self.prompt_audience != "all" and self.prompt_audience not in (
         _prompt_audiences()
     ):
         raise ValueError(
-            "vis.Extension prompt_audience must be one of: "
+            "vis.Plugin prompt_audience must be one of: "
             + ", ".join(_prompt_audiences())
         )
     for name, cls in declarations.items():
@@ -192,18 +190,18 @@ def _validate_extension(
             isinstance(item, cls) for item in value
         ):
             raise TypeError(
-                f"vis.Extension {name} must contain {cls.__name__} declarations"
+                f"vis.Plugin {name} must contain {cls.__name__} declarations"
             )
         object.__setattr__(self, name, tuple(value))
     if self.session_app is not None and not isinstance(
         self.session_app, session_app_type
     ):
-        raise TypeError("vis.Extension session_app must be a SessionApp")
+        raise TypeError("vis.Plugin session_app must be a SessionApp")
     if self.global_app is not None and not isinstance(self.global_app, global_app_type):
-        raise TypeError("vis.Extension global_app must be a GlobalApp")
+        raise TypeError("vis.Plugin global_app must be a GlobalApp")
     if not isinstance(self.env, (tuple, list)):
         raise ValueError(
-            "vis.Extension permissions env must be a list of environment variable names"
+            "vis.Plugin permissions env must be a list of environment variable names"
         )
     if self.env:
         from blockether.vis._contracts import schema
@@ -216,12 +214,12 @@ def _validate_extension(
             for name in self.env
         ):
             raise ValueError(
-                "vis.Extension permissions env entries must be environment variable names"
+                "vis.Plugin permissions env entries must be environment variable names"
             )
     object.__setattr__(self, "env", tuple(self.env))
     if not isinstance(self.executables, Mapping):
         raise ValueError(
-            "vis.Extension permissions executables must map program names to entries"
+            "vis.Plugin permissions executables must map program names to entries"
         )
     if self.executables:
         from blockether.vis._contracts import declaration_problems
@@ -229,12 +227,10 @@ def _validate_extension(
         if faults := declaration_problems(
             "extension", "permissions", {"executables": dict(self.executables)}
         ):
-            raise ValueError(
-                f"vis.Extension permissions executables: {' '.join(faults)}"
-            )
+            raise ValueError(f"vis.Plugin permissions executables: {' '.join(faults)}")
     keys = [automation.key for automation in self.automations]
     if repeated := sorted({key for key in keys if keys.count(key) > 1}):
-        raise ValueError(f"vis.Extension automations repeat the key {repeated[0]!r}")
+        raise ValueError(f"vis.Plugin automations repeat the key {repeated[0]!r}")
 
 
 def _extension_spec(self: _CompiledExtension) -> _contract.CompiledSpec:
@@ -446,7 +442,7 @@ class _MethodDecorator(Protocol):
 
 @dataclass(frozen=True, slots=True, kw_only=True)
 class _CompiledExtension:
-    """Validate the extension records and expose them to the callback bridge."""
+    """Validate the plugin records and expose them to the callback bridge."""
 
     name: str
     description: str
@@ -498,11 +494,11 @@ class _CompiledExtension:
 _ValidateSettings: TypeAlias = (
     "Callable[[list[_contract.SettingSpec]], Sequence[_contract.SettingSpec]]"
 )
-"""Checks the settings of an extension and fills their scopes."""
+"""Checks the settings of a plugin and fills their scopes."""
 
 
-class Extension:
-    """Declare one extension and the callbacks that it exports."""
+class Plugin:
+    """Declare one plugin and the callbacks that it exports."""
 
     def __init__(
         self,
@@ -531,7 +527,7 @@ class Extension:
     ) -> None:
         if prompt is not None and not isinstance(prompt, str):
             raise TypeError(
-                "vis.Extension prompt must be text; use ctx= for text that changes"
+                "vis.Plugin prompt must be text; use ctx= for text that changes"
             )
         package = _extension_bindings.current.get()
         if declaration is not None:
@@ -588,7 +584,7 @@ class Extension:
                     package.bind(callback_kind, fn)
         if name is None or description is None:
             argument = "name" if name is None else "description"
-            raise TypeError(f"Extension is missing the required argument {argument!r}")
+            raise TypeError(f"Plugin is missing the required argument {argument!r}")
         self.name = name
         self.description = description
         self.alias: str | None = (
@@ -606,13 +602,13 @@ class Extension:
             "executables",
         }:
             raise ValueError(
-                "vis.Extension permissions may name only files, env and executables"
+                "vis.Plugin permissions may name only files, env and executables"
             )
         files = permissions.get("files", ())
         if not isinstance(files, (tuple, list)) or not all(
             isinstance(row, Mapping) for row in files
         ):
-            raise ValueError("vis.Extension permissions files must be a list of rows")
+            raise ValueError("vis.Plugin permissions files must be a list of rows")
         self.env: tuple[str, ...] = _copy_declarations(permissions.get("env", ()))
         self.executables = cast(
             "dict[str, _types.ExtensionExecutable]",
@@ -1129,7 +1125,7 @@ class Extension:
                 members[field] = (*members[field], *values)
             elif field not in members:
                 if len(values) != 1 or apps.get(field) is not None:
-                    raise ValueError(f"An extension can declare only one {field}")
+                    raise ValueError(f"A plugin can declare only one {field}")
                 apps[field] = values[0]
         if isinstance(members["settings"], tuple):
             members["settings"] = _validate_settings(members["settings"], validate)
@@ -1225,7 +1221,7 @@ def _local_setting_declaration(row: _contract.SettingSpec) -> _contract.SettingS
     return spec
 
 
-_Loaded = WeakKeyDictionary[ModuleType, Extension]
+_Loaded = WeakKeyDictionary[ModuleType, Plugin]
 _loaded: _Loaded = WeakKeyDictionary()
 _load_lock = RLock()
 
@@ -1236,13 +1232,13 @@ def _process_env(names_json: str) -> str:
 
 
 def _load(
-    module: ModuleType, extension: Extension, resolve_env: Callable[[str], str]
-) -> Extension:
+    module: ModuleType, extension: Plugin, resolve_env: Callable[[str], str]
+) -> Plugin:
     with _load_lock:
         if previous := _loaded.get(module):
             if previous is not extension:
-                raise errors.AmbiguousExtension(
-                    f"{module.__name__} already loaded another Extension"
+                raise errors.AmbiguousPlugin(
+                    f"{module.__name__} already loaded another Plugin"
                 )
             return previous
         if extension._package is None:
@@ -1252,17 +1248,15 @@ def _load(
         return extension
 
 
-def _module_extension(module: ModuleType) -> Extension:
-    """Find the one module-level extension without loading its environment."""
+def _module_extension(module: ModuleType) -> Plugin:
+    """Find the one module-level plugin without loading its environment."""
     matches = {
-        id(value): value
-        for value in vars(module).values()
-        if isinstance(value, Extension)
+        id(value): value for value in vars(module).values() if isinstance(value, Plugin)
     }
     if not matches:
-        raise errors.ExtensionNotFound(f"No Extension in {module.__name__}")
+        raise errors.PluginNotFound(f"No Plugin in {module.__name__}")
     if len(matches) > 1:
-        raise errors.AmbiguousExtension(f"More than one Extension in {module.__name__}")
+        raise errors.AmbiguousPlugin(f"More than one Plugin in {module.__name__}")
     return next(iter(matches.values()))
 
 
@@ -1270,30 +1264,28 @@ def discover(
     module: ModuleType,
     *,
     resolve_env: Callable[[str], str] = _process_env,
-) -> Extension:
-    """Load the one module-level extension, or report an invalid module."""
+) -> Plugin:
+    """Load the one module-level plugin, or report an invalid module."""
     return _load(module, _module_extension(module), resolve_env)
 
 
 def load_entry_point(
     name: str, *, resolve_env: Callable[[str], str] = _process_env
-) -> Extension:
-    """Load a `vis.extensions` entry point by its installed name."""
+) -> Plugin:
+    """Load a `vis.plugins` entry point by its installed name."""
     from importlib import import_module
 
-    entries = list(metadata.entry_points(group="vis.extensions", name=name))
+    entries = list(metadata.entry_points(group="vis.plugins", name=name))
     if not entries:
-        raise errors.ExtensionNotFound(f"No vis.extensions entry point named {name!r}")
+        raise errors.PluginNotFound(f"No vis.plugins entry point named {name!r}")
     if len(entries) > 1:
-        raise errors.AmbiguousExtension(
-            f"More than one vis.extensions entry point named {name!r}"
+        raise errors.AmbiguousPlugin(
+            f"More than one vis.plugins entry point named {name!r}"
         )
     entry = entries[0]
     value = entry.load()
     if isinstance(value, ModuleType):
         return discover(value, resolve_env=resolve_env)
-    if not isinstance(value, Extension):
-        raise errors.ExtensionNotFound(
-            f"Entry point {name!r} does not name an Extension"
-        )
+    if not isinstance(value, Plugin):
+        raise errors.PluginNotFound(f"Entry point {name!r} does not name a Plugin")
     return _load(import_module(entry.module), value, resolve_env)

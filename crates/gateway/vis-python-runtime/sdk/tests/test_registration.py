@@ -1,10 +1,10 @@
-"""Extension declarations work with the same API in a checkout and an installed wheel."""
+"""Plugin declarations work with the same API in a checkout and an installed wheel."""
 
 import runpy
 from dataclasses import FrozenInstanceError
 
 import pytest
-from blockether.vis import Extension
+from blockether.vis import Plugin
 
 
 def test_importable_extension_exposes_typed_tools(tmp_path):
@@ -14,12 +14,12 @@ def test_importable_extension_exposes_typed_tools(tmp_path):
             [
                 "from __future__ import annotations",
                 "from dataclasses import dataclass",
-                "from blockether.vis import Extension",
+                "from blockether.vis import Plugin",
                 "@dataclass(frozen=True)",
                 "class Greeting:",
                 '    """A greeting for one person."""',
                 "    text: str",
-                'ext = Extension("greeter", description="Greeting tools.", alias="greet")',
+                'ext = Plugin("greeter", description="Greeting tools.", alias="greet")',
                 "@ext.tool",
                 "def greet(name: str, *, loud: bool = False) -> Greeting:",
                 '    """Greet one person, optionally in uppercase."""',
@@ -45,7 +45,7 @@ def test_importable_extension_exposes_typed_tools(tmp_path):
     assert result.text == "HELLO ADA"
     with pytest.raises(FrozenInstanceError):
         result.text = "changed"
-    other = Extension("second", description="A second declaration.")
+    other = Plugin("second", description="A second declaration.")
     assert other._compile()._spec()["name"] == "second"
     assert module["ext"]._compile()._spec()["name"] == "greeter"
 
@@ -63,7 +63,7 @@ def test_thin_entry_registers_tool_from_separate_package(tmp_path, monkeypatch):
     entry = tmp_path / ".vis" / "extensions" / "einmal.py"
     entry.parent.mkdir(parents=True)
     entry.write_text(
-        'from blockether.vis import Extension\nfrom einmal import status\next = Extension("einmal", description="Company tools.", alias="einmal")\next.tool(status)\n',
+        'from blockether.vis import Plugin\nfrom einmal import status\next = Plugin("einmal", description="Company tools.", alias="einmal")\next.tool(status)\n',
         encoding="utf-8",
     )
     monkeypatch.syspath_prepend(str(package.parent))
@@ -98,8 +98,8 @@ def test_entrypoint_import_collision_has_actionable_error(
     entry = tmp_path / ".vis" / "extensions" / filename
     entry.parent.mkdir(parents=True)
     entry.write_text(
-        "import importlib\nfrom blockether.vis import Extension\n"
-        "ext = Extension('issue176-collision', description='Import collision fixture', alias='issue176_demo')\n"
+        "import importlib\nfrom blockether.vis import Plugin\n"
+        "ext = Plugin('issue176-collision', description='Import collision fixture', alias='issue176_demo')\n"
         "@ext.tool\n"
         "def ping():\n"
         "    'Return the implementation value.'\n"
@@ -131,7 +131,7 @@ def test_entrypoint_import_collision_has_actionable_error(
 
 
 def test_object_tools_keep_method_metadata_and_raise_normally():
-    ext = Extension("tools", description="Example tools.", alias="tools")
+    ext = Plugin("tools", description="Example tools.", alias="tools")
 
     class Tools:
         @ext.method(tag="mutation", is_hidden=True)
@@ -176,7 +176,7 @@ def test_object_tools_keep_method_metadata_and_raise_normally():
 )
 def test_invalid_declarations_fail_before_registration(kwargs, message):
     with pytest.raises((TypeError, ValueError), match=message):
-        Extension(**kwargs)._compile()._spec()
+        Plugin(**kwargs)._compile()._spec()
 
 
 def test_extension_activity_example_runs_with_the_installed_sdk(monkeypatch):
@@ -187,9 +187,9 @@ def test_extension_activity_example_runs_with_the_installed_sdk(monkeypatch):
 from __future__ import annotations
 
 from dataclasses import dataclass
-from blockether.vis import Extension, activity
+from blockether.vis import Plugin, activity
 
-ext = Extension("greeter", description="Greeting tools.", alias="greeter")
+ext = Plugin("greeter", description="Greeting tools.", alias="greeter")
 
 @dataclass(frozen=True, slots=True)
 class Greeting:

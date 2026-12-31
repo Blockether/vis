@@ -510,7 +510,7 @@ fn producer_frame(stream: &mut Pin<Box<dyn Stream<Item = Vec<u8>>>>, name: &str)
 fn view_json_bounds_wait_and_sse_closes_after_last_event() {
     let source = Arc::new(Producers::default());
     let gw = producer_gateway(source.clone());
-    let path = "/v1/apps/app/events";
+    let path = "/v1/views/live/app/events";
     let response = ready(gw.handle(get(
         &format!("{path}?after=3&wait_ms=31000&include_validations=true"),
         &[],

@@ -13,7 +13,7 @@ import pytest
 from blockether.vis import (
     Agent,
     Client,
-    Extension,
+    Plugin,
     Session,
     View,
     _contracts,
@@ -74,7 +74,7 @@ def test_the_sdk_import_reads_no_schema(monkeypatch):
     monkeypatch.setitem(sys.modules, module.__name__, module)
     exec(compile(source.read_text(encoding="utf-8"), str(source), "exec"), vars(module))
     module.__name__ = sdk.__name__
-    ext = module.Extension("example", description="Declare one tool.")
+    ext = module.Plugin("example", description="Declare one tool.")
 
     @ext.tool(activity=module.activity.Activity())
     def check():
@@ -203,10 +203,10 @@ def test_a_tool_takes_each_tag_of_the_schema(monkeypatch):
         _contracts.definition("symbol", "callable")["properties"]["tag"],
         "audit",
     )
-    ext = Extension("checks", description="Check one component.")
+    ext = Plugin("checks", description="Check one component.")
     ext.tool(check, tag="audit")
     assert ext._compile()._spec()["symbols"][0]["tag"] == "audit"
-    invalid = Extension("invalid", description="Check one component.")
+    invalid = Plugin("invalid", description="Check one component.")
     invalid.tool(check, tag="nope")
     with pytest.raises((TypeError, ValueError), match="audit"):
         invalid._compile()._spec()
@@ -425,7 +425,7 @@ def test_an_extension_takes_the_prompt_audiences_of_the_schema(monkeypatch, gate
         return []
 
     def declaration(audience):
-        ext = Extension(
+        ext = Plugin(
             "one",
             description="Application-owned tools.",
             alias="one",
@@ -441,7 +441,7 @@ def test_an_extension_takes_the_prompt_audiences_of_the_schema(monkeypatch, gate
     # The engine reads this field of the manifest. Without it, each session gets the prompt.
     client, server, _ = gateway
     for audience in ("leader", "subagent", "all"):
-        with Agent("/work", client=client, extensions=[declaration(audience)]) as agent:
+        with Agent("/work", client=client, plugins=[declaration(audience)]) as agent:
             manifest = server["manifests"][agent.session.id][0]
             if audience == "all":
                 assert "prompt_audience" not in manifest

@@ -141,7 +141,7 @@ Vis gives each session a scratch directory under its state directory.
 | Where | Scratch path |
 |---|---|
 | Bash and sandbox Python | `TMPDIR` and `VIS_SESSION_TMPDIR`. With the [jail](jail.md#filesystem-access) on, Bash also gets `TMP` and `TEMP`. |
-| Extension processes | `context.call_env()`. Pass the path as an option if the program ignores `TMPDIR`. |
+| Plugin processes | `context.call_env()`. Pass the path as an option if the program ignores `TMPDIR`. |
 
 Move files you want to keep into the project. Run `git worktree remove` on a temporary worktree before cleanup to remove its Git record.
 
@@ -272,11 +272,11 @@ In a session, use `await apropos("^browser")` to list the tools and `await doc("
   up to 8192 characters. Vis waits up to 3 seconds for a promise. A timeout does not stop running code.
   Check the page before repeating any action.
 - `browser.console(tab)` counts page errors. `browser.heap.snapshot(tab)` reports memory totals when available.
-- `browser.network.list(tab)` lists recent requests. Filter by type, extension or both with
+- `browser.network.list(tab)` lists recent requests. Filter by type, plugin or both with
   `browser.network.list(tab, "fetch.json")`. Use `browser.network.get(tab, id)` for timing details.
 - Start `browser.trace.start(tab)` before an action. After the action, call `browser.network.wait(tab, "fetch.json")`
   to wait up to 3 seconds for the first matching completion from a request started during this trace.
-  Use a fresh trace for each action. Two requests with the same type and extension can both match.
+  Use a fresh trace for each action. Two requests with the same type and plugin can both match.
   WebKit can label a beacon as `other`. Missing timing data does not prove a request failed.
   Call `browser.trace.stop(tab)` even on timeout, then `browser.trace.analyze(tab)` to read the totals.
 
@@ -521,7 +521,7 @@ vis-agent sessions export 3a7b2c1d --html report.html
 
 A `.vissnap` file saves the full conversation, tool output, and attachments. It uses the [ATIF redaction rules](#atif-json) for text, tool records, and text files. Binary files stay unchanged. Check before sharing and set secrets again after import.
 
-1. Export on the first computer. Vis adds `.vissnap` if the path has no extension.
+1. Export on the first computer. Vis adds `.vissnap` if the path has no plugin.
 
    ```bash
    vis-agent sessions export 3a7b2c1d --snapshot work.vissnap

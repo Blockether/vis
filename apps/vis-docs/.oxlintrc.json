@@ -7,28 +7,14 @@
   "globals": {
     "document": "readonly",
     "window": "readonly",
-    "navigator": "readonly",
     "fetch": "readonly",
     "URL": "readonly",
-    "URLSearchParams": "readonly",
-    "Request": "readonly",
     "Response": "readonly",
     "AbortSignal": "readonly",
-    "TextEncoder": "readonly",
-    "TextDecoder": "readonly",
-    "crypto": "readonly",
-    "atob": "readonly",
     "console": "readonly",
     "process": "readonly",
     "Buffer": "readonly",
     "setTimeout": "readonly"
   },
-  "rules": { "no-undef": "error" },
-  "overrides": [
-    {
-      // The test loads Prism as a page does: as a global script.
-      "files": ["web/app.test.js"],
-      "rules": { "no-eval": "off" }
-    }
-  ]
+  "rules": { "no-undef": "error" }
 }

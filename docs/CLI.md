@@ -63,7 +63,7 @@ Unavailable commands exit 2 with `vis-agent: not implemented in this build` and 
 | `set runtime` | Native: reads or writes `runtime` in `state.yml` | Configuration |
 | `doctor` | Host checks and output, with `--purge`, `--dry-run` and `--days` | Host diagnostics |
 | `python` | Raw; not implemented | Native guest host |
-| Extension-contributed commands | Dynamic registration not implemented | Extension registry |
+| Commands from plugins | Dynamic registration not implemented | Plugin registry |
 | `providers list`, `status`, `limits`, `auth`, `logout` | Call the gateway provider routes; needs a provider host | Providers |
 | `sessions` (lists), `sessions list`, `show`, `fork`, `delete`, `search`, `export`, `import` | Native history and gateway operations; the tables of Vis | Sessions and store |
 | `projects` (lists), `projects list`, `delete` | Native history and gateway delete | Projects and store |
@@ -71,52 +71,79 @@ Unavailable commands exit 2 with `vis-agent: not implemented in this build` and 
 | `speech models status`, `download`, `licenses`; `speech voices`, `say`, `transcribe` | Native | Batch on an inference gateway. `licenses` is local to `vis`. |
 | `infer` | Native | Run a local decision model through the gateway and print JSON. |
 | `decisions models status`, `download` | Native | `status` reads the gateway. `download` installs a pinned bundle locally with `vis`. |
-| `extension list`, `install`, `remove`, `sync`, `versions`, `update`, `rollback` | Native package store on macOS and Linux | Extension package host |
+| `plugin list`, `install`, `remove`, `sync`, `update` | Local package store or selected gateway for panels | Plugin package host |
 | `mcp add`, `add-json`, `get`, `list`, `remove`, `test` | Native. `local` writes `.vis/config.yml` and `project` writes `.mcp.json`, as `claude mcp` does; the other scopes use the gateway | MCP host |
 | `mcp serve` | Native: MCP over stdio with the tool of the selected runtime; each call runs a block in one session (`POST /v1/sessions/:sid/run`). Subscribers to `vis://council/changes` get notified of Council pings | MCP host |
 | `mcp add-from-claude-desktop` | Native: reads `claude_desktop_config.json` of Claude Desktop under `HOME` (`APPDATA` on Windows). In a terminal, you select the servers by number; without a terminal, all servers are imported. A used name gets the suffix `_1`. `local` and `project` write the files; the other scopes use the gateway | MCP host |
 | `mcp enable`, `disable`, `start`, `kill`, `auth-start`, `auth-complete`, `auth-poll`, `auth-cancel`, `auth-logout` | Native client over HTTP | MCP host |
 
-`extension install SOURCE` detects native release manifests, native package declarations, and pinned native archives. Release links include `github:OWNER/REPO[@TAG]`, `gitlab:GROUP/REPO[@TAG]`, S3, HTTPS, and local files. Interactive native installs show the review and default to No. Unattended native installs require `--trust --sha256 DIGEST`. `extension list` includes native packages and packages for the selected runtime, with a kind column. `extension remove NAME [--project | --global]` refuses if both kinds match in the chosen scope.
+## Plugin commands
 
-`extension install SOURCE --trust --save` saves a Git commit or local package directory. The default writes Vis home `state.yml`. `--project` updates `vis.yml` or existing `vis.yaml` and preserves comments. Archives cannot be saved as sources. Use `--sha256 DIGEST` for local or HTTPS ustar archives. HTTPS requires a trusted certificate and skips redirects. `VIS_CA_CERT` adds a PEM trust bundle.
+`vis-agent plugin` manages panels on a gateway and runtime or native packages on this machine.
+Review the source and permissions before passing `--trust`. Both install and update require it.
+See [Installing and sharing plugins](../resources/vis-docs/plugin-packages.md).
 
-## Extension CLI results
+### Gateway panels
 
-`extension-center-sync.py` uses empty homes without a gateway or provider. `M` means `vis-agent: Runtime "python" is not available for extensions.` plus newline on stderr. Omitted stdout is empty.
+```bash
+vis-agent plugin install ./notice.visplugin --trust
+vis-agent plugin list --panel
+vis-agent plugin update ./notice.visplugin --trust
+vis-agent plugin remove notice --panel
+```
 
-| `extension` arguments | Result |
+A `.visplugin` file selects the panel installer. Connect as the gateway owner.
+Use a local file or a direct public HTTPS URL. Vis rejects redirects and files over 16 MiB.
+Use one of these commands with a reviewed URL. Add `--sha256 DIGEST` to check a download
+against a trusted SHA-256 digest.
+
+```bash
+vis-agent plugin install https://example.org/notice.visplugin --trust
+vis-agent plugin update https://example.org/notice.visplugin --trust
+```
+
+The URL can omit the file extension. Use `--panel` on install or update if the path matches
+another package type, as in `vis-agent plugin install https://example.org/notice.json --panel --trust`.
+List and remove take `--panel`. Omit project, global, save and Git flags for panels.
+Update requires the same ID. It clears network grants and keeps a disabled panel off.
+Removing a panel keeps its data.
+
+### Runtime and native packages
+
+```bash
+vis-agent plugin install ./greeter --project --trust
+vis-agent plugin install example/greeting --revision 8f4c1d2e5a9b70c3e61d84af2b5079cc31de6a04 --trust
+vis-agent plugin sync --dry-run
+```
+
+| Command | Behavior |
 | --- | --- |
-| `list` | `2`, M |
-| `install ./not-present` | `2`, M |
-| `remove missing` | `2`, M |
-| `sync` | `2`, M |
-| `sync --dry-run` | `2`, preview on stdout, M on stderr |
-| `versions invalid` | `2`, M |
-| `update invalid` | `2`, M |
-| `rollback invalid` | `2`, M |
-| `enable missing` | `2`, unknown command and parent help on stdout |
-| `disable missing` | `2`, unknown command and parent help on stdout |
+| `plugin list` | Prints scope, name, version and kind. It includes built-ins, native packages and packages for the selected runtime. |
+| `plugin install SOURCE --trust` | Uses the global scope unless you pass `--project`. For GitHub source, supply a 40-character lowercase commit SHA with `--revision`. Name the folder in the source or with `--subdirectory`. |
+| `plugin install SOURCE --trust --save` | Saves a commit or local path to Vis home `state.yml`. With `--project`, updates `vis.yml` or an existing `vis.yaml` and keeps comments. Archives cannot be saved. |
+| `plugin update SOURCE --trust` | Requires an installed package. Review and supply the new revision for a GitHub update. For a managed install, edit the configuration and run `plugin sync --trust`. |
+| `plugin sync --dry-run` | Shows planned changes without installing. Use `--trust` to apply them and `--prune` to unlink packages removed from the configuration. |
+| `plugin remove NAME` | Removes the active install and keeps a linked checkout. It refuses to remove anything if native and runtime packages share the name in this scope. |
 
-These offline cases use the core runtime staged by `tools/test-env stage`.
+Use `--sha256 DIGEST` for local or HTTPS ustar archives. HTTPS requires a trusted certificate
+and skips redirects. `VIS_CA_CERT` adds a PEM trust bundle. Native packages can use
+`github:OWNER/REPO[@TAG]`, `gitlab:GROUP/REPO[@TAG]`, S3, HTTPS and local release indexes.
+Unattended native installs require `--sha256` for the archive or local directory tree.
 
-| `extension` arguments | Exit | Output |
-| --- | ---: | --- |
-| `list` (before install) | 0 | stdout: `No packages installed for python.` |
-| `install ./greeter --trust` | 0 | stdout: `Installed vis-greeter@1.0.0 (source). Start Vis or reload to load the extension.` |
-| `list` (after install) | 0 | stdout: `global  vis-greeter  1.0.0` |
-| `versions invalid` | 2 | stderr: `vis-agent: Use a GitHub owner/repository or Extension Center listing.` |
-| `sync --dry-run` | 0 | stdout: preview and `Checked 0 package(s) in <elapsed> ms; 0 failed.` |
-| `remove vis-greeter` | 0 | stdout: `Removed vis-greeter@1.0.0 (source). The active link was removed. Its source is unchanged.` |
-| `remove missing` | 2 | stderr: `vis-agent: No active installation matches this extension.` |
+### Offline checks
 
-| Check | Detail |
-| --- | --- |
-| Greeter receipt | `name`, `version`, `source`, `repository_url`, `revision` and `subdirectory`. Empty preparation gives no review line or `prepared_artifact`. Nonempty preparation goes in the approval. The Center test checks both shapes and recomputes stored-layout digests. |
-| `fixture` runtime | Trusted sync restores a removed approval with the same snapshot. Changed source cannot reapprove that version. The installer installs and removes `guest/entry.ext#fixture.core`. Preparation stages files without running that entry. |
-| Limits | The reviewed declaration has no CLI callback, so extensions cannot add commands. Tests skip live approved releases and cover only some prompt and model inventories. |
+With the core runtime staged, `vis-agent plugin install ./greeter --trust` installs
+`vis-greeter@1.0.0` from source. `vis-agent plugin list` includes the global Python row.
+Removing `vis-greeter` leaves its checkout intact. A missing name returns exit code 2.
+Without the runtime, the error names the missing runtime.
 
-`extension bash attach ID [--socket PATH]` opens an owned shell in the operator's terminal. Ctrl-] detaches and leaves the child running. The Bash result gives the command only with a private socket. `VIS_BRIDGE_DIR` overrides the default `bridge` under Vis home.
+A receipt records `name`, `version`, `source`, `repository_url`, `revision` and `subdirectory`.
+Empty preparation adds no `prepared_artifact`. Trusted sync can restore a removed approval
+for an unchanged snapshot. The fixture runtime prepares files without running its entry.
+
+### Shell attachment
+
+`vis-agent plugin bash attach ID [--socket PATH]` opens an owned shell in the operator's terminal. Ctrl-] detaches and leaves the child running. The Bash result gives the command only with a private socket. `VIS_BRIDGE_DIR` overrides the default `bridge` under Vis home.
 
 [`POST /v1/admin/drain` and turn recovery](TURN-JOIN.md)
 
@@ -167,4 +194,4 @@ sends their contents to that gateway.
 | Companion | `web` opens the external build from `VIS_WEB_DIR` or `vis-web` next to the engine. A remote gateway can serve its own. Install the bundle separately. `--no-open` prints a link with an expiring code. The browser owns the connection after launch. |
 | Print | The plain path needs a turn host, streams Markdown to stdout and ends in a newline. `--code` prints typed answer code. A prose-only answer prints an error to stderr and exits 1. `--json-schema` checks the schema before the turn, asks for one JSON answer and allows two correction turns. `--toggles` applies session settings for the run and restores saved values. `--trajectory` writes private session ATIF. Trace streams and `--reasoning-effort` return the unavailable error. |
 | MCP | Select `--scope user` for gateway globals or `--scope session` with `--target-id`. List and get show saved connection state without secrets or a fresh probe. `add`, `add-json` and `remove` edit local or project files without the gateway. |
-| Missing host work | Worker and extension startup and runtime configuration, service lease cleanup and scheduler wakeups still need their owners. Dynamic channel and extension help, provider status help, live request lease replay and long remote heartbeats are unavailable. |
+| Missing host work | Worker and plugin startup and runtime configuration, service lease cleanup and scheduler wakeups still need their owners. Dynamic channel and plugin help, provider status help, live request lease replay and long remote heartbeats are unavailable. |

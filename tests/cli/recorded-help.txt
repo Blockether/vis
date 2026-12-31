@@ -25,10 +25,10 @@ ONE-SHOT FLAGS
   --db PATH|:memory              SQLite store directory or in-memory DB.
   --session-id ID                Continue an existing persisted session.
   --persist                      Persist as a :cli session.
-  --no-global                    Skip ~/.vis config, extensions, AGENTS.md and skills.
-  --no-project                   Skip project config, extensions, AGENTS.md and skills.
+  --no-global                    Skip ~/.vis config, plugins, AGENTS.md and skills.
+  --no-project                   Skip project config, plugins, AGENTS.md and skills.
   --vanilla                      Both --no-global and --no-project. Providers stay.
-  --extensions LIST              Only these (gh,py), all but these (-spel) or none.
+  --plugins LIST                 Only these (gh,py), all but these (-spel) or none.
   --debug, --verbose, -v         Enable verbose debug logging.
   --                             End flags: every later word is prompt text.
   --help, -h                     Show help.
@@ -60,7 +60,7 @@ CONFIGURATION
   ~/.vis/config.yml              Global settings: providers, models, tools.
   <project>/vis.yml              Project settings; .vis/config.yml overrides it.
   vis-agent providers status     Show provider auth and model catalogs.
-  vis-agent doctor               Diagnose config, extensions, stale state.
+  vis-agent doctor               Diagnose config, plugins, stale state.
 
 EXAMPLES
   vis-agent -p "fix failing tests"
@@ -77,11 +77,11 @@ COMMANDS
   sessions        List, show, fork, delete, search, export or import persisted sessions.
   projects        List projects, or delete one (optionally with every session in it).
   automations     List, show, create, run, pause, resume or delete automations.
-  doctor          Run cross-extension diagnostics, and reclaim stale session journals.
+  doctor          Run cross-plugin diagnostics, and reclaim stale session journals.
   speech          Manage the gateway's built-in local speech models and voices.
   infer           Run a local decision model on text, images or audio.
   decisions       Install and inspect pinned decision models.
-  extension       Manage packages and review access for loose files. A runtime with discovery loads loose files without a manifest.
+  plugin       Manage packages and review access for loose files. A runtime with discovery loads loose files without a manifest.
   gateway         Start, inspect, or stop the long-lived gateway daemon.
   web             Open the Vis web app in a browser from the gateway at --host/--port, starting this database's gateway there when none answers. Keep it running while you use the app; Ctrl-C stops it.
   mcp             Configure MCP servers with the commands and arguments of `claude mcp`, and manage gateway servers.
@@ -525,7 +525,7 @@ USAGE
   vis-agent doctor [--purge] [--dry-run] [--days N]
 
 DESCRIPTION
-  Run cross-extension diagnostics, and reclaim stale session journals.
+  Run cross-plugin diagnostics, and reclaim stale session journals.
 
 FLAGS
   --purge             Delete the stale session journals, sandbox snapshots, and old logs the report lists.
@@ -692,99 +692,74 @@ USAGE
 DESCRIPTION
   Show the pinned models and their installation status.
 
-@@ extension
+@@ plugin
 USAGE
-  vis-agent extension <list|install|sync|requests|approve|versions|update|...> [args...]
+  vis-agent plugin <list|install|remove|sync|update|bash> [args...]
 
 DESCRIPTION
-  Manage packages and review access for loose files. A runtime with discovery loads loose files without a manifest.
+  Install and manage plugins.
 
 COMMANDS
-  list            List packages installed for the selected runtime.
-  install         Install an approved release, a reviewed commit or a local extension for the selected runtime.
-  remove          Remove the active package and delete its installed versions. Keep its source and declaration.
-  requests        List pending access requests from loose extensions. Review the source and requests before approval.
-  approve         Approve the exact access requests in a loose extension review. Run /reload to start a new worker.
+  list            List native and runtime plugins.
+  install         Install a panel, runtime or native plugin.
+  remove          Remove a plugin.
   sync            Reconcile global and project YAML packages; reuse pinned sources and ready environments.
-  versions        List approved versions and check whether an installed extension has an update.
-  update          Select the newest approved extension release, or the one --version names. Never updates automatically.
+  update          Replace an installed plugin from a reviewed source.
 
-EXTENSION COMMANDS
+PLUGIN COMMANDS
   bash            Attach a real terminal to a live bash process (bash op "background").
 
-Run "vis-agent extension <subcommand> --help" for more details.
+Run "vis-agent plugin <subcommand> --help" for more details.
 
-@@ extension list
+@@ plugin list
 USAGE
-  vis-agent extension list
+  vis-agent plugin list [--panel]
 
 DESCRIPTION
-  List packages installed for the selected runtime.
-
-@@ extension install
-USAGE
-  vis-agent extension install SOURCE --trust [--save] [--subdirectory PATH] [--version VERSION | --revision SHA] [--project | --global]
-
-DESCRIPTION
-  Install an approved release, a reviewed commit or a local extension for the selected runtime.
-
-ARGUMENTS
-  <source>        Catalog identifier owner/repository[/folder], HTTPS URL, vis-extension.json or directory. Start a local relative path with ./
+  List native and runtime plugins. Use --panel for gateway panels.
 
 FLAGS
-  --trust                      Allow this package and its build backend to run with your permissions.
+  --panel             Select gateway panels. Use for ambiguous panel URLs such as .json.
+
+@@ plugin install
+USAGE
+  vis-agent plugin install SOURCE --trust [--panel] [--allow-http] [--save] [--subdirectory PATH] [--revision SHA | --sha256 DIGEST] [--project | --global]
+
+DESCRIPTION
+  Install a panel, runtime or native plugin. Unattended native installs require --sha256.
+
+ARGUMENTS
+  <source>        Local .visplugin or direct HTTPS panel URL, directory, GitHub owner/repository[/folder] with --revision, HTTPS archive or native release link.
+
+FLAGS
+  --panel                      Select gateway panels. Use for ambiguous panel URLs such as .json.
+  --trust                      Trust this package after reviewing its source.
+  --allow-http                 Allow HTTP for a native release link. Use only on trusted local networks.
   --subdirectory SUBDIRECTORY  Project folder when the source names the repository only; defaults to its root.
   --revision REVISION          Reviewed full Git commit SHA for a GitHub install.
-  --version VERSION            Approved release version; defaults to the latest approved stable release.
+  --sha256 SHA256              Expected lowercase SHA-256 digest of the panel file or selected archive.
   --project                    Install for this project only.
   --global                     Install for all projects (the default).
-  --save                       Save the installed package in configuration for extension sync.
+  --save                       Save the installed package in configuration for plugin sync.
 
-@@ extension remove
+@@ plugin remove
 USAGE
-  vis-agent extension remove NAME [--project | --global]
+  vis-agent plugin remove NAME [--project | --global | --panel]
 
 DESCRIPTION
-  Remove the active package and delete its installed versions. Keep its source and declaration.
+  Remove a plugin. Use --panel for a gateway panel.
 
 ARGUMENTS
-  <name>          Installed extension name.
+  <name>          Installed plugin name.
 
 FLAGS
+  --panel             Select gateway panels. Use for ambiguous panel URLs such as .json.
   --project           Remove only the project installation.
   --global            Remove only the global installation (default).
 
-@@ extension requests
+@@ plugin sync
 USAGE
-  vis-agent extension requests [NAME] [--direct-network HOST:PORT] [--source FILE]
-
-DESCRIPTION
-  List pending access requests from loose extensions. Review the source and requests before approval.
-
-ARGUMENTS
-  [name]          Loose extension name.
-
-FLAGS
-  --direct-network DIRECT-NETWORK  Add a request for direct network.
-  --source SOURCE                  Select a source when a name matches more than once.
-
-@@ extension approve
-USAGE
-  vis-agent extension approve ID --trust [--direct-network]
-
-DESCRIPTION
-  Approve the exact access requests in a loose extension review. Run /reload to start a new worker.
-
-ARGUMENTS
-  <id>            ID from extension requests.
-
-FLAGS
-  --trust             Confirm that you reviewed the source and requests.
-  --direct-network    Confirm direct network to all hosts.
-
-@@ extension sync
-USAGE
-  vis-agent extension sync (--trust | --dry-run) [--project | --global] [--refresh] [--prune]
+  vis-agent plugin sync (--trust | --dry-run) [--project | --global] [--refresh] [--prune]
 
 DESCRIPTION
   Reconcile global and project YAML packages; reuse pinned sources and ready environments.
@@ -793,44 +768,33 @@ FLAGS
   --trust             Allow reviewed packages and their build backends to run.
   --project           Sync only this project's declarations.
   --global            Sync only global declarations.
-  --refresh           Recheck approved releases for unpinned declarations.
+  --refresh           Recheck the configured sources.
   --prune             Unlink packages that sync owns when they are not in configuration. Keep the local source.
   --dry-run           List old entries in known projects and show package actions without fetching or preparing packages.
 
-@@ extension versions
+@@ plugin update
 USAGE
-  vis-agent extension versions SOURCE [--subdirectory PATH] [--project]
+  vis-agent plugin update SOURCE --trust [--panel] [--allow-http] [--subdirectory PATH] [--revision SHA | --sha256 DIGEST] [--project | --global]
 
 DESCRIPTION
-  List approved versions and check whether an installed extension has an update.
+  Replace an installed plugin from a reviewed source. Unattended native installs require --sha256.
 
 ARGUMENTS
-  <source>        Catalog identifier owner/repository[/folder] or HTTPS repository URL.
+  <source>        Local .visplugin or direct HTTPS panel URL, directory, GitHub owner/repository[/folder] with --revision, HTTPS archive or native release link.
 
 FLAGS
-  --subdirectory SUBDIRECTORY  Project folder; omitted uses the sole installed project or repository root.
-  --project                    Check the project installation.
+  --panel                      Select gateway panels. Use for ambiguous panel URLs such as .json.
+  --trust                      Trust this package after reviewing its source.
+  --allow-http                 Allow HTTP for a native release link. Use only on trusted local networks.
+  --subdirectory SUBDIRECTORY  Project folder when the source names the repository only; defaults to its root.
+  --revision REVISION          Reviewed full Git commit SHA for a GitHub install.
+  --sha256 SHA256              Expected lowercase SHA-256 digest of the panel file or selected archive.
+  --project                    Install for this project only.
+  --global                     Install for all projects (the default).
 
-@@ extension update
+@@ plugin bash
 USAGE
-  vis-agent extension update SOURCE --trust [--subdirectory PATH] [--version VERSION] [--sha256 DIGEST] [--project]
-
-DESCRIPTION
-  Select the newest approved extension release, or the one --version names. A native update reviews its host programs again. Never updates automatically.
-
-ARGUMENTS
-  <source>        Catalog identifier owner/repository[/folder] or HTTPS URL of an installation.
-
-FLAGS
-  --subdirectory SUBDIRECTORY  Project folder; required when several extensions from this repository are installed.
-  --trust                      Allow the reviewed source and build backend to run with your permissions.
-  --version VERSION            Select an approved release explicitly.
-  --sha256 SHA256              Expected SHA-256 digest of the native archive; unattended native updates need it.
-  --project                    Change the project installation only.
-
-@@ extension bash
-USAGE
-  vis-agent extension bash attach <id>
+  vis-agent plugin bash attach <id>
 
 DESCRIPTION
   Attach a real terminal to a live bash process (bash op "background").
@@ -838,11 +802,11 @@ DESCRIPTION
 SUBCOMMANDS
   attach          Join a bash process's PTY in your terminal; Ctrl-] detaches (child keeps running).
 
-Run "vis-agent extension bash <subcommand> --help" for more details.
+Run "vis-agent plugin bash <subcommand> --help" for more details.
 
-@@ extension bash attach
+@@ plugin bash attach
 USAGE
-  vis-agent extension bash attach <id> [--socket PATH]
+  vis-agent plugin bash attach <id> [--socket PATH]
 
 DESCRIPTION
   Join a bash process's PTY in your terminal; Ctrl-] detaches (child keeps running).
@@ -854,8 +818,8 @@ FLAGS
   --socket SOCKET     Attach to this socket path.
 
 EXAMPLES
-  $ vis-agent extension bash attach slack-auth
-  $ vis-agent extension bash attach dev-server
+  $ vis-agent plugin bash attach slack-auth
+  $ vis-agent plugin bash attach dev-server
 
 @@ gateway
 USAGE

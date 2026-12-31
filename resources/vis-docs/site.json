@@ -14,10 +14,10 @@
           "title": "Quickstart"
         },
         {
-          "blurb": "Install an extension for one project or for all your projects, reload edits, or package the extension to share it.",
-          "page": "extension-packages",
-          "title": "Installing and sharing extensions",
-          "label": "Extensions"
+          "blurb": "Install a panel from a file, pin a GitHub plugin to a reviewed commit, or share a package with your team.",
+          "page": "plugin-packages",
+          "title": "Installing and sharing plugins",
+          "label": "Plugins"
         }
       ],
       "section": "Getting Started"
@@ -144,18 +144,18 @@
             },
             {
               "blurb": "Choose useful operations, explain their inputs and results, and test both the Python code and the Vis integration.",
-              "page": "extension-design",
-              "title": "Extension design"
+              "page": "plugin-design",
+              "title": "Plugin design"
             },
             {
               "blurb": "Connect an existing uv project to Vis, and keep its implementation editable in your checkout.",
-              "page": "extension-development",
+              "page": "plugin-development",
               "title": "Using an existing Python project"
             },
             {
               "blurb": "Connect an LLM service to Vis with custom sign-in, model discovery, and credential management.",
-              "page": "provider-extensions",
-              "title": "Provider extensions"
+              "page": "provider-plugins",
+              "title": "Provider plugins"
             },
             {
               "blurb": "Build a form that asks for a choice, a credential, or a confirmation, and handle the answer.",
@@ -163,14 +163,14 @@
               "title": "Forms and user input"
             },
             {
-              "blurb": "Show progress and controls while an extension watches a build or other ongoing work.",
+              "blurb": "Show progress and controls while a plugin watches a build or other ongoing work.",
               "page": "live-views",
               "title": "Live views"
             },
             {
-              "blurb": "Find why your extension does not load, why a tool is missing, or why old code still runs after an edit.",
-              "page": "extension-troubleshooting",
-              "title": "Extension troubleshooting"
+              "blurb": "Find why your plugin does not load, why a tool is missing, or why old code still runs after an edit.",
+              "page": "plugin-troubleshooting",
+              "title": "Plugin troubleshooting"
             },
             {
               "blurb": "Install the SDK, run a private agent in your project, connect to a gateway, and handle its errors.",
@@ -198,9 +198,9 @@
               "title": "Keyboard shortcuts"
             },
             {
-              "blurb": "Look up Python declarations, callbacks, tool contracts, and host operations for Vis extensions.",
-              "page": "extension-api",
-              "title": "Extension API"
+              "blurb": "Look up Python declarations, callbacks, tool contracts, and host operations for Vis plugins.",
+              "page": "plugin-api",
+              "title": "Plugin API"
             },
             {
               "blurb": "Look up each component that forms and live views use: text, state, data, inputs, buttons, and groups.",
@@ -303,10 +303,6 @@
     }
   ],
   "site": {
-    "extension-center": {
-      "section": "Getting Started",
-      "title": "Extension Center"
-    },
     "repo": "https://github.com/Blockether/vis",
     "title": "Vis",
     "quickstart-links": {

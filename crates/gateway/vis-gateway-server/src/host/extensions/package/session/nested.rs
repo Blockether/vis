@@ -45,14 +45,14 @@ pub(super) async fn invoke(
         return Err(ApiError::new(
             409,
             "extension-call-depth",
-            "The runtime extension call depth limit was reached.",
+            "The runtime plugin call depth limit was reached.",
         ));
     }
     let input = arguments(&export.declaration.parameters, args).ok_or_else(|| {
         ApiError::new(
             400,
             "invalid-extension-arguments",
-            "Invalid extension tool arguments.",
+            "Invalid plugin tool arguments.",
         )
     })?;
     let call = crate::server::NativeRandom
@@ -62,7 +62,7 @@ pub(super) async fn invoke(
             ApiError::new(
                 503,
                 "extension-tool-unavailable",
-                "The extension tool is not available.",
+                "The plugin tool is not available.",
             )
         })?;
     let _provider = scope

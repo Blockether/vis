@@ -7,13 +7,13 @@ import weakref
 from urllib.parse import unquote, urlsplit
 
 import pytest
-from blockether.vis import Agent, Client, Extension, contracts, errors
+from blockether.vis import Agent, Client, Plugin, contracts, errors
 from blockether.vis.activity import Activity
 from test_client import compatible, endpoint
 
 
 def declaration(fn, name="application"):
-    ext = Extension(name, description="Application-owned callbacks.", alias=name)
+    ext = Plugin(name, description="Application-owned callbacks.", alias=name)
     ext.tool(fn, activity=Activity(label="Read state", show_start=False))
     return ext
 
@@ -91,7 +91,7 @@ def gateway(request):
             return 201, {"id": sid}
         sid = parts[3]
         suffix = parts[4:]
-        if suffix == ["client-extensions"]:
+        if suffix == ["client-plugins"]:
             if method == "PUT":
                 if state["busy"]:
                     state["busy"] -= 1
@@ -194,7 +194,7 @@ def test_owner_wait_request_and_body_counts(gateway, requests, answer_bytes):
         seen.append((value, threading.get_ident()))
         return value.upper()
 
-    with Agent("/work", client=client, extensions=[declaration(remember)]) as agent:
+    with Agent("/work", client=client, plugins=[declaration(remember)]) as agent:
         assert agent.run("Remember Ada")["status"] == "completed"
         assert seen == [("Ada", owner)]
         assert state["turn_reads"] == (0 if state["owner_wait"] else 50)
@@ -212,7 +212,7 @@ def test_session_read_still_services_callbacks_with_an_unrelated_wait_query(gate
         seen.append(value)
         return value
 
-    with Agent("/work", client=client, extensions=[declaration(remember)]) as agent:
+    with Agent("/work", client=client, plugins=[declaration(remember)]) as agent:
         sid = agent.session.id
         queue(state, sid)
         assert client.routes.get_session(sid, query={"owner_wait_ms": 0})["id"] == sid
@@ -258,7 +258,7 @@ def test_async_owner_wait_services_callbacks_after_a_timeout(gateway):
         before = len(calls)
         async with aio.Client.gateway(state["url"]) as client:
             async with aio.Agent(
-                "/work", client=client, extensions=[declaration(remember)]
+                "/work", client=client, plugins=[declaration(remember)]
             ) as agent:
                 assert (await agent.run("Remember Ada"))["status"] == "completed"
                 assert seen == [("Ada", owner)]
@@ -282,7 +282,7 @@ def test_constructor_extensions_pump_on_calling_thread_and_use_lease(gateway, pu
         seen.append((value, threading.get_ident()))
         return value.upper()
 
-    with Agent("/work", client=client, extensions=[declaration(remember)]) as agent:
+    with Agent("/work", client=client, plugins=[declaration(remember)]) as agent:
         sid = agent.session.id
         contracts.validate(
             "gateway",
@@ -339,7 +339,7 @@ def test_callback_receipt_encodes_once_and_requests_resolve_once(gateway, monkey
         """Return the input unchanged."""
         return value
 
-    with Agent("/work", client=client, extensions=[declaration(remember)]) as agent:
+    with Agent("/work", client=client, plugins=[declaration(remember)]) as agent:
         sid = agent.session.id
         queue(state, sid)
         before, resolved = len(calls), counts["resolves"]
@@ -357,7 +357,7 @@ def test_callback_result_limit_counts_utf8_bytes_not_escaped_text(gateway):
         """Return a result with multibyte text."""
         return text
 
-    with Agent("/work", client=client, extensions=[declaration(remember)]) as agent:
+    with Agent("/work", client=client, plugins=[declaration(remember)]) as agent:
         sid = agent.session.id
         queue(state, sid)
         agent.send("Remember Ada").wait(timeout=30)
@@ -381,7 +381,7 @@ def test_callback_result_posts_the_same_bytes_checked_at_the_limit(gateway, extr
         """Return a numeric callback result at the wire limit."""
         return result
 
-    with Agent("/work", client=client, extensions=[declaration(remember)]) as agent:
+    with Agent("/work", client=client, plugins=[declaration(remember)]) as agent:
         sid = agent.session.id
         queue(state, sid)
         agent.send("Remember Ada").wait(timeout=30)
@@ -425,7 +425,7 @@ def test_register_extensions_at_construction_and_update_the_live_manifest(
     agent = Agent(
         "/work",
         client=client,
-        extensions=[declaration(remember), declaration(another, "another")],
+        plugins=[declaration(remember), declaration(another, "another")],
     )
     try:
         if inside_context:
@@ -433,12 +433,10 @@ def test_register_extensions_at_construction_and_update_the_live_manifest(
         sid = agent.session.id
         manifest = state["manifests"][sid]
         assert [item["name"] for item in manifest] == ["application", "another"]
-        client.routes.put_session_client_extensions(
-            sid, body={"extensions": manifest[:1]}
-        )
+        client.routes.put_session_client_plugins(sid, body={"extensions": manifest[:1]})
         agent.send("Start")
         # #488: an idle session accepts an updated manifest after its first request.
-        client.routes.put_session_client_extensions(sid, body={"extensions": manifest})
+        client.routes.put_session_client_plugins(sid, body={"extensions": manifest})
         assert [item["name"] for item in state["manifests"][sid]] == [
             "application",
             "another",
@@ -477,8 +475,8 @@ def test_shared_layer_agents_isolate_callbacks_and_close_releases_references(gat
 
     first_extension, first_ref = make_extension("first")
     second_extension, _ = make_extension("second")
-    first = Agent("/work", client=client, extensions=[first_extension])
-    second = Agent("/work", client=client, extensions=[second_extension])
+    first = Agent("/work", client=client, plugins=[first_extension])
+    second = Agent("/work", client=client, plugins=[second_extension])
     del first_extension, second_extension
     try:
         first_sid, second_sid = first.session.id, second.session.id
@@ -509,8 +507,8 @@ def test_invalid_constructor_extension_does_not_connect():
     ):
         client = Client.gateway(url)
         try:
-            with pytest.raises(TypeError, match="Extension"):
-                Agent("/work", client=client, extensions=[object()])
+            with pytest.raises(TypeError, match="Plugin"):
+                Agent("/work", client=client, plugins=[object()])
             assert calls == []
         finally:
             client.close()
@@ -523,12 +521,12 @@ def test_failed_manifest_update_preserves_registered_callback(gateway):
         """Return the original registered value."""
         return value
 
-    with Agent("/work", client=client, extensions=[declaration(remember)]) as agent:
+    with Agent("/work", client=client, plugins=[declaration(remember)]) as agent:
         sid = agent.session.id
         original = state["manifests"][sid]
         state["reject"] = True
         with pytest.raises(errors.GatewayError, match="collision"):
-            client.routes.put_session_client_extensions(sid, body={"extensions": []})
+            client.routes.put_session_client_plugins(sid, body={"extensions": []})
         assert state["manifests"][sid] == original
         queue(state, sid)
         agent.session.read()

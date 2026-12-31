@@ -13,7 +13,7 @@ use std::os::unix::fs::PermissionsExt;
 const PROBE: &str = r#"import time
 from blockether import vis
 from blockether.vis import hooks, state
-ext = vis.Extension("NAME", description="Log each hook call.", prompt="Use NAME_who to check the version.")
+ext = vis.Plugin("NAME", description="Log each hook call.", prompt="Use NAME_who to check the version.")
 def log(when, event):
     last = event["args"][0].strip().splitlines()[-1]
     state.set(f"{time.time_ns():020d} {when}", f"NAME VERSION {when} {last}")
@@ -372,7 +372,7 @@ async fn a_loose_project_automation_runs_only_in_its_scope() {
         fs::write(
             &file,
             r#"from blockether import vis
-ext = vis.Extension("clock", description="Run on time.", permissions={
+ext = vis.Plugin("clock", description="Run on time.", permissions={
     "files": [{"path": "${root}/target", "mode": "read", "reason": "Measure build output."}]
 })
 @ext.automation(key="tick", triggers=[{"kind":"every", "seconds":1800}], session="temporary")
@@ -449,7 +449,7 @@ async fn a_loose_file_registers_its_automation() {
         let file = rig.host.home.join("extensions/clock.py");
         fs::create_dir_all(file.parent().unwrap()).unwrap();
         let text = |trigger: &str| {
-            format!("from blockether import vis\next = vis.Extension(\"clock\", description=\"Run on time.\")\n@ext.automation(key=\"tick\", triggers=[{trigger}])\ndef tick(event):\n    \"\"\"Do one tick.\"\"\"\n")
+            format!("from blockether import vis\next = vis.Plugin(\"clock\", description=\"Run on time.\")\n@ext.automation(key=\"tick\", triggers=[{trigger}])\ndef tick(event):\n    \"\"\"Do one tick.\"\"\"\n")
         };
         let known = || {
             let rows = rig.host.automation_runtimes.lock();
@@ -568,7 +568,7 @@ async fn a_failed_load_does_not_run_old_tools() {
     run(Box::pin(async {
         // A before hook refuses the whole block instead of stopping stale tools.
         let rig = Rig::with_disabled(&["vis-lang-python"]).await;
-        let text = "from blockether import vis\next = vis.Extension(\"guard\", description=\"Give a version.\", prompt=\"Use old_tool to check the version.\")\nasync def old_tool() -> str:\n    \"\"\"Give the version.\"\"\"\n    return \"old code\"\next.expose(old_tool, name=\"old_tool\")\n";
+        let text = "from blockether import vis\next = vis.Plugin(\"guard\", description=\"Give a version.\", prompt=\"Use old_tool to check the version.\")\nasync def old_tool() -> str:\n    \"\"\"Give the version.\"\"\"\n    return \"old code\"\next.expose(old_tool, name=\"old_tool\")\n";
         fs::write(rig.file("guard"), text).unwrap();
         rig.reload().await;
         let call = "print(await old_tool())";
@@ -760,8 +760,8 @@ impl Rig {
     }
 }
 
-const SEALED: &str = r#"from blockether.vis import Extension, hooks
-ext = Extension()
+const SEALED: &str = r#"from blockether.vis import Plugin, hooks
+ext = Plugin()
 @ext.hook(when="before", op="py3")
 def stop(event):
     if "seal-me" in event["args"][0]:

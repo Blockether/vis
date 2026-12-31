@@ -6,10 +6,10 @@ I started Vis so an agent could use my tools, follow my team's process, and show
 
 I can describe which tests to run in a skill or write a Python
 function that selects and runs them. I can test and reuse the function. A hook can run it after
-every edit. The [code-check hook](extension-design.md#check-code-complexity-after-edits) reports
+every edit. The [code-check hook](plugin-design.md#check-code-complexity-after-edits) reports
 Python nesting without blocking the edit.
 
-Vis ships without Gerrit or Jenkins integrations. Add them as [extensions](extending.md) and
+Vis ships without Gerrit or Jenkins integrations. Add them as [plugins](extending.md) and
 keep the context and judgment in `AGENTS.md` and skills. You choose the checks and review the result.
 
 ## Python connects the steps
@@ -23,15 +23,15 @@ the model about its session root and permissions, keeps relevant evidence, and s
 work. It saves the full [history](context-management.md).
 
 If your tools cover the work, turn off Bash. Model code runs in a [sandbox](python-sandbox.md).
-Installed extensions run as trusted Python with host access. Install only ones you trust.
+Installed plugins run as trusted Python with host access. Install only ones you trust.
 
 ## Activities show how the agent reached a result
 
 I needed to see the tests, failures, and evidence without reading raw output. An **Activity**
 shows passing and failing test counts or a file diff. Open it for details.
 
-Extensions return structured data to the agent and choose your view.
-[The CI example](extension-design.md#show-a-ci-report-without-hiding-failures) shows failures,
+Plugins return structured data to the agent and choose your view.
+[The CI example](plugin-design.md#show-a-ci-report-without-hiding-failures) shows failures,
 empty results, and errors.
 
 ## One gateway serves the terminal, the desktop, and the phone

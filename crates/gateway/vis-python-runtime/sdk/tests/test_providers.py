@@ -5,7 +5,7 @@ from dataclasses import FrozenInstanceError, fields, is_dataclass
 from typing import get_args
 
 import pytest
-from blockether.vis import Extension, _contracts, aio
+from blockether.vis import Plugin, _contracts, aio
 from blockether.vis import providers as vis
 from blockether.vis.providers import _Provider as Provider
 
@@ -189,7 +189,7 @@ def test_typed_callback_results_cross_only_at_registration_boundary():
         invoked.append("token")
         return vis.ProviderCredential("fixture", api_url="http://127.0.0.1/v1")
 
-    ext = Extension("provider-example", description="Provider")
+    ext = Plugin("provider-example", description="Provider")
     ext.provider(
         "example",
         "Example",

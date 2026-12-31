@@ -4,7 +4,7 @@
 
 ## Before you start
 
-Bind a session with an available Companion client. Call from an extension tool or gateway script.
+Bind a session with an available Companion client. Call from a plugin tool or gateway script.
 For local tests, bind `testing.LocalBackend` and set `answer_with` first.
 
 ## Ask and handle cancellation
@@ -59,7 +59,7 @@ and name unknown keys.
 | Situation | What Vis does |
 |---|---|
 | No client can show the form | Logs an error and returns `undeliverable` at once. |
-| Extension automation | Returns `undeliverable` at once. |
+| Plugin automation | Returns `undeliverable` at once. |
 | Subagent asks | Names it in the leader's form and returns the answer to the subagent's call. |
 
 ## Fields

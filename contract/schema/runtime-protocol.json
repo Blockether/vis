@@ -95,9 +95,9 @@
       "type": "object",
       "additionalProperties": false,
       "properties": {
-        "bytes": {"$ref": "config.json#/$defs/extensionArtifactLimits/properties/max_bytes"},
-        "entries": {"$ref": "config.json#/$defs/extensionArtifactLimits/properties/max_entries"},
-        "largest_file_bytes": {"$ref": "config.json#/$defs/extensionArtifactLimits/properties/max_bytes"},
+        "bytes": {"$ref": "config.json#/$defs/pluginArtifactLimits/properties/max_bytes"},
+        "entries": {"$ref": "config.json#/$defs/pluginArtifactLimits/properties/max_entries"},
+        "largest_file_bytes": {"$ref": "config.json#/$defs/pluginArtifactLimits/properties/max_bytes"},
         "dropped_files": {"$ref": "#/$defs/dropped_files"}
       },
       "required": ["bytes", "entries", "largest_file_bytes", "dropped_files"]

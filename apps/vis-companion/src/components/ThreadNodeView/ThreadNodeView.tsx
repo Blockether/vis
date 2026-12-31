@@ -10,7 +10,7 @@ import { type AppNodeActions } from '@/lib/ui/app-node-actions';
 
 function authorWord(message: ViewMessage): string {
   if (message.author.name) return message.author.name;
-  return { human: 'Human', agent: 'Agent', extension: 'Extension' }[message.author.kind];
+  return { human: 'Human', agent: 'Agent', extension: 'Plugin' }[message.author.kind];
 }
 
 interface MessagesProps {

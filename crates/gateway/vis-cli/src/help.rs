@@ -59,7 +59,7 @@ impl Help {
         }
     }
 
-    /// Commands of the host, then the commands that extensions contribute, as in Vis.
+    /// Commands of the host, then the commands that plugins contribute, as in Vis.
     fn split_children(&mut self, path: &[&str]) {
         let width = width(children(path).filter_map(|s| s.path.last().copied()), 16);
         let contributed = |s: &Spec| specs::CONTRIBUTED.contains(&s.path);
@@ -73,7 +73,7 @@ impl Help {
             );
         }
         self.out.push('\n');
-        self.section("EXTENSION COMMANDS");
+        self.section("PLUGIN COMMANDS");
         for s in children(path).filter(|s| contributed(s)) {
             self.row(
                 s.path.last().copied().unwrap_or_default(),

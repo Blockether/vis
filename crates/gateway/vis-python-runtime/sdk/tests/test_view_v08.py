@@ -182,7 +182,7 @@ def test_reload_hook_is_refused_in_a_script(connect):
     with (
         connect(Client) as client,
         client.bind(session="one"),
-        pytest.raises(TypeError, match="on_reload is only for an extension"),
+        pytest.raises(TypeError, match="on_reload is only for a plugin"),
     ):
         View.attach(ui.app("Jobs", _table()), on_reload=lambda app: None)
 

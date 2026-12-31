@@ -829,7 +829,7 @@ fn sdk_shell_start_reports_the_current_snapshot() {
     // A running process has more text later, so its state has no text.
     assert!(live.get("stdout").is_none() && live.get("stderr").is_none());
     assert_eq!(live["duration_ms"], 20);
-    assert_eq!(live["attach"], "vis-agent extension bash attach live");
+    assert_eq!(live["attach"], "vis-agent plugin bash attach live");
 
     clock.0.store(1500, Ordering::SeqCst);
     let done = json!(tools.sdk_shell(&owner, start("done"), []).unwrap());

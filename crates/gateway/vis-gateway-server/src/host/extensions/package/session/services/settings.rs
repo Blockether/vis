@@ -46,9 +46,9 @@ pub(in super::super) fn declarations(
             let mut spec = spec.inspect_err(|error| leave_out(error)).ok()?;
             if (project || external) && spec.is_secret {
                 leave_out(&if project {
-                    "a project extension cannot have a secret"
+                    "a project plugin cannot have a secret"
                 } else {
-                    "an extension cannot keep a secret itself"
+                    "a plugin cannot keep a secret itself"
                 });
                 return None;
             }

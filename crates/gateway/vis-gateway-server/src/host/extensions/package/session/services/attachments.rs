@@ -133,7 +133,7 @@ impl FileGate for GrantGate {
         {
             Ok(())
         } else {
-            Err("The extension has no filesystem grant for this path.".into())
+            Err("The plugin has no filesystem grant for this path.".into())
         }
     }
 }

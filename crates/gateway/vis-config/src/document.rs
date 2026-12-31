@@ -19,7 +19,7 @@ vis_contract::vocabulary! {
         DenyExec => "deny_exec",
         Enabled => "enabled",
         Environment => "environment",
-        Extensions => "extensions",
+        Plugins => "plugins",
         FallbackModel => "fallback_model",
         FallbackProvider => "fallback_provider",
         Filesystem => "filesystem",

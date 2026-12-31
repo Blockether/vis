@@ -1,4 +1,4 @@
-"""Run an agent in one session, with optional script-owned extensions."""
+"""Run an agent in one session, with optional script-owned plugins."""
 
 from __future__ import annotations
 
@@ -30,7 +30,7 @@ from blockether.vis._backend._transport import (
 )
 from blockether.vis._binding import Binding
 from blockether.vis._client import AsyncClient, Client
-from blockether.vis._declare import Extension
+from blockether.vis._declare import Plugin
 from blockether.vis._ops import mirror_class
 from blockether.vis._wire import JSONValue, _LazyModule
 
@@ -335,13 +335,13 @@ class _Agent(Generic[_Client, _Session]):
         self,
         project: str | PathLike[str],
         client: _Client | None,
-        extensions: Iterable[Extension],
+        plugins: Iterable[Plugin],
         provider: str | None,
         model: str | None,
     ) -> None:
         if client is not None and not isinstance(client, self._client_class):
             raise TypeError(f"client must be a {self._client_class.__name__}")
-        self._extensions = ClientExtensions(extensions)
+        self._extensions = ClientExtensions(plugins)
         self._owns_client = client is None
         self.client = client if client is not None else self._client_class.local()
         options = self.client._backend.session_options(project)
@@ -388,11 +388,11 @@ class Agent(_Agent[Client, Session]):
         project: str | PathLike[str] = ".",
         *,
         client: Client | None = None,
-        extensions: Iterable[Extension] = (),
+        plugins: Iterable[Plugin] = (),
         provider: str | None = None,
         model: str | None = None,
     ) -> None:
-        self._prepare(project, client, extensions, provider, model)
+        self._prepare(project, client, plugins, provider, model)
 
     @property
     def session(self) -> Session:
@@ -488,7 +488,7 @@ class Agent(_Agent[Client, Session]):
         )
 
     def close(self) -> None:
-        """Detach the extensions and close only an owned client."""
+        """Detach the plugins and close only an owned client."""
         if self._closed:
             return
         self._closed = True
@@ -498,7 +498,7 @@ class Agent(_Agent[Client, Session]):
                 and self._extensions.manifest
                 and not self.client._backend._closed
             ):
-                self.client.routes.delete_session_client_extensions(self._session.id)
+                self.client.routes.delete_session_client_plugins(self._session.id)
         finally:
             try:
                 for stream in tuple(getattr(self._session, "_event_streams", ())):
@@ -526,11 +526,11 @@ class AsyncAgent(_Agent[AsyncClient, aio.Session]):
         project: str | PathLike[str] = ".",
         *,
         client: AsyncClient | None = None,
-        extensions: Iterable[Extension] = (),
+        plugins: Iterable[Plugin] = (),
         provider: str | None = None,
         model: str | None = None,
     ) -> None:
-        self._prepare(project, client, extensions, provider, model)
+        self._prepare(project, client, plugins, provider, model)
         self._session_lock = asyncio.Lock()
 
     @property
@@ -636,7 +636,7 @@ class AsyncAgent(_Agent[AsyncClient, aio.Session]):
         )
 
     async def close(self) -> None:
-        """Detach the extensions and close only an owned client."""
+        """Detach the plugins and close only an owned client."""
         async with self._session_lock:
             await self._close()
 
@@ -650,9 +650,7 @@ class AsyncAgent(_Agent[AsyncClient, aio.Session]):
                 and self._extensions.manifest
                 and not self.client._backend._closed
             ):
-                await self.client.routes.delete_session_client_extensions(
-                    self._session.id
-                )
+                await self.client.routes.delete_session_client_plugins(self._session.id)
         finally:
             try:
                 streams = cast(

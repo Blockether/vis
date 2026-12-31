@@ -7,7 +7,7 @@ from dataclasses import dataclass
 from typing import Annotated
 
 import pytest
-from blockether.vis import Extension
+from blockether.vis import Plugin
 from blockether.vis._extension_bindings import PackageBindings, current
 from blockether.vis._records import encode
 from blockether.vis._symbols import _app_hook_ref
@@ -40,7 +40,7 @@ def tool(id="echo", **rows):
 
 
 def test_bind_reply_keeps_grants_out_of_the_declaration_and_sends_no_prompt(tmp_path):
-    extension = Extension(declaration=descriptor(prompt="Common text."))
+    extension = Plugin(declaration=descriptor(prompt="Common text."))
     extension.grant(tmp_path, reason="Read the toolchain.")
     declaration = extension.to_declaration()
     reply = extension._bind_reply()
@@ -58,7 +58,7 @@ def test_bind_reply_keeps_grants_out_of_the_declaration_and_sends_no_prompt(tmp_
 
 
 def test_bind_reply_lists_only_implemented_callbacks():
-    extension = Extension(
+    extension = Plugin(
         declaration=descriptor(
             implementations={"python": "extension.py", "other": "entry#example"},
             tools=[tool()],
@@ -94,7 +94,7 @@ def test_catalog_reads_the_frozen_json_without_running_code():
             )
         ]
     )
-    ext = Extension(declaration=data)
+    ext = Plugin(declaration=data)
     data["tools"][0]["doc"] = "Changed after construction."
 
     @ext.tool
@@ -127,7 +127,7 @@ def test_catalog_projects_a_shared_result_schema_to_a_record():
             }
         },
     )
-    ext = Extension(declaration=data)
+    ext = Plugin(declaration=data)
 
     @ext.tool
     def echo():
@@ -149,7 +149,7 @@ def test_catalog_projects_a_shared_result_schema_to_a_record():
     ],
 )
 def test_binding_parity(message, functions):
-    ext = Extension(declaration=descriptor(tools=[tool()]))
+    ext = Plugin(declaration=descriptor(tools=[tool()]))
     with pytest.raises(ValueError, match=message):
         for fn in functions:
             ext.tool(name="other" if "Unknown" in message else "echo")(fn)
@@ -181,7 +181,7 @@ def test_signature_parity(fn, diagnostic):
             )
         ]
     )
-    ext = Extension(declaration=data)
+    ext = Plugin(declaration=data)
     with pytest.raises(TypeError, match=f"echo.*{diagnostic}"):
         ext.tool(name="echo")(fn)
 
@@ -203,7 +203,7 @@ def test_parameter_requiredness_sets_the_calling_rule():
             )
         ]
     )
-    ext = Extension(declaration=data)
+    ext = Plugin(declaration=data)
 
     @ext.tool
     def echo(text, prefix, *, end="!"):
@@ -236,7 +236,7 @@ def test_object_ingress_binds_group_calls_by_canonical_name():
     )
     token = current.set(package)
     try:
-        ext = Extension()
+        ext = Plugin()
     finally:
         current.reset(token)
 
@@ -263,7 +263,7 @@ def test_object_ingress_binds_group_calls_by_canonical_name():
 
 
 def test_declaration_projects_keyword_only_parameters():
-    ext = Extension("legacy", description="Keep named parameters.")
+    ext = Plugin("legacy", description="Keep named parameters.")
 
     @ext.tool
     def echo(text: str, *, prefix: str, end: str = "!") -> str:
@@ -290,7 +290,7 @@ def test_aliases_map_to_the_canonical_parameter_without_changing_help():
             )
         ]
     )
-    ext = Extension(declaration=data)
+    ext = Plugin(declaration=data)
 
     @ext.tool
     def echo(text):
@@ -314,7 +314,7 @@ def test_aliases_map_to_the_canonical_parameter_without_changing_help():
 
 
 def test_signature_rejects_an_explicit_alias_even_if_the_parameter_count_differs():
-    ext = Extension(
+    ext = Plugin(
         declaration=descriptor(
             tools=[
                 tool(
@@ -354,7 +354,7 @@ def test_signature_rejects_an_explicit_alias_even_if_the_parameter_count_differs
     ],
 )
 def test_defaults_compare_json_values(kind, declared, implementation, matches):
-    ext = Extension(
+    ext = Plugin(
         declaration=descriptor(
             tools=[
                 tool(
@@ -396,7 +396,7 @@ def test_groups_resolve_only_declared_methods_and_keep_descriptors():
             }
         ]
     )
-    ext = Extension(declaration=data)
+    ext = Plugin(declaration=data)
 
     class Base:
         @ext.method
@@ -431,7 +431,7 @@ def test_activity_and_sequence_record_keep_their_python_implementation():
     data = descriptor(
         tools=[tool(activity={"presenter": "generic", "show_start": False})]
     )
-    ext = Extension(declaration=data)
+    ext = Plugin(declaration=data)
     phases = []
 
     @dataclass(frozen=True)
@@ -509,7 +509,7 @@ def test_callback_slots_and_app_names_do_not_change_on_reload():
         package = PackageBindings(data)
         token = current.set(package)
         try:
-            ext = Extension()
+            ext = Plugin()
 
             def callback(*args):
                 return value
@@ -562,7 +562,7 @@ def guarded(name, globals=None, locals=None, fromlist=(), level=0):
         raise ImportError(f"{owner} loads {name}")
     return load(name, globals, locals, fromlist, level)
 builtins.__import__ = guarded
-from blockether.vis import Extension, _binding, _extension_bindings, activity, errors
+from blockether.vis import Plugin, _binding, _extension_bindings, activity, errors
 from blockether.vis import _declare, _extension_contract, fs, hitl, tools
 from blockether.vis import _activity_runtime, _attachments, _extension_refs, _host_protocol
 from blockether.vis import _local_shell, _models, _ui_runtime, _ui_types

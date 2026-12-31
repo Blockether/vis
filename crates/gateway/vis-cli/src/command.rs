@@ -36,7 +36,7 @@ pub enum LocalCommand {
     ShellAttach,
     Sessions(Sessions),
     Projects(Projects),
-    Extension(Extension),
+    Plugin(Plugin),
     Runtime(Runtime),
 }
 
@@ -132,12 +132,11 @@ pub enum Projects {
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum Extension {
+pub enum Plugin {
     List,
     Install,
     Remove,
     Sync,
-    Versions,
     Update,
 }
 

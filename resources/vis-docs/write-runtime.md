@@ -3,7 +3,7 @@
 A session runtime is a small language peer in a confined process. It runs code, holds live
 language state, renders values, binds tool names, and handles local interrupts. The gateway
 starts and supervises the peer from `vis-runtime.json`. It owns tasks, shell, park credit,
-and durable checkpoints. A package can also provide extension tools.
+and durable checkpoints. A package can also provide plugin tools.
 
 ## Install a runtime package
 
@@ -92,7 +92,7 @@ look it up on `PATH`.
 | `session.tool` | Model tool `name`, `source_parameter`, and inline `description` |
 | `session.state` | The peer needs a state codec. Set `format_id` and `format_version`; the peer confirms them at startup. |
 | `session.prompts` | Inline `core` and `capabilities` in the session prompt. Vis adds common rules, so list runtime rules only. |
-| `session.presentation.guides.project` | Set `separator` for project and grouped extension names. Use `{name}` in `example` for the status call. Put shared instructions in `usage`. |
+| `session.presentation.guides.project` | Set `separator` for project and grouped plugin names. Use `{name}` in `example` for the status call. Put shared instructions in `usage`. |
 | `session.presentation.guides.mcp` | Explain how to discover and call MCP tools in the session language. |
 
 Write the description and prompts in `vis-runtime.json`. Each needs at least one non-whitespace
@@ -205,11 +205,11 @@ Keep secrets out of the descriptor.
 
 ## Current limits
 
-The extension installer rejects new runtime IDs for the `extension` role.
+The plugin installer rejects new runtime IDs for the `extension` role.
 
 ## Find runtime manuals
 
-The gateway's **Runtime manuals** shows setup, extension, and diagnostic pages for each installed
+The gateway's **Runtime manuals** shows setup, plugin, and diagnostic pages for each installed
 runtime's newest verified release. Sessions can use older releases. Search with `apropos` and open
 `runtime.<id>.<slug>` with `doc`.
 

@@ -295,7 +295,7 @@ async fn carries_opaque_sdk_fixture_data_unchanged() {
     let fixture = fixture(include_str!(
         "../../../../contract/fixtures/sdk-exchanges.json"
     ));
-    let body = &fixture["exchanges"]["GET /v1/apps/:view-id"][0]["response"]["body"]["json"];
+    let body = &fixture["exchanges"]["GET /v1/views/live/:view-id"][0]["response"]["body"]["json"];
     assert!(body["view"].is_object());
     with_worker(
         Extension::new().tool(opaque_reply),

@@ -1,6 +1,6 @@
 # vis-agent
 
-Python SDK for Vis agent sessions and extensions.
+Python SDK for Vis agent sessions and plugins.
 
 ```sh
 pip install vis-agent
@@ -45,10 +45,10 @@ The first run with a new engine copy can take more than one minute. See
   agent, continue a conversation or connect to a shared gateway.
 - [Python API reference](https://vis.blockether.com/python-sdk-api/) — browse
   classes, methods, signatures and types generated from the SDK source.
-Extension workers require `async def` for tool handlers. This includes methods
-on objects registered with `Extension.expose`. The worker rejects sync tools at bind.
+Plugin workers require `async def` for tool handlers. This includes methods
+on objects registered with `Plugin.expose`. The worker rejects sync tools at bind.
 
-- [Extension guide](https://vis.blockether.com/extending.html) — add tools to Vis.
+- [Plugin guide](https://vis.blockether.com/extending.html) — add tools to Vis.
 - [Decision models](https://vis.blockether.com/decision-models.html) — run local D1 decisions with text,
   images or WAV audio through `client.routes.post_systemone`.
 - [Documentation](https://vis.blockether.com) — browse all guides and reference pages.

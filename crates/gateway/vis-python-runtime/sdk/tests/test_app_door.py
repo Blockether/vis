@@ -51,8 +51,8 @@ class Gateway:
         query = parse_qs(route.query)
         body = json.loads(raw) if raw else {}
         base = (
-            "/v1/apps"
-            if route.path.startswith("/v1/apps")
+            "/v1/views/live"
+            if route.path.startswith("/v1/views/live")
             else "/v1/sessions/s-1/views/live"
         )
         tail = route.path.removeprefix(base).split("/")[1:]
@@ -971,7 +971,7 @@ def test_invalid_shortcuts_reach_the_host(open_gateway):
 
 
 def test_attach_app_opens_a_global_app_over_the_global_door(open_gateway):
-    # Global apps: an SDK program opens an app of no session through POST /v1/apps.
+    # Global apps: an SDK program opens an app of no session through POST /v1/views/live.
     gateway = open_gateway()
     seen = []
     handle = gateway.attach(
@@ -987,11 +987,11 @@ def test_attach_app_opens_a_global_app_over_the_global_door(open_gateway):
         "review",
         False,
     )
-    assert gateway.requests[2][:2] == ("POST", "/v1/apps")
+    assert gateway.requests[2][:2] == ("POST", "/v1/views/live")
     gateway.engine.press_shortcut("r")
     assert wait_for(lambda: seen)
     assert all(
-        path.startswith("/v1/apps")
+        path.startswith("/v1/views/live")
         for _, path, _, _ in gateway.requests[2:]
         if not path.startswith("/v1/clients")
     )

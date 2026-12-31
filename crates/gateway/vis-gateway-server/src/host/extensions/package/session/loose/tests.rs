@@ -192,7 +192,7 @@ import errno
 from pathlib import Path
 from blockether import vis
 
-ext = vis.Extension({name:?}, description="Test a loose extension.", prompt="Use greet.")
+ext = vis.Plugin({name:?}, description="Test a loose extension.", prompt="Use greet.")
 base = Path(__file__).parent
 message = (base / "message.txt").read_text()
 try:
@@ -332,7 +332,7 @@ async fn pinned_discovery_binds_frozen_sources_and_safe_repository_contributions
 
 from pathlib import Path
 
-ext = vis.Extension({name:?}, description="Grouped test tools.", prompt="Use greet.", permissions={{
+ext = vis.Plugin({name:?}, description="Grouped test tools.", prompt="Use greet.", permissions={{
     "files": [{{"path": "${{root}}/helpers", "mode": "read", "reason": "Read the test message."}}]
 }})
 
@@ -432,7 +432,7 @@ fn native_declaration_rules_match_the_shared_contract_fixtures() {
     let error = validate("toy", "example.toy", value.clone()).unwrap_err();
     assert_eq!(
         error.to_string(),
-        "Entry 1 of \"automations\" does not follow the extension contract."
+        "Entry 1 of \"automations\" does not follow the plugin contract."
     );
     value["automations"] = json!([]);
     value["tools"] =
@@ -464,7 +464,7 @@ async fn pinned_discovery_honors_scope_globs_reload_and_manifest_precedence() {
     );
     let greet = |prefix| {
         format!(
-            "from __future__ import annotations\nfrom blockether import vis\next = vis.Extension('hello', description={prefix:?}, prompt='Use greet.')\nasync def greet() -> str:\n    \"\"\"Return the test message.\"\"\"\n    return {prefix:?}\next.expose(greet, name='greet')\n"
+            "from __future__ import annotations\nfrom blockether import vis\next = vis.Plugin('hello', description={prefix:?}, prompt='Use greet.')\nasync def greet() -> str:\n    \"\"\"Return the test message.\"\"\"\n    return {prefix:?}\next.expose(greet, name='greet')\n"
         )
     };
     source(&global, "global.py", greet("global"));
@@ -475,7 +475,7 @@ async fn pinned_discovery_honors_scope_globs_reload_and_manifest_precedence() {
     source(
         &root_dir,
         "vis.yaml",
-        "extensions:\n  packed:\n    source: 'glob/*'\n",
+        "plugins:\n  packed:\n    source: 'glob/*'\n",
     );
     let runtime = Arc::new(pinned_package(&staged));
     let (_, user) = crate::host::runtime::host_roots(&home).unwrap();
@@ -664,7 +664,7 @@ async fn prove_metadata() {
             "proof.py",
             r#"from blockether import vis
 from blockether.vis._binding import get
-ext = vis.Extension()
+ext = vis.Plugin()
 
 @ext.tool(name="proof")
 async def proof() -> str:

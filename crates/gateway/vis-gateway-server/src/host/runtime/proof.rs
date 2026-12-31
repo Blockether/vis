@@ -576,8 +576,8 @@ async fn restored_session_loads_providers_from_its_new_root() {
     fs::create_dir_all(plain.join(".vis/extensions")).unwrap();
     fs::write(
         plain.join(".vis/extensions/plain.py"),
-        r#"from blockether.vis import Extension
-ext = Extension("plain-proof", description="No provider.")
+        r#"from blockether.vis import Plugin
+ext = Plugin("plain-proof", description="No provider.")
 
 def hello() -> str:
     """Say hello."""
@@ -587,9 +587,9 @@ ext.expose(hello, name="hello")
 "#,
     )
     .unwrap();
-    fs::write(extensions.join("provider.py"), r#"from blockether.vis import Extension
+    fs::write(extensions.join("provider.py"), r#"from blockether.vis import Plugin
 from blockether.vis.providers import ProviderPreset
-ext = Extension("restore-proof", description="Restore proof.")
+ext = Plugin("restore-proof", description="Restore proof.")
 
 @ext.provider("restore-proof", "Restore proof", preset=ProviderPreset(default_models=["proof-model"]))
 def token():
@@ -1099,7 +1099,7 @@ async fn check_client_collisions() {
     fs::write(
         sources.join("greeting.py"),
         r#"from blockether import vis
-ext = vis.Extension("greeting", description="A loose greeting.", prompt="Use greet.")
+ext = vis.Plugin("greeting", description="A loose greeting.", prompt="Use greet.")
 async def greet() -> str:
     """Return a greeting."""
     return "hello"
@@ -1245,7 +1245,7 @@ pub(crate) fn disable_compiler_workers(home: &Path, extra: &[&str]) {
 
 const GUARD: &str = r#"from blockether import vis
 from blockether.vis import hooks
-ext = vis.Extension("guard", description="Refuse a block.")
+ext = vis.Plugin("guard", description="Refuse a block.")
 @ext.hook(when="before", op="py3")
 def refuse(event):
     if "refuse-me" in event["args"][0]:
@@ -1253,7 +1253,7 @@ def refuse(event):
 "#;
 
 const FRESH: &str = r#"from blockether import vis
-ext = vis.Extension("fresh", description="Added later.", prompt="Use hello to greet.")
+ext = vis.Plugin("fresh", description="Added later.", prompt="Use hello to greet.")
 async def hello() -> str:
     """Say hello."""
     return "hello from fresh"

@@ -257,18 +257,16 @@ impl EventElided {
 #[derive(Clone, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct EventPublish {
-    /// The topic of a signal: words of a-z, 0-9, '_' and '-', joined with '.'. Each extension has
-    /// its own topics. The first word 'vis' is for the signals of Vis: only the gateway publishes
-    /// them.
+    /// The topic of a signal: words of a-z, 0-9, '_' and '-', joined with '.'. Each plugin has its
+    /// own topics. The first word 'vis' is for the signals of Vis: only the gateway publishes them.
     /// Bounds: `minLength` 1, `maxLength` 200, `pattern`
     /// `^[a-z0-9][a-z0-9_-]*(\.[a-z0-9][a-z0-9_-]*)*$`.
     pub topic: String,
-    /// The extension chooses the data of the signal.
+    /// The author chooses the data of the signal.
     #[serde(default, skip_serializing_if = "crate::nullable::Nullable::is_absent")]
     pub data: crate::nullable::Nullable<crate::open::Any>,
-    /// The subscribers that get a signal. 'global': each subscriber of the extension, in all
-    /// sessions and in the global app. 'session': only the subscribers in the session of the
-    /// publisher.
+    /// The subscribers that get a signal. 'global': each subscriber of the plugin, in all sessions
+    /// and in the global view. 'session': only the subscribers in the session of the publisher.
     pub scope: crate::sessions::Reach,
     /// Bounds: `minLength` 1.
     #[serde(skip_serializing_if = "Option::is_none")]

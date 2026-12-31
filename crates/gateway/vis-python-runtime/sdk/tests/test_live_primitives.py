@@ -156,7 +156,7 @@ def test_documented_review_example_accepts_a_real_operator_press(monkeypatch, ba
         return watch
 
     monkeypatch.setattr(vis.View, "changed", press_while_waiting)
-    # Extension code has no top-level await: compile it as a plain module.
+    # Plugin code has no top-level await: compile it as a plain module.
     exec(compile(example, str(document), "exec"), {"vis": vis})
     recorder = recorded[-1]
     assert recorder.node("waiting")["is_active"] is False

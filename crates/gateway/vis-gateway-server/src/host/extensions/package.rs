@@ -1,15 +1,14 @@
-//! Install local, reviewed extension packages with the runtime's confined package tool.
+//! Install explicitly reviewed plugin packages with the runtime's confined package tool.
 
 mod archive;
-mod center;
 pub(super) mod gateway_call;
+mod git;
 pub(in crate::host) mod manifest;
 pub(crate) mod native;
 #[cfg(test)]
 mod proof;
 pub(crate) mod rebuild;
 mod record;
-mod remote;
 mod save;
 #[cfg(all(test, unix))]
 mod sdk_greeter;
@@ -46,7 +45,7 @@ use std::{
     sync::Arc,
     time::{Duration, Instant},
 };
-use vis_cli::{Arguments, Extension, Globals, Name, Output};
+use vis_cli::{Arguments, Globals, Name, Output, Plugin};
 use vis_config::{Config, ConfigPaths, ConfigSources};
 use vis_contract::{
     env::Var,
@@ -65,7 +64,7 @@ use vis_tools::jail::{Jail, Launcher};
 use vis_tools::native::{Jail, WorkerLauncher as Launcher};
 use vis_tools::worker::host::{CommandPaths, Package, PackageToolCommand};
 
-pub(crate) fn command(globals: &Globals, op: Extension, args: &Arguments) -> Output {
+pub(crate) fn command(globals: &Globals, op: Plugin, args: &Arguments) -> Output {
     let mut sync_output = None;
     let mut run = || -> io::Result<String> {
         if args.flag(Name::Project) && args.flag(Name::Global) {
@@ -109,7 +108,7 @@ pub(crate) fn command(globals: &Globals, op: Extension, args: &Arguments) -> Out
             .map_or_else(|| config.runtime(), Ok)
             .map_err(|_| bad("Set a valid runtime ID."))?;
         let catalog = home.join("extension-approvals");
-        if matches!(op, Extension::List | Extension::Remove) {
+        if matches!(op, Plugin::List | Plugin::Remove) {
             let scopes = session::layers(&home, &user, Some(&cwd));
             return manage(scopes, &catalog, &id, op, args);
         }
@@ -122,7 +121,7 @@ pub(crate) fn command(globals: &Globals, op: Extension, args: &Arguments) -> Out
             .find(|p| p.descriptor().id == id && p.descriptor().roles.contains(&Role::Extension));
         let Some(runtime) = runtime else {
             sync_output = Some(Output::user_error(format!(
-                "Runtime {id:?} is not available for extensions."
+                "Runtime {id:?} is not available for plugins."
             )));
             return Ok(String::new());
         };
@@ -132,22 +131,18 @@ pub(crate) fn command(globals: &Globals, op: Extension, args: &Arguments) -> Out
             .to_owned();
         if !args.flag(Name::Trust) {
             match op {
-                Extension::Sync if !args.flag(Name::DryRun) => {
+                Plugin::Sync if !args.flag(Name::DryRun) => {
                     return Err(bad("Review the declared sources and pass --trust to sync."));
                 }
-                Extension::Update => {
+                Plugin::Install | Plugin::Update => {
                     return Err(bad(
-                        "Review the source and pass --trust to change the installation.",
+                        "Review the plugin source and pass --trust to install or update it.",
                     ));
                 }
-                Extension::List
-                | Extension::Install
-                | Extension::Remove
-                | Extension::Versions
-                | Extension::Sync => (),
+                Plugin::List | Plugin::Remove | Plugin::Sync => (),
             }
         }
-        if op == Extension::Sync {
+        if op == Plugin::Sync {
             let runtime = interpreter::bind(runtime, &config.global_raw())?;
             let resources = bundle_resources(&bundle)?;
             sync_output = Some(sync::run(
@@ -161,7 +156,6 @@ pub(crate) fn command(globals: &Globals, op: Extension, args: &Arguments) -> Out
                 },
                 &cwd,
                 &global,
-                &rt,
                 &config,
                 args,
             )?);
@@ -177,55 +171,14 @@ pub(crate) fn command(globals: &Globals, op: Extension, args: &Arguments) -> Out
         let source_arg = args
             .value(Name::Source)
             .filter(|s| !s.trim().is_empty())
-            .ok_or_else(|| bad("Give an extension source."))?;
-        let (revision, version) = (args.value(Name::Revision), args.value(Name::Version));
+            .ok_or_else(|| bad("Give a plugin source."))?;
+        let revision = args.value(Name::Revision);
         let subdirectory = args.value(Name::Subdirectory);
-        let mut repository = center::Repository::from_source(source_arg, subdirectory)?;
-        let mut change = None;
-        if matches!(op, Extension::Versions | Extension::Update) {
-            let active = center::active(
-                &store,
-                source_arg,
-                repository.as_ref(),
-                subdirectory.is_some(),
-            )?;
-            if let Some(active) = &active {
-                let remote = active
-                    .repository_url
-                    .as_deref()
-                    .ok_or_else(|| bad("Local sources do not have approved releases."))?;
-                repository =
-                    center::Repository::from_source(remote, active.subdirectory.as_deref())?;
-            } else if op != Extension::Versions {
-                return Err(bad("No active installation matches this extension."));
-            }
-            let remote = repository
-                .as_ref()
-                .ok_or_else(|| bad("Use a GitHub owner/repository or Extension Center listing."))?;
-            let releases = cli_wait(
-                &rt,
-                remote.releases(&vis_llm::native::NativeHttp::from_env()?),
-            )?;
-            if op == Extension::Versions {
-                return Ok(center::version_list(&releases, active.as_ref()));
-            }
-            let active =
-                active.ok_or_else(|| bad("No active installation matches this extension."))?;
-            let Some(release) = center::change_release(version, &active, releases)? else {
-                let name = remote.slug();
-                let version = &active.version;
-                return Ok(format!(
-                    "Selected {name}@{version} (github). No newer approved release. No files replaced.\n"
-                ));
-            };
-            change = Some((active, release));
-        }
-        if revision.is_some() && version.is_some() {
-            return Err(bad("Choose --revision or --version, not both."));
-        }
-        if revision.is_some_and(|s| !center::sha(s)) {
-            return Err(bad("Use a full lowercase Git commit SHA."));
-        }
+        let change = if op == Plugin::Update {
+            Change::Update
+        } else {
+            Change::Install
+        };
         let resources = bundle_resources(&bundle)?;
         let runtime = interpreter::bind(runtime, &config.global_raw())?;
         let runtime_home = InstallHost {
@@ -244,85 +197,52 @@ pub(crate) fn command(globals: &Globals, op: Extension, args: &Arguments) -> Out
             .flag(Name::Save)
             .then(|| save::Save::prepare(&home, &cwd, args.flag(Name::Project)))
             .transpose()?;
-        if digest.is_some()
-            && (op != Extension::Install
-                || revision.is_some()
-                || version.is_some()
-                || repository.is_some())
-        {
-            return Err(bad(
-                "Use --sha256 for an archive, without --revision or --version.",
-            ));
-        }
-        if let Some(repository) = repository {
-            let approved = if let Some((_, release)) = &change {
-                Some(release.clone())
-            } else if revision.is_none() {
-                Some(cli_wait(
+        let options = InstallOptions {
+            save: saved.as_ref(),
+            change,
+            explicit_review: true,
+            ..InstallOptions::default()
+        };
+        if let Some(digest) = digest {
+            if revision.is_some() || !archive::hex(digest) {
+                return Err(bad(
+                    "Use a lowercase SHA-256 archive digest without --revision.",
+                ));
+            }
+            let archive = if source_arg.contains("://") {
+                cli_wait(
                     &rt,
-                    repository.review(&vis_llm::native::NativeHttp::from_env()?, version),
-                )?)
+                    archive::Source::download(source_arg, subdirectory, digest),
+                )?
             } else {
-                None
+                archive::Source::open(source_arg, subdirectory, &user, digest)?
             };
-            let revision = revision
-                .or_else(|| approved.as_ref().map(|row| row.revision.as_str()))
-                .ok_or_else(|| bad("Set a valid Git commit SHA."))?;
-            runtime_home.checkout_install(
+            return runtime_home.install_with(
                 &store,
-                GitOrigin {
-                    repository: &repository,
-                    revision,
-                    approved: approved.as_ref(),
-                },
+                &archive.root,
                 InstallOptions {
-                    expected: change.as_ref().map(|(active, _)| Expectation {
-                        name: &active.name,
-                        previous: Some(&active.version),
-                        release: None,
-                    }),
-                    save: saved.as_ref(),
-                    action: (op == Extension::Update).then_some("Selected"),
-                    explicit_review: op == Extension::Install,
-                    ..InstallOptions::default()
+                    archive: Some(&archive),
+                    ..options
                 },
-            )
-        } else {
-            if revision.is_some() || version.is_some() {
-                return Err(bad("Select a revision or version only for GitHub sources."));
-            }
-            if let Some(digest) = digest {
-                if !archive::hex(digest) {
-                    return Err(bad("Use a 64-digit lowercase SHA-256 archive digest."));
-                }
-                let archive = if source_arg.contains("://") {
-                    cli_wait(
-                        &rt,
-                        archive::Source::download(source_arg, subdirectory, digest),
-                    )?
-                } else {
-                    archive::Source::open(source_arg, subdirectory, &user, digest)?
-                };
-                return runtime_home.install_with(
-                    &store,
-                    &archive.root,
-                    InstallOptions {
-                        archive: Some(&archive),
-                        explicit_review: true,
-                        ..InstallOptions::default()
-                    },
-                );
-            }
-            runtime_home.install_with(
-                &store,
-                &source(args, &user)?,
-                InstallOptions {
-                    save: saved.as_ref(),
-                    explicit_review: true,
-                    ..InstallOptions::default()
-                },
-            )
+            );
         }
+        let Some(pin) = git::select(&store, source_arg, subdirectory, revision, change)? else {
+            return runtime_home.install_with(&store, &source(args, &user)?, options);
+        };
+        runtime_home.checkout_install(
+            &store,
+            GitOrigin {
+                repository: &pin.repository,
+                revision: pin.revision,
+            },
+            InstallOptions {
+                expected: pin.active.as_ref().map(|active| Expectation {
+                    name: &active.name,
+                    previous: Some(&active.version),
+                }),
+                ..options
+            },
+        )
     };
     match run() {
         Ok(text) => sync_output.unwrap_or_else(|| Output::stdout(text)),
@@ -334,20 +254,20 @@ fn manage(
     mut scopes: impl Iterator<Item = (ExtensionLayer, PathBuf)>,
     catalog: &Path,
     runtime: &str,
-    op: Extension,
+    op: Plugin,
     args: &Arguments,
 ) -> io::Result<String> {
-    if op == Extension::List {
+    if op == Plugin::List {
         return package_list(scopes, runtime);
     }
     let name = args
         .value(Name::Name)
         .filter(|name| name_ok(name))
-        .ok_or_else(|| bad("Use the installed extension name."))?;
+        .ok_or_else(|| bad("Use the installed plugin name."))?;
     let scope = session::selected(args.flag(Name::Project));
     let directory = scopes
         .find_map(|(layer, path)| (layer == scope).then_some(path))
-        .ok_or_else(|| bad("No active installation matches this extension."))?;
+        .ok_or_else(|| bad("No active installation matches this plugin."))?;
     remove_package(&directory, catalog, runtime, name)
 }
 
@@ -544,7 +464,7 @@ fn prepare_directory(destination: &Path) -> io::Result<()> {
     let ignore = destination.join(".gitignore");
     let existing = match fs::symlink_metadata(&ignore) {
         Ok(meta) if meta.file_type().is_symlink() => {
-            return Err(bad("Extension ignore rules must not be a symlink."));
+            return Err(bad("Plugin ignore rules must not be a symlink."));
         }
         Ok(_) => fs::read_to_string(&ignore)?,
         Err(e) if e.kind() == ErrorKind::NotFound => String::new(),
@@ -658,9 +578,9 @@ fn snapshot_data(container: &Path, name: &str, version: &str) -> io::Result<Rece
 }
 
 fn remove(store: &Path, catalog: &Path, id: &str, name: &str) -> io::Result<String> {
-    let missing = || bad("No active installation matches this extension.");
+    let missing = || bad("No active installation matches this plugin.");
     if !name_ok(name) {
-        return Err(bad("Use the installed extension name."));
+        return Err(bad("Use the installed plugin name."));
     }
     real_dir(store).map_err(|_| missing())?;
     let _lock = claim(store)?;
@@ -805,9 +725,7 @@ pub(crate) fn rebuild_carried(
     let runtime = vis_tools::worker::host::discover_installed(home)?
         .into_iter()
         .find(|p| p.descriptor().id == id && p.descriptor().roles.contains(&Role::Extension))
-        .ok_or_else(|| {
-            io::Error::other(format!("Runtime {id:?} is not available for extensions."))
-        })?;
+        .ok_or_else(|| io::Error::other(format!("Runtime {id:?} is not available for plugins.")))?;
     let runtime = interpreter::bind_local(runtime, home)?;
     let catalog = home.join("extension-approvals");
     let bundle = env::current_exe()?
@@ -862,21 +780,19 @@ impl InstallHost<'_> {
             expected: Some(Expectation {
                 name,
                 previous: Some(version),
-                release: None,
             }),
             kept_review: Some(reviewed),
             ..InstallOptions::default()
         };
         if let (Some(url), Some(revision)) = (&receipt.repository_url, &receipt.revision) {
             let folder = receipt.subdirectory.as_deref().filter(|s| !s.is_empty());
-            let repository = center::Repository::from_source(url, folder)?
+            let repository = git::Repository::from_source(url, folder)?
                 .ok_or_else(|| bad("The receipt names no GitHub repository."))?;
             return self.checkout_install(
                 store,
                 GitOrigin {
                     repository: &repository,
                     revision,
-                    approved: None,
                 },
                 options,
             );
@@ -972,7 +888,7 @@ fn declared_entry<'a>(
     let Some(implementation) = rows.others.get(id) else {
         return Err(if rows.native.is_some() {
             io::Error::other(
-                "The package is native. Install it from its Extension Center ID or the vis-extension-release.json of its release.",
+                "This plugin is native. Install its release using vis-extension-release.json.",
             )
         } else {
             io::Error::other(format!("The package has no {id} implementation."))
@@ -1078,20 +994,20 @@ fn artifact_limit(global: &Value) -> io::Result<(usize, u64)> {
     #[derive(Default, Deserialize)]
     #[serde(default)]
     struct Global {
-        extension_artifact_limits: Value,
+        plugin_artifact_limits: Value,
     }
-    let limits = match foreign::view::<Global>(global).extension_artifact_limits {
+    let limits = match foreign::view::<Global>(global).plugin_artifact_limits {
         Value::Null => return Ok(approval::ARTIFACT_LIMIT),
         limits @ Value::Object(_) => Limits::deserialize(limits).ok(),
         Value::Bool(_) | Value::Number(_) | Value::String(_) | Value::Array(_) => {
-            return Err(bad("Set global extension artifact limits in a map."));
+            return Err(bad("Set global plugin artifact limits in a map."));
         }
     };
     let (entries, bytes) = approval::ARTIFACT_LIMIT;
     limits
         .map(|limits| (limits.max_entries, limits.max_bytes))
         .filter(|limits| limits.0 <= entries && limits.1 <= bytes)
-        .ok_or_else(|| bad("Set a valid global extension artifact limit."))
+        .ok_or_else(|| bad("Set a valid global plugin artifact limit."))
 }
 
 fn dropped_files(
@@ -1180,15 +1096,36 @@ struct InstallHost<'a> {
 }
 
 struct GitOrigin<'a> {
-    repository: &'a center::Repository,
+    repository: &'a git::Repository,
     revision: &'a str,
-    approved: Option<&'a center::Release>,
 }
 
 struct Expectation<'a> {
     name: &'a str,
     previous: Option<&'a str>,
-    release: Option<&'a str>,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Change {
+    #[default]
+    Install,
+    Update,
+}
+
+impl Change {
+    const fn label(self) -> &'static str {
+        match self {
+            Self::Install => "Installed",
+            Self::Update => "Updated",
+        }
+    }
+
+    fn check(self, current: Option<&str>) -> io::Result<()> {
+        if self == Self::Update && current.is_none() {
+            return Err(bad("No active installation matches this plugin."));
+        }
+        Ok(())
+    }
 }
 
 #[derive(Default)]
@@ -1198,7 +1135,7 @@ struct InstallOptions<'a> {
     expected: Option<Expectation<'a>>,
     managed: bool,
     save: Option<&'a save::Save>,
-    action: Option<&'static str>,
+    change: Change,
     /// A rebuild for a new runtime version: the reviewed files must have this digest.
     kept_review: Option<&'a str>,
     explicit_review: bool,
@@ -1228,11 +1165,11 @@ impl InstallHost<'_> {
             expected,
             managed,
             save,
-            action,
+            change,
             kept_review,
             explicit_review,
         } = options;
-        let action = action.unwrap_or("Installed");
+        let action = change.label();
         let managed = managed || save.is_some();
         let runtime = &self.runtime;
         let descriptor = runtime.descriptor();
@@ -1243,19 +1180,12 @@ impl InstallHost<'_> {
             Declaration::read(document(&source.join("vis-extension.json"), 128 * 1024)?)?;
         let name = Some(declaration.name.as_str())
             .filter(|s| name_ok(s))
-            .ok_or_else(|| bad("Use a valid extension package name."))?;
+            .ok_or_else(|| bad("Use a valid plugin package name."))?;
         let version = declaration
             .version
             .as_deref()
             .filter(|s| version_ok(s))
             .ok_or_else(|| bad("Use a release version in vis-extension.json."))?;
-        if let Some(approved) = git.as_ref().and_then(|g| g.approved)
-            && (approved.name != name || approved.version != version)
-        {
-            return Err(bad(
-                "The package contract does not match the reviewed release.",
-            ));
-        }
         if declaration.runtime.is_some()
             || !matches!(declaration.contract_version, 1 | 2)
             || declaration.category.is_none()
@@ -1263,9 +1193,7 @@ impl InstallHost<'_> {
             return Err(bad("Use a publication declaration in vis-extension.json."));
         }
         let (implementation, entry) = declared_entry(source, &declaration, id)?;
-        if expected.as_ref().is_some_and(|active| {
-            active.name != name || active.release.is_some_and(|release| release != version)
-        }) {
+        if expected.as_ref().is_some_and(|active| active.name != name) {
             return Err(bad(
                 "The package contract does not match the installed or configured name.",
             ));
@@ -1278,6 +1206,7 @@ impl InstallHost<'_> {
         let container = create_dir(&store.join(name))?;
         recover(&container, self.catalog, id)?;
         let previous = pointer(&container, "current")?;
+        change.check(previous.as_deref())?;
         if let Some(expected) = &expected
             && previous.as_deref() != expected.previous
         {
@@ -1316,7 +1245,6 @@ impl InstallHost<'_> {
                         source: git.repository.url.clone(),
                         subdirectory: Some(folder.clone()).filter(|folder| !folder.is_empty()),
                         revision: Some(git.revision.to_owned()),
-                        version: None,
                     }
                 } else {
                     Declared {
@@ -1529,7 +1457,7 @@ impl InstallHost<'_> {
             let reviewed_digest = tree_digest(&stage)?;
             if kept_review.is_some_and(|kept| kept != reviewed_digest) {
                 return Err(bad(
-                    "The package files differ from its review. Review them and run `vis-agent extension sync --trust`.",
+                    "The package files differ from its review. Review them and run `vis-agent plugin sync --trust`.",
                 ));
             }
             let frozen = existing
@@ -1656,7 +1584,7 @@ fn review_programs(declaration: &Declaration, explicit: bool) -> io::Result<Vec<
     let rows = approval::review_executables(declaration)?;
     if !explicit && rows.iter().any(|row| !row.jail) {
         return Err(bad(
-            "Review host programs that run outside the jail with an explicit extension install.",
+            "Review host programs that run outside the jail with an explicit plugin install.",
         ));
     }
     Ok(rows)
@@ -1684,7 +1612,7 @@ fn installed_message(
     let mode = mode.wire();
     let _ = writeln!(
         out,
-        "{action} {name}@{version} ({mode}). Start Vis or reload to load the extension."
+        "{action} {name}@{version} ({mode}). Start Vis or reload to load the plugin."
     );
     for executable in executables {
         let _ = write!(out, "Approved {executable}");

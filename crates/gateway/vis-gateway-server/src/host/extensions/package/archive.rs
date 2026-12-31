@@ -53,11 +53,11 @@ impl<'a> Source<'a> {
                 "Use an HTTPS archive URL without credentials, query or fragment.",
             ));
         }
-        let fetch = super::remote::Download {
+        let fetch = crate::plugin_download::Download {
             accept: "application/x-tar",
             limit: MAX_ARCHIVE as usize,
-            unavailable: "Could not download the extension archive over HTTPS.",
-            not_found: "The extension archive was not found.",
+            unavailable: "Could not download the plugin archive over HTTPS.",
+            not_found: "The plugin archive was not found.",
             too_large: "Use an uncompressed ustar archive within the package limits.",
         };
         let bytes = fetch

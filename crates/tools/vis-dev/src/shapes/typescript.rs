@@ -1066,9 +1066,9 @@ fn sdk_routes_pair_json_bodies_with_unambiguous_json_results() {
             assert!(routes.contains(field), "{field}");
         }
         for mixed in [
-            "POST /v1/apps",
+            "POST /v1/views/live",
             "POST /v1/speech",
-            "GET /v1/apps/:view-id/events",
+            "GET /v1/views/live/:view-id/events",
         ] {
             assert!(!routes.contains(&format!("'{mixed}':")));
         }

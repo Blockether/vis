@@ -16,9 +16,9 @@ JSONValue: TypeAlias = (
     str | int | float | bool | None | list["JSONValue"] | dict[str, "JSONValue"]
 )
 JSONObject: TypeAlias = dict[str, JSONValue]
-"""An open JSON object: a person, a project, a model or an extension names its keys."""
+"""An open JSON object: a person, a project, a model or a plugin names its keys."""
 AuthorValue: TypeAlias = Any
-"""A value whose type only the author of an extension knows: what the author stored or
+"""A value whose type only the author of a plugin knows: what the author stored or
 built, or what a tool gives back. The author uses it without a cast. This is the only
 `Any` of the SDK."""
 OpenObject: TypeAlias = dict[str, AuthorValue]

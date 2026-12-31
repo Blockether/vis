@@ -16,7 +16,7 @@ def test_method_preserves_identity_and_metadata(descriptor, configured):
         """Read one value."""
         return values[-1]
 
-    ext = vis.Extension("methods", description="Method typing.", alias="methods")
+    ext = vis.Plugin("methods", description="Method typing.", alias="methods")
     original = descriptor(read) if descriptor else read
     decorated = (
         ext.method(tag="mutation")(original) if configured else ext.method(original)
@@ -33,10 +33,10 @@ def test_method_types_with_pyright(tmp_path):
     # Pylance uses Pyright: check wrappers, bare/configured forms and both
     # descriptor orders, including argument and result type preservation (#217).
     source = """from typing import assert_type
-from blockether.vis import Extension
+from blockether.vis import Plugin
 from blockether.vis.activity import Activity
 
-ext = Extension("methods", description="Method typing.")
+ext = Plugin("methods", description="Method typing.")
 
 
 def activity():

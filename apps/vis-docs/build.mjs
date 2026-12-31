@@ -1,4 +1,3 @@
-import { build } from 'esbuild';
 import { cp, mkdir, readdir, readFile, rm, symlink, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { execFileSync } from 'node:child_process';
@@ -6,7 +5,7 @@ import { fileURLToPath } from 'node:url';
 import { security } from './headers.js';
 import { JSDOM } from 'jsdom';
 import sharp from 'sharp';
-import { origin, metadataHead, sitemap } from './web/discovery.js';
+import { origin, metadataHead, sitemap } from './discovery.js';
 import { buildPythonApi } from './python-api.mjs';
 import { manualRedirects } from './manual-redirects.mjs';
 
@@ -87,7 +86,7 @@ for (const page of pages) {
 const pythonApi = await buildPythonApi(dist);
 await writeFile(
   new URL('sitemap.xml', dist),
-  sitemap(['/sitemap-docs.xml', '/sitemap-python-sdk.xml', '/extensions/sitemap.xml'], true),
+  sitemap(['/sitemap-docs.xml', '/sitemap-python-sdk.xml'], true),
 );
 await writeFile(
   new URL('sitemap-docs.xml', dist),
@@ -99,7 +98,7 @@ await writeFile(
 );
 await writeFile(
   new URL('robots.txt', dist),
-  `User-agent: *\nAllow: /\nDisallow: /api/\n\nSitemap: ${origin}/sitemap.xml\n`,
+  `User-agent: *\nAllow: /\n\nSitemap: ${origin}/sitemap.xml\n`,
 );
 await writeFile(
   new URL('llms.txt', dist),
@@ -109,14 +108,13 @@ await writeFile(
     pythonApi
       .map((page) => `- [${page.title}](${origin}${page.path}): Generated development API reference.\n`)
       .join('') +
-    `\n## Extension Center\n\n- [Public extensions](${origin}/extensions/llms.txt): Live catalog index.\n- [Catalog API](${origin}/api/extensions): Approved listings as JSON.\n\n## Optional\n\n- [Full documentation](${origin}/llms-full.txt)\n`,
+    `\n## Optional\n\n- [Full documentation](${origin}/llms-full.txt)\n`,
 );
 await writeFile(
   new URL('llms-full.txt', dist),
   '# Vis documentation\n\n' +
     pages.map((page) => `Source: ${origin}/${page.slug}.md\n\n${page.md}`).join('\n\n---\n\n') +
-    `\n\nGenerated Python SDK API reference: ${origin}/python-sdk-api/\n` +
-    `\nLive extension catalog: ${origin}/extensions/llms.txt\n`,
+    `\n\nGenerated Python SDK API reference: ${origin}/python-sdk-api/\n`,
 );
 // Every site icon uses Companion's transparent artwork, including Safari's touch icon.
 const companionIcon = await readFile(
@@ -157,7 +155,7 @@ await cp(new URL('vis-cut.ico', dist), new URL('favicon.ico', dist));
 await writeFile(
   new URL('vis.webmanifest', dist),
   JSON.stringify({
-    name: 'Vis documentation and extensions',
+    name: 'Vis documentation',
     short_name: 'Vis',
     start_url: '/',
     display: 'browser',
@@ -168,7 +166,6 @@ await writeFile(
     })),
   }),
 );
-await cp(new URL('./web/style.css', import.meta.url), new URL('assets/catalog.css', dist));
 // Each contract schema `$id` is its public URL, so serve the schemas there.
 await cp(
   new URL('../../contract/schema/', import.meta.url),
@@ -182,14 +179,6 @@ await cp(
   new URL('oauth/', dist),
   { recursive: true },
 );
-await build({
-  entryPoints: [fileURLToPath(new URL('./web/main.js', import.meta.url))],
-  outfile: fileURLToPath(new URL('assets/app.js', dist)),
-  bundle: true,
-  format: 'esm',
-  target: 'es2022',
-  minify: true,
-});
 await writeFile(
   new URL('_headers', dist),
   '/*\n' +
@@ -198,7 +187,7 @@ await writeFile(
       .join('') +
     '  Cache-Control: public, max-age=0, must-revalidate\n',
 );
-// Keep / and explicit .html URLs static without spending a Worker request on the home page.
+// Serve / and explicit .html URLs without redirecting the home page.
 // The app setup guide is now part of Quickstart, and the guides to control and export
 // sessions are now part of Sessions. The HTTP API basics page is removed, so its bookmarks
 // open the home page, which links the OpenAPI document. The
@@ -246,7 +235,15 @@ await writeFile(
     '/python-configuration.md /configuration-api.md 301\n' +
     '/http-configuration /configuration-api.html 301\n/http-configuration.html /configuration-api.html 301\n' +
     '/http-configuration.md /configuration-api.md 301\n' +
-    manualRedirects(aliases),
+    manualRedirects({
+      'extension-api': 'plugin-api',
+      'extension-design': 'plugin-design',
+      'extension-development': 'plugin-development',
+      'extension-packages': 'plugin-packages',
+      'extension-troubleshooting': 'plugin-troubleshooting',
+      'provider-extensions': 'provider-plugins',
+      ...aliases,
+    }),
 );
 // A mismatch must fail the build, not silently introduce another theme.
 const source = await readFile(

@@ -1046,7 +1046,7 @@ impl State {
             if active.depth >= CALL_DEPTH {
                 return Err(Fault::new(
                     "runtime-depth",
-                    "The runtime extension call depth limit was reached.",
+                    "The runtime plugin call depth limit was reached.",
                 ));
             }
             return Ok(active.depth.saturating_add(1));
@@ -1137,7 +1137,7 @@ impl State {
                 if masked {
                     answer = Err(Fault::new(
                         "masked_answer",
-                        "A masked answer cannot leave the extension.",
+                        "A masked answer cannot leave the plugin.",
                     ));
                 }
                 active.cancel(host, self.call_owned_signals());
@@ -1161,7 +1161,7 @@ fn check_worker_protocol(role: Role, version: Option<u8>) -> Result<(), Fault> {
     }
     let name = match role {
         Role::Session => "session",
-        Role::Extension => "extension",
+        Role::Extension => "plugin",
     };
     let message = version.map_or_else(
         || format!("The runtime does not declare a native {name} worker protocol."),

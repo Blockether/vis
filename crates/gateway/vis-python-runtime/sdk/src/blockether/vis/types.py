@@ -14,7 +14,7 @@ from typing import (
 )
 
 from blockether.vis._backend._proxy import GatewayProxy
-from blockether.vis._declare import Extension, Items, ToolTag
+from blockether.vis._declare import Items, Plugin, ToolTag
 from blockether.vis._entities._council_records import (
     CouncilEntry,
     CouncilMember,
@@ -147,11 +147,11 @@ def _catalog_type(contract: _types.SymbolType) -> TypeSpec:
 
 
 class Catalog:
-    """Read-only snapshot of an extension's public tools. Rebuild after a change."""
+    """Read-only snapshot of a plugin's public tools. Rebuild after a change."""
 
-    def __init__(self, ext: Extension) -> None:
-        if not isinstance(ext, Extension):
-            raise TypeError("Catalog requires an Extension")
+    def __init__(self, ext: Plugin) -> None:
+        if not isinstance(ext, Plugin):
+            raise TypeError("Catalog requires a Plugin")
         tools: dict[str, ToolSpec] = {}
         documents: dict[str, str] = {}
         declared: set[str] = set()

@@ -338,7 +338,7 @@ pub struct HandlerKeybinding {
     /// The hydra and palette label. Required with command and run.
     /// Bounds: `minLength` 1, `maxLength` 40.
     pub label: String,
-    /// The hydra heading. A command or run binding uses Extensions when it gives none.
+    /// The hydra heading. A command or run binding uses Plugins when it gives none.
     /// Bounds: `minLength` 1, `maxLength` 24.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub group: Option<String>,

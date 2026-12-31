@@ -12,7 +12,7 @@ Paths below start in the dated folder. Parts in angle brackets vary by run.
 | --- | --- | --- |
 | Output of a managed gateway start, startup failures included | `gateway-boot-<database-hash>-<time>-<PID>.log` | Text |
 | Model call retries and fallbacks of a session, with the provider error | `routing/<session>.jsonl` | JSON Lines |
-| First 64 KiB of an extension worker’s standard error | `runtime-<id>/worker.log` | Text |
+| First 64 KiB of a plugin worker’s standard error | `runtime-<id>/worker.log` | Text |
 
 | Other logs | Where to look |
 | --- | --- |
@@ -75,7 +75,7 @@ Share only relevant lines. [Report a bug](reporting-bugs.md).
 
 | File | What it can hold |
 | --- | --- |
-| Command output and worker logs | Anything that the command or the extension prints: credentials, private code, and local paths |
+| Command output and worker logs | Anything that the command or the plugin prints: credentials, private code, and local paths |
 
 
 ## Session state is separate

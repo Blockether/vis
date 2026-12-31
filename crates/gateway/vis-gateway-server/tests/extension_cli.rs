@@ -40,14 +40,14 @@ fn a_missing_runtime_takes_precedence_over_the_trust_check() {
             .env("HOME", &home.0)
             .env("VIS_HOME", home.0.join(".vis"))
             .current_dir(&home.0)
-            .args(["extension"])
+            .args(["plugin"])
             .args(args)
             .output()
             .unwrap();
         assert_eq!(output.status.code(), Some(2), "{args:?}");
         assert!(output.stdout.is_empty(), "{args:?}");
         assert_eq!(
-            output.stderr, b"vis-agent: Runtime \"python\" is not available for extensions.\n",
+            output.stderr, b"vis-agent: Runtime \"python\" is not available for plugins.\n",
             "{args:?}"
         );
     }

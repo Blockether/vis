@@ -37,7 +37,7 @@ export function SkillSources({ groups, rows, searching, headingLevel = 4 }: {
 }
 
 const STATUS_TEXT = {
-  failed: 'Extension failed to load.',
+  failed: 'Plugin failed to load.',
   stale: 'Reload failed. Vis uses the last loaded version.',
   // The extension runs. Its error names the settings that Vis left out.
   loaded: undefined,
@@ -134,7 +134,7 @@ function ReloadDetails({ details, open, onToggle }: {
 }
 
 /**
- * Every extension section stands under one Extensions heading. Its reload button runs trusted
+ * Every plugin section stands under one Plugins heading. Its reload button runs trusted
  * extension code where these settings apply, then reads the settings catalog again.
  */
 export function ExtensionsPanel({
@@ -148,11 +148,11 @@ export function ExtensionsPanel({
 }: {
   client: GatewayClient;
   target?: SettingsTarget;
-  /** Extension sections in catalog order. */
+  /** Plugin sections in catalog order. */
   groups: SettingGroup[];
   /** A search shows only the matching sections, without the reload button. */
   hasActions?: boolean;
-  /** Machine settings only: the project extensions of the open session. */
+  /** Machine settings only: the project plugins of the open session. */
   projectExtensions?: SettingsProjectExtensions;
   onRefresh: () => Promise<unknown>;
   /** One setting row; the dialog that saves it draws it. `head` marks the row that names its extension. */
@@ -166,7 +166,7 @@ export function ExtensionsPanel({
   const scope = target?.scope ?? 'global';
   const scoped = scope !== 'global';
   const headingLevel = scoped ? 3 : 4;
-  // Inside a section band the Extensions heading is one level lower, and so are its extensions.
+  // Inside a section band the Plugins heading is one level lower, and so are its extensions.
   const isNested = useContext(SettingsNested);
   const groupLevel = ((isNested ? headingLevel + 1 : headingLevel) + 1) as 4 | 5 | 6;
   const openScoped = useContext(OpenScopedSettings);
@@ -192,14 +192,14 @@ export function ExtensionsPanel({
 
   return (
     <SettingsPanel
-      title="Extensions"
+      title="Plugins"
       headingLevel={headingLevel}
       action={
         hasActions ? (
           <Button
             size="icon"
             variant="ghost"
-            aria-label="Reload extensions"
+            aria-label="Reload plugins"
             disabled={busy}
             onClick={() => void reload()}
           >
@@ -222,7 +222,7 @@ export function ExtensionsPanel({
       {hasActions && groups.length === 0 && (
         <div className="px-(--layout-gutter) py-(--layout-sm) text-left">
           <Text as="p" variant="description">
-            No extension settings for this {scoped ? scope : 'machine'}.
+            No plugin settings for this {scoped ? scope : 'machine'}.
           </Text>
         </div>
       )}

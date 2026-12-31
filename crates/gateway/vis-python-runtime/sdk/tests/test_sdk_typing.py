@@ -19,7 +19,7 @@ _SYMBOL_TAG_FIXTURE = """from typing import assert_type
 import blockether.vis as vis
 
 
-ext = vis.Extension("typing-fixture", description="Typing fixtures.")
+ext = vis.Plugin("typing-fixture", description="Typing fixtures.")
 
 
 def _knows(tag: vis.types.ToolTag) -> bool:
@@ -50,7 +50,7 @@ _SETTING_FIXTURE = """from typing import assert_type
 
 import blockether.vis as vis
 
-ext = vis.Extension("typing-fixture", description="Typing fixtures.")
+ext = vis.Plugin("typing-fixture", description="Typing fixtures.")
 ENABLED = ext.setting("enabled", label="Desktop alerts", default=True)
 LEVEL = ext.setting(
     "level", label="Level", default="fast", type="enum", choices=["fast", "slow"]
@@ -245,13 +245,13 @@ def sync_routes(client: Client) -> None:
     assert_type(caps["features"]["speech"]["is_enabled"], bool)
     assert_type(caps["features"]["push"]["devices"], int)
     voice = client.routes.post_voice_model()
-    status = client.routes.delete_apps("view")
+    status = client.routes.delete_views_live("view")
     print(voice["status"], status)
 
 
 async def async_routes(client: AsyncClient) -> None:
     voice = await client.routes.post_voice_model()
-    status = await client.routes.delete_apps("view")
+    status = await client.routes.delete_views_live("view")
     print(voice["status"], status)
 """
 
@@ -320,7 +320,7 @@ def _pyright_report(root):
     """Check the SDK, the workers and every example in one Pyright process."""
     package = Path(vis.__file__).resolve().parent
     for name, source in _EXAMPLES.items():
-        # An author checks an extension with the standard rules, not with those of the SDK.
+        # An author checks a plugin with the standard rules, not with those of the SDK.
         text = source if "# pyright:" in source else f"{source}\n# pyright: standard\n"
         (root / name).write_text(text, encoding="utf-8")
     project = tomllib.loads((SDK / "pyproject.toml").read_text(encoding="utf-8"))

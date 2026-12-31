@@ -9,7 +9,7 @@ from threading import Barrier, Event, Lock, Thread, current_thread
 from types import ModuleType, SimpleNamespace
 
 import pytest
-from blockether.vis import Extension, _contracts, activity, testing
+from blockether.vis import Plugin, _contracts, activity, testing
 from blockether.vis.types import Catalog
 from sdk_paths import VIS, call_example
 
@@ -146,7 +146,7 @@ def test_stop_during_host_wait_joins_readers_and_preserves_note(
     recipe, monkeypatch, registered
 ):
     if registered:
-        ext = Extension(
+        ext = Plugin(
             "catalog-monitor", description="Monitor catalog test.", alias="monitor"
         )
         ext.tool(

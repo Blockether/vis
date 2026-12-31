@@ -16,13 +16,17 @@ use vis_contract::{
 };
 
 pub(super) const ROUTES: Area = &[
-    (Method::Post, "/v1/extensions/reload", reload),
+    (Method::Post, "/v1/plugins/reload", reload),
     (
         Method::Get,
-        "/v1/sessions/:sid/app-launchers",
+        "/v1/sessions/:sid/views/launchers",
         app_launchers,
     ),
-    (Method::Post, "/v1/sessions/:sid/app-launchers", launch_app),
+    (
+        Method::Post,
+        "/v1/sessions/:sid/views/launchers",
+        launch_app,
+    ),
     (Method::Get, "/v1/sessions/:sid/client-calls", client_api),
     (
         Method::Post,
@@ -36,14 +40,10 @@ pub(super) const ROUTES: Area = &[
     ),
     (
         Method::Delete,
-        "/v1/sessions/:sid/client-extensions",
+        "/v1/sessions/:sid/client-plugins",
         client_api,
     ),
-    (
-        Method::Put,
-        "/v1/sessions/:sid/client-extensions",
-        client_api,
-    ),
+    (Method::Put, "/v1/sessions/:sid/client-plugins", client_api),
     (
         Method::Post,
         "/v1/sessions/:sid/keybindings/run",

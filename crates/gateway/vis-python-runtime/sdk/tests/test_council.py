@@ -413,7 +413,7 @@ def _host_binding(request, session_id=None):
 
 
 def test_extension_council_wakes_its_bound_session_through_the_host(monkeypatch):
-    # #405: an extension uses the engine Council through its host door, without a token.
+    # #405: a plugin uses the engine Council through its host door, without a token.
 
     frames = []
 

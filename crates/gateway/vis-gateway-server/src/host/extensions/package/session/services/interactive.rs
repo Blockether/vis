@@ -172,7 +172,7 @@ async fn clean(
 }
 
 fn invalid() -> ApiError {
-    ApiError::new(400, "invalid-request", "Invalid extension input request.")
+    ApiError::new(400, "invalid-request", "Invalid plugin input request.")
 }
 
 fn ended() -> ApiError {

@@ -275,7 +275,7 @@ fn approval_gap(error: io::Error, runtime: &str) -> io::Error {
         format!(
             "The package has no approval for the {runtime} runtime: its files changed \
              after the review, or it was installed for another runtime. Review it and run \
-             `vis-agent extension sync --trust`, or install it again."
+             `vis-agent plugin sync --trust`, or install it again."
         ),
     )
 }
@@ -313,7 +313,7 @@ fn hook_refusal(reply: &Value) -> Option<String> {
         hint: Option<String>,
     }
     let Refusal { reason, hint, .. } = Refusal::deserialize(reply).ok()?;
-    let reason = reason.unwrap_or_else(|| "An extension hook refused the call.".into());
+    let reason = reason.unwrap_or_else(|| "A plugin hook refused the call.".into());
     Some(match hint {
         Some(hint) => format!("{reason}\n{hint}"),
         None => reason,
@@ -1064,7 +1064,7 @@ impl<'a> Load<'a> {
         });
         let is_free = if let Some(spec) = shared {
             Err(format!(
-                "Another extension also declares the setting {}.",
+                "Another plugin also declares the setting {}.",
                 spec.id
             ))
         } else {
@@ -1500,7 +1500,7 @@ async fn prepare(
     let files = services::AttachmentAccess::new(scope, &policy, host);
     let owner = declaration.name.clone();
     if owner.is_empty() {
-        return Err(bad("An extension has no name."));
+        return Err(bad("A plugin has no name."));
     }
     let relay = Arc::new(services::Relay::default());
     let activity = activity.unwrap_or_else(|| {
@@ -2117,7 +2117,7 @@ impl Extensions {
                     let (specs, left_out) =
                         services::settings::declarations(&row.declaration, row.project);
                     for text in left_out {
-                        glog!(session = host.session; "The extension {}: {text}", row.name());
+                        glog!(session = host.session; "The plugin {}: {text}", row.name());
                     }
                     specs
                 })
@@ -2524,7 +2524,7 @@ impl Extensions {
             ApiError::new(
                 404,
                 "extension-tool-unavailable",
-                "This extension tool is not available.",
+                "This plugin tool is not available.",
             )
         };
         let export = self.export(name).ok_or_else(unavailable)?;
@@ -2549,7 +2549,7 @@ const CONTEXT_BYTES: usize = 16 * 1024;
 
 /// The text of a context reply. Null or empty adds nothing; any other value is refused.
 fn context_text(reply: Option<Value>, owner: Option<&str>) -> Option<String> {
-    let owner = owner.unwrap_or("extension");
+    let owner = owner.unwrap_or("plugin");
     match reply? {
         Value::String(text) if text.len() > CONTEXT_BYTES => {
             glog!("{owner}: context returned more than 16 KiB of text; it is left out.");
@@ -2963,9 +2963,7 @@ mod tests {
         // User report: each installed package said only "No such file or directory".
         let error = approval_gap(io::Error::from(ErrorKind::NotFound), "rt-test");
         assert!(
-            error
-                .to_string()
-                .contains("vis-agent extension sync --trust"),
+            error.to_string().contains("vis-agent plugin sync --trust"),
             "{error}"
         );
         let other = approval_gap(io::Error::other("Bad receipt."), "rt-test");

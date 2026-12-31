@@ -1,7 +1,7 @@
 # Speech and voices
 
 Vis transcribes recordings and reads text aloud on your gateway.
-Use the [Speech API](speech-api.md) or `speech` in an [extension](extension-api.md).
+Use the [Speech API](speech-api.md) or `speech` in a [plugin](plugin-api.md).
 
 ## Speech engines
 

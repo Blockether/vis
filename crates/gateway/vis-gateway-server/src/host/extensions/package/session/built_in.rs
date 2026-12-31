@@ -56,7 +56,7 @@ const PACKAGES: [(&str, Declaration, Factory); 4] = [
     ),
 ];
 
-/// The kind of a built-in package in `vis-agent extension list`.
+/// The kind of a built-in package in `vis-agent plugin list`.
 pub const KIND: &str = "built-in";
 
 #[derive(Default, Deserialize)]

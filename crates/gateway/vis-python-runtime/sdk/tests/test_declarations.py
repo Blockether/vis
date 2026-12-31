@@ -1,9 +1,9 @@
-"""Extension declarations and typed Activity records at the wire boundary."""
+"""Plugin declarations and typed Activity records at the wire boundary."""
 
 from dataclasses import FrozenInstanceError, fields, is_dataclass
 
 import pytest
-from blockether.vis import Extension, _contracts, activity, hooks, providers, testing
+from blockether.vis import Plugin, _contracts, activity, hooks, providers, testing
 
 
 def greet(name: str, *, loud: bool = False):
@@ -12,7 +12,7 @@ def greet(name: str, *, loud: bool = False):
 
 
 def test_extension_declaration_keeps_callback_arguments_and_wire_records():
-    extension = Extension(
+    extension = Plugin(
         "greeter",
         description="Greeting tools",
         permissions={"env": ["SDK_EXAMPLE_ENV"]},
@@ -38,7 +38,7 @@ def test_extension_declaration_keeps_callback_arguments_and_wire_records():
 
 # Regression for #360: a slash command declares whether a client saves it as a prompt.
 def test_slash_command_saveable_flag():
-    extension = Extension("greeter", description="Greeting tools")
+    extension = Plugin("greeter", description="Greeting tools")
     extension.slash("greet")(greet)
     extension.slash("goal", saveable=True)(greet)
     default, saved = extension._compile()._spec()["slash_commands"]
@@ -55,7 +55,7 @@ def test_slash_command_saveable_flag():
 )
 def test_declarations_refuse_untyped_children(field):
     with pytest.raises(TypeError):
-        Extension("typed", description="Typed", **{field: [{}]})._compile()._spec()
+        Plugin("typed", description="Typed", **{field: [{}]})._compile()._spec()
 
 
 @pytest.mark.parametrize(
@@ -262,14 +262,14 @@ def test_presentation_sections_are_typed_immutable_and_portable():
     ],
 )
 def test_gate_declarations_reject_invalid_execution_semantics(ops, phase):
-    extension = Extension("gate", description="Check host operations.")
+    extension = Plugin("gate", description="Check host operations.")
     extension.hook(op=ops, when=phase)(lambda event: None)
     with pytest.raises(ValueError):
         extension._compile()._spec()
 
 
 def test_async_hook_cannot_gate_file_access():
-    extension = Extension("gate", description="Check host operations.")
+    extension = Plugin("gate", description="Check host operations.")
     extension.hook(op="fs_access", when="before", is_async=True)(lambda event: None)
     with pytest.raises(ValueError, match="gate.*asynchronous"):
         extension._compile()._spec()
@@ -285,7 +285,7 @@ def test_hook_variables_reject_what_no_process_can_receive(variables):
 def test_declaration_snapshots_collections_and_provider_config():
     body = {"models": [{"name": "example", "flags": ["tool"]}]}
     preset = providers.ProviderPreset(extra_body=body)
-    extension = Extension("snapshot", description="Snapshot", alias="snap")
+    extension = Plugin("snapshot", description="Snapshot", alias="snap")
     extension.tool(greet)
     extension.provider("example", "Example", preset=preset, is_managed=True)(
         lambda: None
@@ -303,9 +303,9 @@ def test_declaration_snapshots_collections_and_provider_config():
     assert preset.extra_body["models"][0]["name"] == "example"
 
 
-# Regression for #394: an extension declares its toolchain paths as typed grants.
+# Regression for #394: a plugin declares its toolchain paths as typed grants.
 def test_grant_declarations_reach_the_wire(tmp_path):
-    extension = Extension("tools", description="Tools")
+    extension = Plugin("tools", description="Tools")
     extension.grant(tmp_path, "read_write", reason="Cache")
     extension.grant("/opt/jdk", reason="JDK")
     assert extension._compile()._spec()["grants"] == [
@@ -318,7 +318,7 @@ def test_grant_declarations_reach_the_wire(tmp_path):
         {"marker": "grant", "path": "/opt/jdk", "mode": "read", "reason": "JDK"},
     ]
     for mode, reason, message in [("write", "JDK", "mode"), ("read", " ", "reason")]:
-        invalid = Extension("tools", description="Tools")
+        invalid = Plugin("tools", description="Tools")
         invalid.grant("/opt/jdk", mode, reason=reason)
         with pytest.raises(ValueError, match=message):
             invalid._compile()._spec()
@@ -327,7 +327,7 @@ def test_grant_declarations_reach_the_wire(tmp_path):
 
 
 def test_permissions_reach_the_manifest_in_one_object(tmp_path):
-    extension = Extension(
+    extension = Plugin(
         "tools",
         description="Tools",
         permissions={
@@ -349,7 +349,7 @@ def test_permissions_reach_the_manifest_in_one_object(tmp_path):
         "env": ["TOOLS_TOKEN"],
         "executables": {"git": {"reason": "Read history.", "network": ["github.com"]}},
     }
-    assert "permissions" not in Extension("bare", description="Bare").to_declaration()
+    assert "permissions" not in Plugin("bare", description="Bare").to_declaration()
 
 
 @pytest.mark.parametrize(
@@ -364,4 +364,4 @@ def test_permissions_reach_the_manifest_in_one_object(tmp_path):
 )
 def test_permissions_refuse_unknown_or_invalid_entries(permissions, message):
     with pytest.raises(ValueError, match=message):
-        Extension("tools", description="Tools", permissions=permissions)._compile()
+        Plugin("tools", description="Tools", permissions=permissions)._compile()

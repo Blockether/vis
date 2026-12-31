@@ -53,7 +53,7 @@ impl Save {
             .unwrap_or("");
         let raw = document(original)?;
         if project {
-            location(original, has_extensions(&raw))?;
+            location(original, has_plugins(&raw))?;
         }
         Ok(Self {
             project,
@@ -95,7 +95,7 @@ impl Save {
             }
         }
         if self.lock.symlink_metadata().is_ok_and(|m| !m.is_file()) {
-            return Err(bad("Refusing a symbolic extension-save lock"));
+            return Err(bad("Refusing a symbolic plugin save lock"));
         }
         let _lock = discovery::lock(&self.lock)?;
         self.check_unchanged()?;
@@ -103,12 +103,12 @@ impl Save {
             return Ok(());
         }
         let mut next = self.raw.clone();
-        document::set(&mut next, &[Key::Extensions.into(), name.into()], &row);
+        document::set(&mut next, &[Key::Plugins.into(), name.into()], &row);
         vis_config::validate(&next).map_err(|_| invalid())?;
         let text = if self.project {
             project_text(
                 before.as_deref().unwrap_or(""),
-                has_extensions(&self.raw),
+                has_plugins(&self.raw),
                 name,
                 &row,
             )?
@@ -117,7 +117,7 @@ impl Save {
         };
         if document(&text)? != next {
             return Err(bad(
-                "Cannot preserve this YAML layout while saving the extension",
+                "Cannot preserve this YAML layout while saving the plugin",
             ));
         }
         discovery::write_atomic(path, text.as_bytes())
@@ -136,8 +136,8 @@ impl Save {
     }
 }
 
-fn has_extensions(document: &Value) -> bool {
-    document::get(document, &[Key::Extensions.into()]).is_some()
+fn has_plugins(document: &Value) -> bool {
+    document::get(document, &[Key::Plugins.into()]).is_some()
 }
 
 fn document(text: &str) -> io::Result<Value> {
@@ -157,10 +157,10 @@ fn declared(document: &Value, name: &str) -> io::Result<Option<Declared>> {
     #[derive(Deserialize)]
     struct Document {
         #[serde(default)]
-        extensions: BTreeMap<String, Declared>,
+        plugins: BTreeMap<String, Declared>,
     }
     let mut document = Document::deserialize(document).map_err(|_| invalid())?;
-    Ok(document.extensions.remove(name))
+    Ok(document.plugins.remove(name))
 }
 
 fn read(path: &Path) -> io::Result<Option<String>> {
@@ -181,7 +181,7 @@ fn read(path: &Path) -> io::Result<Option<String>> {
 }
 
 fn invalid() -> io::Error {
-    bad("Use valid YAML configuration before saving an extension declaration")
+    bad("Use valid YAML configuration before saving a plugin declaration")
 }
 
 fn layout() -> io::Error {
@@ -211,9 +211,9 @@ fn match_source(
     };
     if existing != *want {
         return Err(bad(if overlay {
-            "A project overlay overrides this extension declaration"
+            "A project overlay overrides this plugin declaration"
         } else {
-            "An extension declaration already exists with different settings; edit it and run extension sync"
+            "A plugin declaration already exists with different settings; edit it and run plugin sync"
         }));
     }
     Ok(())
@@ -251,7 +251,7 @@ fn location(text: &str, has_field: bool) -> io::Result<Option<(usize, usize, Opt
             return Err(layout());
         }
         if let Some((head, tail)) = form.split_once(':')
-            && Key::Extensions.is(unquoted(head))
+            && Key::Plugins.is(unquoted(head))
         {
             let value = tail.split_once('#').map_or(tail, |(value, _)| value).trim();
             let empty = (value == "{}").then(|| line.find("{}")).flatten();
@@ -312,7 +312,7 @@ fn project_text(text: &str, has_field: bool, name: &str, entry: &Declared) -> io
             })
             .unwrap_or(text.len());
         result.push_str(&text[..end]);
-        document::set(&mut content, &[Key::Extensions.into(), name.into()], entry);
+        document::set(&mut content, &[Key::Plugins.into(), name.into()], entry);
         (end, "")
     };
     if !result.is_empty() && !result.ends_with('\n') {
@@ -336,7 +336,7 @@ mod tests {
 
     #[test]
     fn save_preserves_comments_newlines_and_project_fields() {
-        let input = "# Keep this\r\nextensions: {} # Keep this too\r\nruntime: fixture\r\n...\r\n";
+        let input = "# Keep this\r\nplugins: {} # Keep this too\r\nruntime: fixture\r\n...\r\n";
         let entry = Declared {
             source: "./fixture".into(),
             ..Declared::default()
@@ -344,19 +344,19 @@ mod tests {
         let saved = project_text(input, true, "fixture", &entry).unwrap();
         assert_eq!(
             document(&saved).unwrap(),
-            json!({"extensions":{"fixture":{"source":"./fixture"}},"runtime":"fixture"})
+            json!({"plugins":{"fixture":{"source":"./fixture"}},"runtime":"fixture"})
         );
-        assert!(saved.starts_with("# Keep this\r\nextensions:  # Keep this too\r\n"));
+        assert!(saved.starts_with("# Keep this\r\nplugins:  # Keep this too\r\n"));
         assert!(saved.ends_with("runtime: fixture\r\n...\r\n"));
-        assert!(location("extensions: {other: {}}\n", true).is_err());
-        assert!(location("extensions: {}\nextensions: {}\n", true).is_err());
+        assert!(location("plugins: {other: {}}\n", true).is_err());
+        assert!(location("plugins: {}\nplugins: {}\n", true).is_err());
     }
 
     /// `commit` puts a row into the map, so another value there must stop before it.
     #[test]
-    fn extensions_that_are_no_map_are_refused_and_not_replaced() {
+    fn plugins_that_are_no_map_are_refused_and_not_replaced() {
         for other in ["[]", "null", "text", "1"] {
-            assert!(document(&format!("extensions: {other}\n")).is_err());
+            assert!(document(&format!("plugins: {other}\n")).is_err());
         }
     }
 }

@@ -100,17 +100,17 @@ vis-agent automations delete 9f2c1a44          # also deletes its runs
 
 Use `--json` with `list` or `show` for gateway JSON. Errors go to stderr with exit status 2.
 
-## Automations from extensions
+## Automations from plugins
 
-An [extension automation](extension-api.md#automations) runs a Python function without a
+A [plugin automation](plugin-api.md#automations) runs a Python function without a
 provider request or tokens, for example to sync every hour. Its description is the task. The declaration picks a
 `temporary` or `persistent` session in the project folder.
 
-Add only trusted projects. Vis loads their extensions in the background on add. After startup,
-it loads global and project extensions in the background, including archived projects.
-Vis registers each declared automation when its extension loads.
+Add only trusted projects. Vis loads their plugins in the background on add. After startup,
+it loads global and project plugins in the background, including archived projects.
+Vis registers each declared automation when its plugin loads.
 
-Edit the extension to change its automation. The [commands](#manage-automations) `run`, `pause`,
+Edit the plugin to change its automation. The [commands](#manage-automations) `run`, `pause`,
 `resume`, and `delete` still apply.
 
 | Change | Effect |
@@ -118,8 +118,8 @@ Edit the extension to change its automation. The [commands](#manage-automations)
 | Pause | Stays paused across loads. |
 | Delete | Deletes the automation and runs. The next load adds it again. Pause to stop runs. |
 | Remove the declaration | Deletes the automation at the next load. |
-| Remove the extension or delete its project | Deletes its automations and runs. |
-| Extension file fails to load | Keeps automations and runs. |
+| Remove the plugin or delete its project | Deletes its automations and runs. |
+| Plugin file fails to load | Keeps automations and runs. |
 | Archive the project | Automations keep running. Pause to stop runs. |
 | Move the project | Automations move with it. |
 
@@ -265,4 +265,4 @@ Vis drops repeats by delivery ID from `X-GitHub-Delivery`, `webhook-id`, `X-Gitl
 | Webhook timestamp window | 300 seconds |
 | Payload value in a prompt | 4000 bytes |
 | Callback attempts | 6 with a 10-second timeout each |
-| Extension run | 180 minutes |
+| Plugin run | 180 minutes |

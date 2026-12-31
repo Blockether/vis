@@ -164,10 +164,10 @@ Agent requests return HTTP 403.
 | List live views | `View.list(session=session)` | `client.routes.get_session_views_live(session_id)` |
 | Read one live view or app | `View.get(view_id, session=session)` | `client.routes.get_session_views_live_view(session_id, view_id)` |
 | Read a page of a log node | No typed call | `client.routes.get_session_views_live_log(session_id, view_id, node_id, query=...)` |
-| Open or adopt a global app | `View.open(..., placement="global")` | `client.routes.post_apps(body=...)` |
-| List the global apps | `View.list(scope="global")` | `client.routes.get_apps(query=...)` |
-| Read one global app | `client.routes.get_app(view_id)` | `client.routes.get_app(view_id)` |
-| Press a button in a global app | `view.action(action)` | `client.routes.post_app_actions(view_id, body=...)` |
+| Open or adopt a global app | `View.open(..., placement="global")` | `client.routes.post_live_views(body=...)` |
+| List the global apps | `View.list(scope="global")` | `client.routes.get_live_views(query=...)` |
+| Read one global app | `client.routes.get_live_view(view_id)` | `client.routes.get_live_view(view_id)` |
+| Press a button in a global app | `view.action(action)` | `client.routes.post_live_view_actions(view_id, body=...)` |
 
 ## Create a session
 
@@ -188,7 +188,7 @@ row = client.routes.post_sessions(body={**options, "sources": ["project"], "exte
 | Option | Effect |
 |---|---|
 | `sources` | The configuration tiers that the session reads: `global`, `project`, both, or none. [Leave out global or project configuration](configuration.md#leave-out-global-or-project-configuration) describes each tier |
-| `extensions` | Keeps the named extensions, or turns off each `-name` entry. An empty list turns off every optional extension |
+| `extensions` | Keeps the named plugins, or turns off each `-name` entry. An empty list turns off every optional plugin |
 | `project_id`, `space_ids` | File the new session at creation. `space_ids` lists its Private Spaces. |
 | `idempotency_key` | For 10 minutes, the same key returns the session that the first request made, also while that request still runs. A key has 1 to 200 characters |
 
@@ -196,12 +196,12 @@ Use a fresh key for each new session. Failed requests release their keys for ret
 
 | Error | Fix |
 |---|---|
-| 400 for unknown tier or extension | Use known names. |
+| 400 for unknown tier or plugin | Use known names. |
 | 400 `not-a-directory` | Set `root` to an existing directory. No session was created. |
 
 ## Read the key bindings
 
-Extensions can [bind keys](extension-api.md#key-bindings) to slash commands, terminal verbs, and functions.
+Plugins can [bind keys](plugin-api.md#key-bindings) to slash commands, terminal verbs, and functions.
 
 ```python
 from blockether.vis import keybindings
@@ -210,7 +210,7 @@ for binding in keybindings.list(session=session):
     print(binding)
 ```
 
-`client.routes.get_session_keybindings(session.id)` gives raw records in extension, then declaration order.
+`client.routes.get_session_keybindings(session.id)` gives raw records in plugin, then declaration order.
 
 | Binding | Fields |
 |---|---|
@@ -221,12 +221,12 @@ for binding in keybindings.list(session=session):
 
 ### Run a key binding
 
-Call a function binding by extension, key, and group, without a terminal.
+Call a function binding by plugin, key, and group, without a terminal.
 
 ```python
 from blockether.vis import keybindings
 
-result = keybindings.run("deploy", "D", group="Extensions", session=session)
+result = keybindings.run("deploy", "D", group="Plugins", session=session)
 print(result)
 ```
 
@@ -404,7 +404,7 @@ async def follow(session, turn, seconds=60):
 | Where | What to read |
 |---|---|
 | `event.activity` | Full receipt with immutable rows, outcome counts, and evidence. `groups` groups by operation and `argument_groups` by identical arguments. Both leave `rows` and serialization intact. |
-| Row with persistent `handle_id` | The head gives the latest outcome. Expand `children` for states and evidence per call. The ID is scoped to the extension and Python form. [Link receipts](extension-api.md#link-receipts-for-one-operation) |
+| Row with persistent `handle_id` | The head gives the latest outcome. Expand `children` for states and evidence per call. The ID is scoped to the plugin and Python form. [Link receipts](plugin-api.md#link-receipts-for-one-operation) |
 | `event.view` | Decoded form, live view, patch, or close event. `types.read_event` reads a saved event offline and returns a `types.Event`. On close, `event.view.result` gives the receipt and `result.to_wire()` gives JSON data. |
 
 ```python
@@ -438,7 +438,7 @@ result = event.view.result
 
 ## Track Tasks
 
-The list has the shells of the session: each command that the agent, an extension or an SDK client runs. A finished shell stays in the list until its agent has read the end. After that, read it by ID. An unknown ID raises `errors.GatewayError` with 404.
+The list has the shells of the session: each command that the agent, a plugin or an SDK client runs. A finished shell stays in the list until its agent has read the end. After that, read it by ID. An unknown ID raises `errors.GatewayError` with 404.
 
 ```python
 for row in client.routes.get_session_tasks(session_id)["tasks"]:
@@ -812,7 +812,7 @@ for view in View.list(session=session):
 |---|---|
 | [`placement`](live-views.md#choose-a-placement) | `inline`, `panel`, or `attachment`. Default includes all except archived apps. |
 | `archived` true | Only archived [apps](live-views.md#apps). |
-| Panel fields | `placement`, `key`, `extension`, and `is_stale`. After a gateway restart, `is_stale` stays true until the extension reloads. Use `connect` on a stale app if `is_reconnectable` is true. |
+| Panel fields | `placement`, `key`, `extension`, and `is_stale`. After a gateway restart, `is_stale` stays true until the plugin reloads. Use `connect` on a stale app if `is_reconnectable` is true. |
 
 ### Change an input or press a button
 
@@ -830,7 +830,7 @@ view.action({"action": "activate", "node_id": "refresh"})
 | `activate` | Presses a button or a selectable card |
 | `submit` | Presses a submit button. [Collect input in a view](live-views.md#collect-input-in-a-view) lists the `values` that it sends |
 | `shortcut` | Presses a shortcut. An accepted press answers the `shortcut` id. A key without a shortcut answers `is_accepted` false and `reason` `unbound` |
-| `connect` | Connects a stale app with `is_reconnectable` true again, as the clients do when a person opens the app. Vis calls the [`on_reload` hook](live-views.md#after-a-reload-of-your-extension) of the app. A refusal returns 409 with `reason` `disconnected` |
+| `connect` | Connects a stale app with `is_reconnectable` true again, as the clients do when a person opens the app. Vis calls the [`on_reload` hook](live-views.md#after-a-reload-of-your-plugin) of the app. A refusal returns 409 with `reason` `disconnected` |
 
 ### Run an app from a program
 
@@ -846,7 +846,7 @@ app = View.attach(
 )
 ```
 
-`View.attach` returns a `View`. Use `View.open` for nodes without an app declaration, `View.update` to replace them, and `View.close` to close. For a raw envelope, use `client.routes.post_session_apps(session.id, body=...)`.
+`View.attach` returns a `View`. Use `View.open` for nodes without an app declaration, `View.update` to replace them, and `View.close` to close. For a raw envelope, use `client.routes.post_session_view_launch(session.id, body=...)`.
 
 ### Run a global app from a program
 
@@ -858,7 +858,7 @@ from blockether.vis import View, ui
 app = View.open("Build lights", ui.button("refresh", label="Refresh"), placement="global", key="lights", on_event=print)
 ```
 
-Use `View.list(scope="global")` or read a raw record with `client.routes.get_app(view_id)`. Keep durable data in your own store. Reopen with the same key and data after restart.
+Use `View.list(scope="global")` or read a raw record with `client.routes.get_live_view(view_id)`. Keep durable data in your own store. Reopen with the same key and data after restart.
 
 ### Read a log page
 

@@ -7,14 +7,14 @@ from pathlib import Path
 from types import ModuleType
 
 import pytest
-from blockether.vis import Agent, Extension, activity, testing
+from blockether.vis import Agent, Plugin, activity, testing
 from sdk_paths import VIS, call_example
 from test_agent_extension_lifecycle import gateway as gateway
 
 
 @pytest.fixture
 def recipe(tmp_path, monkeypatch):
-    document = VIS / "resources/vis-docs/extension-design.md"
+    document = VIS / "resources/vis-docs/plugin-design.md"
     source = re.search(
         r"```python\n# code_quality.py\n(.*?)\n```",
         document.read_text(encoding="utf-8"),
@@ -112,7 +112,7 @@ def test_registered_check_presents_the_edit_check_fix_cycle(recipe, gateway):
     assert symbol["activity"]["show_start"] is False
     client, server, _ = gateway
     # The context and edit hooks are host-only; the callback is also a script tool.
-    tool = Extension(module.ext.name, description=module.ext.description)
+    tool = Plugin(module.ext.name, description=module.ext.description)
     tool.tool(
         module.check_nesting,
         activity=activity.Activity(
@@ -121,7 +121,7 @@ def test_registered_check_presents_the_edit_check_fix_cycle(recipe, gateway):
             render=module.present_nesting,
         ),
     )
-    with Agent("/work", client=client, extensions=[tool]) as agent:
+    with Agent("/work", client=client, plugins=[tool]) as agent:
         sid = agent.session.id
 
         def invoke(call_id):

@@ -73,7 +73,7 @@ def test_session_root_tracks_outside_process_directory(tmp_path, monkeypatch):
 
 
 def test_project_root_tracks_outside_process_directory(tmp_path, monkeypatch):
-    # Regression, #399: an extension reads its project root the same way inside and outside Vis.
+    # Regression, #399: a plugin reads its project root the same way inside and outside Vis.
     monkeypatch.chdir(tmp_path)
     assert vis.context.project_root() == tmp_path
     assert isinstance(vis.context.project_root(), Path)
@@ -90,7 +90,7 @@ def test_python_dependency_sync_defaults_to_auto_outside_vis():
 
 
 def test_python_runtime_finds_vis_outside_the_engine(tmp_path, monkeypatch):
-    # Regression, #479: an extension must not search PATH or guess the Vis home itself.
+    # Regression, #479: a plugin must not search PATH or guess the Vis home itself.
     agent = tmp_path / "bin" / "vis-agent"
     agent.parent.mkdir()
     agent.write_text("#!/bin/sh\n")
@@ -181,7 +181,7 @@ def test_registration_leaves_unset_declared_env_unset(monkeypatch):
         "VIS_TEST_TOKEN": "from-the-environment"
     }
     module = ModuleType("env_example")
-    module.ext = vis.Extension(
+    module.ext = vis.Plugin(
         name="env-example", description="Env", permissions={"env": names}
     )
     assert discover(module, resolve_env=_outside.declare_env) is module.ext
@@ -383,7 +383,7 @@ def _painted(nodes):
 
 def test_a_live_view_outside_is_a_transcript_and_a_readable_state(capsys):
     # Nobody is watching a pane out here, so stderr carries the story and the
-    # host still holds the nodes: an extension polling its own view reads the
+    # host still holds the nodes: a plugin polling its own view reads the
     # same truth it would read inside a session.
     with View.open(
         "Deploy",

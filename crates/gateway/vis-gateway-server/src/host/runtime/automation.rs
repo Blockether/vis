@@ -86,7 +86,7 @@ impl Installed {
             ApiError::new(
                 503,
                 "automation-error",
-                "The extension automation host is not available.",
+                "The plugin automation host is not available.",
             )
         };
         let Some(resources) = self.resources.clone() else {
@@ -157,7 +157,7 @@ impl Installed {
                 let start = Instant::now();
                 let reply = match runtime {
                     Ok(runtime) => run_automation(home, &resources, runtime, &host, call).await,
-                    Err(_) => Err("The extension automation host is not available.".into()),
+                    Err(_) => Err("The plugin automation host is not available.".into()),
                 };
                 let outcome = reply.and_then(outcome);
                 let duration = start.elapsed().as_millis().min(i64::MAX as u128) as i64;

@@ -2,12 +2,9 @@ import { expect, test } from 'vitest';
 import { readFileSync, readdirSync } from 'node:fs';
 import { JSDOM } from 'jsdom';
 import sharp from 'sharp';
-import { origin, catalogMetadata, extensionIcon, sitemap } from './web/discovery.js';
-import { renderPage } from './web/render.js';
-import items from './web/catalog.fixture.json';
-
+import { origin, metadataHead, sitemap } from './discovery.js';
 const read = (name) => readFileSync('dist/' + name, 'utf8');
-const icon = JSDOM.fragment(extensionIcon).firstElementChild.outerHTML;
+const sdkHome = 'python-sdk-api/blockether/vis.html';
 function xmlLocations(text) {
   const dom = new JSDOM(text, { contentType: 'application/xml' });
   try {
@@ -57,11 +54,6 @@ test('every generated document has canonical metadata, an accessible icon and a 
       expect(d.querySelector('link[type="text/markdown"]').getAttribute('href')).toBe('/' + md);
       expect(read('llms.txt')).toContain(origin + '/' + md);
       expect(read('llms-full.txt')).toContain(read(md));
-      expect(d.querySelector('.center-link').getAttribute('aria-label')).toBe('Extension Center');
-      expect(d.querySelector('.center-link').getAttribute('title')).toBe('Extension Center');
-      expect(d.querySelector('.center-link svg').outerHTML).toBe(icon);
-      expect(d.querySelector('.center-link').textContent).toBe('');
-      expect(d.querySelector('.side a[href="/extensions/"]').textContent).toBe('Extension Center');
     } finally {
       dom.window.close();
     }
@@ -72,10 +64,9 @@ test('every generated document has canonical metadata, an accessible icon and a 
   expect(xmlLocations(read('sitemap.xml'))).toEqual([
     origin + '/sitemap-docs.xml',
     origin + '/sitemap-python-sdk.xml',
-    origin + '/extensions/sitemap.xml',
   ]);
   expect(read('robots.txt')).toContain('Sitemap: ' + origin + '/sitemap.xml');
-  expect(read('llms.txt')).toContain(origin + '/extensions/llms.txt');
+  expect(read('llms.txt')).toContain(origin + '/python-sdk-api/');
   expect(readdirSync('dist')).not.toContain('source.json');
 });
 
@@ -157,12 +148,10 @@ test('the manifest points to the transparent app icons with matching sizes', () 
   );
 });
 
-test('docs, SDK and catalog pages replace every cached icon URL, including the touch icon', () => {
+test('manual and SDK pages replace every cached icon URL, including the touch icon', () => {
   for (const html of [
     read('rationale.html'),
-    read('python-sdk-api/blockether/vis.html'),
-    renderPage({ items }),
-    renderPage({ items, item: items[0] }),
+    read(sdkHome),
   ]) {
     const dom = new JSDOM(html);
     try {
@@ -186,11 +175,10 @@ test('docs, SDK and catalog pages replace every cached icon URL, including the t
   }
 });
 
-test('docs and catalog previews use a separate opaque social image with room around the logo', async () => {
+test('manual and SDK previews use a separate opaque social image with room around the logo', async () => {
   for (const html of [
     read('index.html'),
-    renderPage({ items }),
-    renderPage({ items, item: items[0] }),
+    read(sdkHome),
   ]) {
     const dom = new JSDOM(html);
     try {
@@ -226,41 +214,22 @@ test('docs and catalog previews use a separate opaque social image with room aro
   expect(info.height).toBeGreaterThan(300);
   expect(info.height).toBeLessThanOrEqual(480);
 });
-test('catalog SSR supplies item-specific metadata and never turns metadata into executable markup', () => {
-  const item = {
-    ...items[0],
-    repository: 'Example/GitHub-Tools',
-    owner: 'Example',
-    name: 'Quoted "name"',
-    description: 'Text <tag> & punctuation',
-  };
-  const dom = new JSDOM(renderPage({ items: [item], item }));
+test('static metadata escapes manual text and sitemap paths', () => {
+  const title = 'Quoted "title" & <tag>';
+  const description = 'Example </script> and <script> tags';
+  const path = '/docs.html';
+  const dom = new JSDOM(metadataHead({ title, description, path }));
   try {
     const d = dom.window.document;
-    expect(d.querySelector('meta[name="description"]').content).toBe(item.description);
-    expect(d.querySelector('link[rel="canonical"]').href).toBe(
-      origin + '/extensions/example/github-tools',
-    );
+    expect(d.title).toBe(title);
+    expect(d.querySelector('meta[name="description"]').content).toBe(description);
+    expect(d.querySelector('link[rel="canonical"]').href).toBe(origin + path);
+    expect(d.querySelectorAll('script')).toHaveLength(1);
     const schema = JSON.parse(d.querySelector('script[type="application/ld+json"]').textContent);
-    expect(schema.description).toBe(item.description);
+    expect(schema.description).toBe(description);
     expect(schema.publisher.url).toBe('https://blockether.com/');
-    expect(schema.mainEntity).toMatchObject({
-      '@type': 'SoftwareSourceCode',
-      name: item.repository.toLowerCase(),
-      codeRepository: item.repository_url,
-      version: item.version,
-      programmingLanguage: 'Python',
-    });
-    expect(d.title).toBe(item.repository.toLowerCase() + ' · Vis · Blockether');
-    expect(d.querySelectorAll('head script')).toHaveLength(1);
-    expect(d.querySelector('link[rel="icon"][sizes="48x48"]').getAttribute('href')).toBe(
-      '/vis-cut-48.png',
-    );
   } finally {
     dom.window.close();
   }
-  expect(catalogMetadata({ error: 'Unavailable' })).toContain('noindex, follow');
-  expect(catalogMetadata({ detailError: true })).toContain('noindex, follow');
-  expect(catalogMetadata({ search: '?q=example' })).toContain('href="' + origin + '/extensions/"');
-  expect(xmlLocations(sitemap(['/extensions/']))).toEqual([origin + '/extensions/']);
+  expect(xmlLocations(sitemap(['/a&b.html']))).toEqual([origin + '/a&b.html']);
 });

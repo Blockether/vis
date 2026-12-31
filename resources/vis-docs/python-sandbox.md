@@ -9,7 +9,7 @@ Install Python 3.12 or newer on the gateway machine. Vis uses that Python; it do
 See [which Python Vis uses](configuration.md#python-interpreter) to choose one and check it with
 `vis-agent doctor`.
 
-Each session has its own state. Trusted extensions use a separate namespace. The agent finds
+Each session has its own state. Trusted plugins use a separate namespace. The agent finds
 functions such as `grep`, `ls`, and `bash` with `apropos` and reads their docs with `doc`.
 
 ### Unbalanced quotes and brackets
@@ -107,7 +107,7 @@ generators, lambdas and decorated functions live only in the worker. If a name i
 again. One pickled value can have 1 MiB, and all of them 4 MiB. Vis does not save a larger value. If
 not all values fit, the ones that you set last stay.
 
-## Experiment with extension declarations
+## Experiment with plugin declarations
 
 Use `py3` to try declarations or inspect types from the bundled `blockether.vis`, with no
 `vis-agent` install.
@@ -115,12 +115,12 @@ Use `py3` to try declarations or inspect types from the bundled `blockether.vis`
 ```python
 import inspect
 
-from blockether.vis import Extension, activity
+from blockether.vis import Plugin, activity
 
 print(inspect.signature(activity.ActivityProgress))
 print(activity.ActivityProgress("Inspect SDK", value=1, total=2).to_wire())
 
-ext = Extension("greeting-example", description="Greet one person.", alias="greet")
+ext = Plugin("greeting-example", description="Greet one person.", alias="greet")
 
 
 @ext.tool
@@ -133,7 +133,7 @@ print(inspect.signature(greet))
 ```
 
 Imports keep the same file, process, and network limits. A `py3` declaration is a test without
-registration or host or client bindings. [Load the extension](extending.md) to test host operations
+registration or host or client bindings. [Load the plugin](extending.md) to test host operations
 in its own process. For another interpreter, use the [Python SDK](python-sdk.md).
 
 ## Reading tool results
@@ -145,7 +145,7 @@ Read the session ID with `ctx["session"]["id"]` and the current block with `ctx[
 `r.status` read the same field. `apropos(pattern)` returns `(type, name, body)` records with
 attribute access, indexing, and `doc(row)`. Printing shows one row per symbol.
 
-Extension results expose read-only public fields. A `PageList` result has `r.results`,
+Plugin results expose read-only public fields. A `PageList` result has `r.results`,
 `r["results"]`, and `r.total` without the original methods.
 
 | To | Use |
@@ -156,10 +156,10 @@ Extension results expose read-only public fields. A `PageList` result has `r.res
 | Compare fields across record classes or with a dictionary | Equality |
 | Read a field named like a dictionary method | `r["items"]`. `r.items` is the method. |
 | Find valid fields | **Model schemas** in `doc(tool)`, or the error for a missing field, e.g. `KeyError` for `r["methods"]` or `AttributeError` for `r.methods` |
-| Read a [field-backed sequence](extension-api.md#field-backed-sequences) | Iteration, `len(r)`, `r[0]`, and `x in r` use rows. Empty sequences are false. `json.dump(r, file)` then writes `{}`. Use `file.write(json.dumps(r))`. |
+| Read a [field-backed sequence](plugin-api.md#field-backed-sequences) | Iteration, `len(r)`, `r[0]`, and `x in r` use rows. Empty sequences are false. `json.dump(r, file)` then writes `{}`. Use `file.write(json.dumps(r))`. |
 | Iterate other records | Iteration yields field names. |
 
-| [Session lookup](extension-api.md#find-and-read-sessions) | Result |
+| [Session lookup](plugin-api.md#find-and-read-sessions) | Result |
 | --- | --- |
 | `read_session()` | Index of turns, iterations, blocks and logs |
 | `read_session(turn=N)` or `from_turn=A, to_turn=B` | The same for those turns |
@@ -303,8 +303,8 @@ also cover imports.
 
 Missing packages raise `ModuleNotFoundError` on import. Install packages explicitly.
 
-Extension packages use their own environment. Their dependencies are not added to `py3`.
-See [project environments](configuration.md#python-extension-environment) for the Python REPL and
+Plugin packages use their own environment. Their dependencies are not added to `py3`.
+See [project environments](configuration.md#python-plugin-environment) for the Python REPL and
 pytest. To run Python with session tools and no model, use
 [`client.routes.post_session_run`](sessions-api.md#operations).
 
@@ -313,7 +313,7 @@ pytest. To run Python with session tools and no model, use
 A locked uv project can install its package and local dependencies as editable. Its `.pth` files or
 import hooks point to the checkout. After editing Python, run `/reload` to refresh imports and tools
 without sync or restart. Sync after dependency or packaging changes.
-[Editable-project guide](extension-development.md)
+[Editable-project guide](plugin-development.md)
 
 Imports can stay stale until reload, and running calls can keep old bindings. Native libraries don't
 reload. Keep sources inside allowed roots. Installation grants no access. Check the import with
@@ -389,7 +389,7 @@ separately. Set its path under [Python interpreter](configuration.md#python-inte
 ## TLS compatibility
 
 In user or project YAML, `runtime_settings.python.tls_strict` defaults to `true`. Setting it to
-`false` disables strict X.509 validation in the sandbox and trusted extensions. Trust and hostname checks stay on.
+`false` disables strict X.509 validation in the sandbox and trusted plugins. Trust and hostname checks stay on.
 [Risks and reload steps](configuration.md#python-tls-validation)
 
 ## Diagnosing an unresponsive session

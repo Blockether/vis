@@ -14,8 +14,8 @@ __all__ = [
     "NoCall",
     "WrongClient",
     "PermissionDenied",
-    "ExtensionNotFound",
-    "AmbiguousExtension",
+    "PluginNotFound",
+    "AmbiguousPlugin",
     "TransportError",
     "NotSupported",
     "VisTimeout",
@@ -55,7 +55,7 @@ class ViewClosed(VisError):
 
 
 class NotBound(VisError, RuntimeError):
-    """No binding: the code runs outside an extension and outside a client block."""
+    """No binding: the code runs outside a plugin and outside a client block."""
 
 
 class NoSession(VisError, RuntimeError):
@@ -63,7 +63,7 @@ class NoSession(VisError, RuntimeError):
 
 
 class NoCall(VisError, RuntimeError):
-    """The operation needs an extension callback (tool, slash command, hook)."""
+    """The operation needs a plugin callback (tool, slash command, hook)."""
 
 
 class WrongClient(VisError, RuntimeError):
@@ -77,12 +77,12 @@ class PermissionDenied(VisError, PermissionError):
     code: str
 
 
-class ExtensionNotFound(VisError, LookupError):
-    """The loader found no module-level ``Extension`` and no entry point."""
+class PluginNotFound(VisError, LookupError):
+    """The loader found no module-level ``Plugin`` and no entry point."""
 
 
-class AmbiguousExtension(VisError, LookupError):
-    """The loader found more than one module-level ``Extension``."""
+class AmbiguousPlugin(VisError, LookupError):
+    """The loader found more than one module-level ``Plugin``."""
 
 
 class TransportError(VisError, RuntimeError):

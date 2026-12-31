@@ -26,7 +26,7 @@ pub(super) struct Source {
 }
 
 fn source_limit() -> io::Error {
-    bad("The loose extension sources exceed their limit.")
+    bad("The loose plugin sources exceed their limit.")
 }
 
 fn children(
@@ -64,7 +64,7 @@ fn matches(discovery: &Discovery, path: &Path, implicit: bool) -> bool {
 fn expand_glob(path: &Path) -> io::Result<(Vec<PathBuf>, bool)> {
     if !path.is_absolute() || text(path)?.chars().count() > 4096 {
         return Err(bad(
-            "Use an absolute extension glob of at most 4096 characters.",
+            "Use an absolute plugin glob of at most 4096 characters.",
         ));
     }
     let mut paths = vec![PathBuf::from("/")];
@@ -79,12 +79,12 @@ fn expand_glob(path: &Path) -> io::Result<(Vec<PathBuf>, bool)> {
                     });
                     continue;
                 }
-                _ => return Err(bad("Use a local extension glob.")),
+                _ => return Err(bad("Use a local plugin glob.")),
             }
         };
         let segment = segment
             .to_str()
-            .ok_or_else(|| bad("Use UTF-8 extension paths."))?;
+            .ok_or_else(|| bad("Use UTF-8 plugin paths."))?;
         if !segment.contains(['*', '?', '[']) {
             let mut existing = Vec::new();
             for mut path in paths {
@@ -97,9 +97,9 @@ fn expand_glob(path: &Path) -> io::Result<(Vec<PathBuf>, bool)> {
             continue;
         }
         if segment.contains("**") {
-            return Err(bad("Name each directory level in an extension glob."));
+            return Err(bad("Name each directory level in a plugin glob."));
         }
-        let glob = vis_tools::PathGlob::new(segment).map_err(|_| bad("Invalid extension glob."))?;
+        let glob = vis_tools::PathGlob::new(segment).map_err(|_| bad("Invalid plugin glob."))?;
         let mut expanded = Vec::new();
         for path in paths {
             let (matches, overflow) = children(&path, |candidate| {
@@ -183,7 +183,7 @@ fn globs(config: &[Value; 4], user: &Path, tiers: &[(Tier, &Path)]) -> Vec<io::R
                 let path = expand(Path::new(&*value), user);
                 Ok(base.join(path))
             } else {
-                Err(bad("A glob source cannot have other extension keys."))
+                Err(bad("A glob source cannot have other plugin keys."))
             })
         })
         .collect()
@@ -194,16 +194,14 @@ fn read(path: &Path, user: &Path, home: &Path, project: bool) -> io::Result<Sour
         .file_name()
         .and_then(|name| name.to_str())
         .filter(|name| discovery_entry(name))
-        .ok_or_else(|| bad("Use a valid loose extension name."))?
+        .ok_or_else(|| bad("Use a valid loose plugin name."))?
         .to_owned();
     let directory = path
         .parent()
-        .ok_or_else(|| bad("Use a loose extension directory."))?
+        .ok_or_else(|| bad("Use a loose plugin directory."))?
         .canonical()?;
     if !vis_policy::extension_grant_permitted(&directory, user, home) {
-        return Err(bad(
-            "The loose extension source directory is not permitted.",
-        ));
+        return Err(bad("The loose plugin source directory is not permitted."));
     }
     let path = directory.join(&entry);
     let mut bytes = vec![];
@@ -211,7 +209,7 @@ fn read(path: &Path, user: &Path, home: &Path, project: bool) -> io::Result<Sour
         .take((DISCOVER_BYTES + 1) as u64)
         .read_to_end(&mut bytes)?;
     if bytes.len() > DISCOVER_BYTES {
-        return Err(bad("A loose extension exceeds 1 MiB."));
+        return Err(bad("A loose plugin exceeds 1 MiB."));
     }
     Ok(Source {
         path,
@@ -329,7 +327,7 @@ mod tests {
         let config = [
             Value::Null,
             Value::Null,
-            json!({"extensions": {"fixture": {"source": "code/*.py"}}}),
+            json!({"plugins": {"fixture": {"source": "code/*.py"}}}),
             Value::Null,
         ];
         let realm = ConfigSources {
@@ -368,7 +366,7 @@ mod tests {
         let config = [
             Value::Null,
             Value::Null,
-            json!({"extensions": {"fixture": {"source": "code/branch-*/fixture.py"}}}),
+            json!({"plugins": {"fixture": {"source": "code/branch-*/fixture.py"}}}),
             Value::Null,
         ];
         let run = || {
@@ -391,7 +389,7 @@ mod tests {
         assert_eq!(failed.len(), 1);
         assert_eq!(
             failed[0].error,
-            "The loose extension sources exceed their limit."
+            "The loose plugin sources exceed their limit."
         );
     }
 
@@ -436,7 +434,7 @@ mod tests {
             [LoadFailure {
                 extension: None,
                 file: Some(expected[256].clone()),
-                error: "The loose extension sources exceed their limit.".into(),
+                error: "The loose plugin sources exceed their limit.".into(),
             }]
         );
     }
@@ -469,7 +467,7 @@ mod tests {
             [LoadFailure {
                 extension: None,
                 file: Some(local.join("big.py")),
-                error: "A loose extension exceeds 1 MiB.".into(),
+                error: "A loose plugin exceeds 1 MiB.".into(),
             }]
         );
         assert_eq!(

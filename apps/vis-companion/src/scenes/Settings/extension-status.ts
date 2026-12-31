@@ -20,7 +20,7 @@ export interface ExtensionReloadReport {
 
 /**
  * The reload report. The summary counts each scanned scope and keeps failures visible. A machine
- * reload counts the project extensions, which reload only in Project settings. The directories and
+ * reload counts the project plugins, which reload only in Project settings. The directories and
  * extension names are details. Issues #348, #373 and #411.
  */
 export function extensionReloadStatus(
@@ -33,7 +33,7 @@ export function extensionReloadStatus(
   const details: string[] = [];
   if (!scopes.length) summary.push(`${result.loaded} loaded, ${result.failed} failed.`);
   for (const entry of scopes) {
-    const label = entry.scope === 'project' ? 'project extensions' : 'machine extensions';
+    const label = entry.scope === 'project' ? 'project plugins' : 'machine plugins';
     const title = label.charAt(0).toUpperCase() + label.slice(1);
     const failed = entry.failed > 0 ? `, ${entry.failed} failed` : '';
     summary.push(entry.loaded + entry.failed === 0 ? `No ${label}.` : `${title}: ${entry.loaded} loaded${failed}.`);
@@ -41,13 +41,13 @@ export function extensionReloadStatus(
     details.push(`${title} in ${entry.dirs.join(', ')}: ${names}.`);
   }
   if (global && project) {
-    const noun = project.count === 1 ? 'project extension reloads' : 'project extensions reload';
+    const noun = project.count === 1 ? 'project plugin reloads' : 'project plugins reload';
     summary.push(`${project.count} ${noun} in Project settings.`);
-    if (project.names.length) details.push(`Project extensions of ${project.label}: ${project.names.join(', ')}.`);
+    if (project.names.length) details.push(`Project plugins of ${project.label}: ${project.names.join(', ')}.`);
   } else if (global) {
-    summary.push('Project extensions reload in Project settings.');
+    summary.push('Project plugins reload in Project settings.');
   }
-  if (result.failed > 0) summary.push('Each failed extension shows its error.');
+  if (result.failed > 0) summary.push('Each failed plugin shows its error.');
   return { summary, details };
 }
 

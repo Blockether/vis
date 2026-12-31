@@ -87,9 +87,8 @@ pub struct BusCallOpen {
     /// Bounds: `minLength` 1, `maxLength` 200, `pattern`
     /// `^(#|(\*|[a-z0-9][a-z0-9_-]*)(\.(\*|[a-z0-9][a-z0-9_-]*))*(\.#)?)$`.
     pub pattern: String,
-    /// The subscribers that get a signal. 'global': each subscriber of the extension, in all
-    /// sessions and in the global app. 'session': only the subscribers in the session of the
-    /// publisher.
+    /// The subscribers that get a signal. 'global': each subscriber of the plugin, in all sessions
+    /// and in the global view. 'session': only the subscribers in the session of the publisher.
     #[serde(default, deserialize_with = "crate::foreign::given")]
     #[serde(skip_serializing_if = "Option::is_none")]
     pub scope: Option<crate::sessions::Reach>,
@@ -180,18 +179,16 @@ impl<'de> serde::Deserialize<'de> for BusCall {
 #[derive(Clone, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct BusPublication {
-    /// The topic of a signal: words of a-z, 0-9, '_' and '-', joined with '.'. Each extension has
-    /// its own topics. The first word 'vis' is for the signals of Vis: only the gateway publishes
-    /// them.
+    /// The topic of a signal: words of a-z, 0-9, '_' and '-', joined with '.'. Each plugin has its
+    /// own topics. The first word 'vis' is for the signals of Vis: only the gateway publishes them.
     /// Bounds: `minLength` 1, `maxLength` 200, `pattern`
     /// `^[a-z0-9][a-z0-9_-]*(\.[a-z0-9][a-z0-9_-]*)*$`.
     pub topic: String,
     /// The extension chooses the data of the signal.
     #[serde(deserialize_with = "crate::open::required")]
     pub data: Option<crate::open::Any>,
-    /// The subscribers that get a signal. 'global': each subscriber of the extension, in all
-    /// sessions and in the global app. 'session': only the subscribers in the session of the
-    /// publisher.
+    /// The subscribers that get a signal. 'global': each subscriber of the plugin, in all sessions
+    /// and in the global view. 'session': only the subscribers in the session of the publisher.
     pub scope: crate::sessions::Reach,
 }
 

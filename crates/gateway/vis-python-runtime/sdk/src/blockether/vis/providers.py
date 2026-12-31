@@ -528,7 +528,7 @@ def _provider_callback(
 
 @dataclass(frozen=True, slots=True)
 class _Provider:
-    """Pure provider declaration. `Extension.provider` adapts its callbacks to the host.
+    """Pure provider declaration. `Plugin.provider` adapts its callbacks to the host.
 
     Credential reads are passive, and only auth_fn may start a login. Callbacks are
     synchronous and may run without a session. Refresh accepts zero arguments or one

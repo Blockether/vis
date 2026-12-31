@@ -21,7 +21,7 @@ impl Directory {
                 if part == value)
         };
         if !component(runtime) || !component(name) {
-            return Err(bad("Invalid extension state directory name."));
+            return Err(bad("Invalid plugin state directory name."));
         }
         // Use the reference wire bytes, including escaped slashes and Unicode.
         let scope = vis_codec::wire::canonical_json_str(&(layer, text(directory)?));

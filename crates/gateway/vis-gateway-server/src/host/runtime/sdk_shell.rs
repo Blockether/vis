@@ -75,7 +75,7 @@ fn denied(message: &'static str) -> ApiError {
 /// A Shell write path that no grant of the extension covers. The error names it.
 fn outside_grants(path: &std::path::Path) -> ApiError {
     let message = format!(
-        "The extension has no read_write grant for {}. Declare it with the mode read_write.",
+        "The plugin has no read_write grant for {}. Declare it with the mode read_write.",
         path.display()
     );
     ApiError::new(403, "permission-denied", message.clone()).public(message)

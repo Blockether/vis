@@ -76,7 +76,7 @@ On macOS, use `shasum -a 256 --check --ignore-missing SHA256SUMS`.
 
 `vis-agent update` installs the newest build on your track and replaces the launcher.
 Name a track or a version to change what you run: Vis installs it at once and follows that
-track from then on. Builds share settings, sessions, and extensions. An idle managed gateway
+track from then on. Builds share settings, sessions, and plugins. An idle managed gateway
 stops unless you pass `--keep-gateway`. Busy and manually started gateways stay up.
 
 ```bash

@@ -3,7 +3,7 @@
 For reading event data, see the
 [Sessions API guide](https://vis.blockether.com/sessions-api.html#read-activity-and-view-receipts).
 For authoring tool presentations, see the
-[Activity presentation guide](https://vis.blockether.com/extension-api.html#activity-presentation).
+[Activity presentation guide](https://vis.blockether.com/plugin-api.html#activity-presentation).
 """
 
 from __future__ import annotations
@@ -706,7 +706,7 @@ class ActivityShell(_ActivityBlock):
 
     def to_wire(self) -> OpenObject:
         """Return the wire dict of this shell activity. Each part has the lines of one stream."""
-        # Some runtimes have no `itertools`, and an extension of theirs loads this module too.
+        # Some runtimes have no `itertools`, and a plugin of theirs loads this module too.
         parts: list[tuple[str, list[str]]] = []
         for line in self.lines:
             if not parts or parts[-1][0] != line.stream:

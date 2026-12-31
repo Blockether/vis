@@ -88,7 +88,7 @@ fn verify_pin(pin: &Program) -> io::Result<()> {
             Ok(())
         }
         _ => Err(io::Error::other(format!(
-            "Approved host program {:?} changed or is missing. Reinstall the extension to review it again.",
+            "Approved host program {:?} changed or is missing. Reinstall the plugin to review it again.",
             pin.name
         ))),
     }

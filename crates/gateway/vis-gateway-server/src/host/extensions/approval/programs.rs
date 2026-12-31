@@ -265,7 +265,7 @@ pub(in super::super) fn review_executables(declaration: &Declaration) -> io::Res
     let programs = &declaration.permissions.executables.0;
     if !cfg!(unix) && !programs.is_empty() {
         return Err(io::Error::other(
-            "Extension host programs are not supported on this platform.",
+            "Plugin host programs are not supported on this platform.",
         ));
     }
     let path_env = env::join_paths(crate::shell_profile::paths()).map_err(io::Error::other)?;
@@ -315,7 +315,7 @@ fn changed(row: &Program) -> io::Error {
     io::Error::new(
         io::ErrorKind::InvalidData,
         format!(
-            "Host program {:?} changed or moved since you approved this extension: {}. Review it again with `vis-agent extension update SOURCE --trust`, then reload.",
+            "Host program {:?} changed or moved since you approved this plugin: {}. Review it again with `vis-agent plugin update SOURCE --trust`, then reload.",
             row.name,
             row.path.display()
         ),
@@ -483,7 +483,7 @@ mod tests {
             .to_string();
         assert!(error.contains("Host program \"true\" changed"), "{error}");
         assert!(error.contains("/usr/bin/true"), "{error}");
-        assert!(error.contains("vis-agent extension update"), "{error}");
+        assert!(error.contains("vis-agent plugin update"), "{error}");
     }
 
     #[test]

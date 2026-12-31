@@ -1,33 +1,33 @@
 # Extending Vis
 
-Python extensions add tools, slash commands, and integrations. Runtimes with discovery load files
-without `vis-extension.json`. Use a [package](extension-packages.md) for dependencies or releases.
+Python plugins add tools, slash commands, and integrations. Runtimes with discovery load files
+without `vis-extension.json`. Use a [package](plugin-packages.md) for dependencies or releases.
 
 ## Choose what you need
 
 | To | Use |
 | --- | --- |
 | Let Vis call Python or a service | `@ext.tool`, for example to run tests with the right options |
-| Type a command like `/hello` in chat | [`@ext.slash`](extension-api.md#slash-commands) |
-| Run scheduled Python without a model | [`@ext.automation`](extension-api.md#automations) |
-| Tell Vis when to use a tool | A short [`prompt`](extension-api.md#prompts-and-discovery) |
+| Type a command like `/hello` in chat | [`@ext.slash`](plugin-api.md#slash-commands) |
+| Run scheduled Python without a model | [`@ext.automation`](plugin-api.md#automations) |
+| Tell Vis when to use a tool | A short [`prompt`](plugin-api.md#prompts-and-discovery) |
 | Give instructions without code | A [`SKILL.md`](skills.md) or [`AGENTS.md`](project-instructions.md#project-rules-agents-md) |
-| Check a call or its result | [`@ext.hook`](extension-api.md#op-hooks). A before hook can block it. An after hook can guide the next step, with no way to undo the call. |
-| Check a rule after each edit | [An edit hook](extension-design.md#check-code-complexity-after-edits) |
-| Set variables for a tool's processes | [`hooks.env`](extension-api.md#add-environment-variables-to-a-tool-call) in a before hook |
+| Check a call or its result | [`@ext.hook`](plugin-api.md#op-hooks). A before hook can block it. An after hook can guide the next step, with no way to undo the call. |
+| Check a rule after each edit | [An edit hook](plugin-design.md#check-code-complexity-after-edits) |
+| Set variables for a tool's processes | [`hooks.env`](plugin-api.md#add-environment-variables-to-a-tool-call) in a before hook |
 | Ask for input or show progress | [`hitl.ask`](human-input.md) or [`View.open`](live-views.md) inside a tool |
-| Add an LLM service with custom sign-in | [`@ext.provider`](provider-extensions.md) |
+| Add an LLM service with custom sign-in | [`@ext.provider`](provider-plugins.md) |
 
 Prompts and skills guide Vis. They can't register tools, run code, or grant permission.
 
-## Your first extension
+## Your first plugin
 
 This greeting tool uses the standard library and bundled SDK. You can skip pip, uv, the manifest,
 and a virtual environment.
 
-An extension runs with your rights: the [process jail](jail.md) is off by default. Review its code before
+A plugin runs with your rights: the [process jail](jail.md) is off by default. Review its code before
 you load it. With the jail on, a discovered file can read only its own directory.
-[Review requests for more access](extension-packages.md#approve-access-for-a-loose-extension).
+[Review access for a loose plugin](plugin-packages.md#access-for-a-loose-plugin).
 
 ### 1. Create the entry file
 
@@ -38,9 +38,9 @@ a filename that differs from imported packages.
 # .vis/extensions/greeting_tools.py
 from __future__ import annotations
 
-from blockether.vis import Extension, activity
+from blockether.vis import Plugin, activity
 
-ext = Extension("greeting", description="Generate greetings without sending messages.")
+ext = Plugin("greeting", description="Generate greetings without sending messages.")
 
 
 def greeting_activity(*, phase, result, **_):
@@ -61,14 +61,14 @@ async def hello(name: str, *, uppercase: bool = False) -> str:
     return text.upper() if uppercase else text
 ```
 
-`Extension("greeting", ...)` names the extension. `@ext.tool` makes `hello` public. Use sentence
-case for the Activity label. [`show_start=False`](extension-api.md#activity-presentation) shows only
+`Plugin("greeting", ...)` names the plugin. `@ext.tool` makes `hello` public. Use sentence
+case for the Activity label. [`show_start=False`](plugin-api.md#activity-presentation) shows only
 the result.
 
 ### 2. Load it
 
 Start Vis in the project or run `/reload`. The tool is available next turn. If loading fails, run
-`vis-agent doctor` and check [troubleshooting](extension-troubleshooting.md).
+`vis-agent doctor` and check [troubleshooting](plugin-troubleshooting.md).
 
 ### 3. Discover and call it
 
@@ -89,22 +89,22 @@ The calls print `Hello, Ada!` and `HELLO, ADA!`.
 | `doc()` | Docstring plus signature, types, and defaults |
 | `hello.contract` | Tool details as structured data |
 
-If `doc()` shows `...`, [omit the argument](extension-design.md#document-default-behavior) to use
+If `doc()` shows `...`, [omit the argument](plugin-design.md#document-default-behavior) to use
 its real default. Passing `Ellipsis` sets that value.
 
 ### 4. Check an edit
 
 Change the greeting, run `/reload`, then call the tool next turn. Check the result and
 `doc("hello")`.
-[Fix stale code](extension-troubleshooting.md#old-code-or-documentation-after-an-edit) if reload
+[Fix stale code](plugin-troubleshooting.md#old-code-or-documentation-after-an-edit) if reload
 fails.
 
-## Ask Vis to build an extension
+## Ask Vis to build a plugin
 
 Give Vis the task, inputs, result, and allowed side effects.
 
 ```text
-Build a project-local Vis extension that lists this project's open GitHub issues.
+Build a project-local Vis plugin that lists this project's open GitHub issues.
 Read doc("extending") first. Reuse the existing authenticated gh CLI.
 Return typed issue summaries; do not create or modify issues.
 Choose the smallest suitable layout. Test the implementation and a registered
@@ -120,8 +120,8 @@ registered call, and a report of test gaps and any reload steps.
 
 | Task | Guide | `doc(name)` |
 | --- | --- | --- |
-| Design tools, typed results, and tests | [Extension design](extension-design.md) | `doc("extension-design")` |
-| Install, reload, remove, or share | [Extension packages](extension-packages.md) | `doc("extension-packages")` |
-| Connect an editable uv project | [Extension development](extension-development.md) | `doc("extension-development")` |
-| Look up declarations, defaults, callbacks, and host operations | [Extension API](extension-api.md) | `doc("extension-api")` |
-| Fix missing tools, stale results, or import errors | [Troubleshooting](extension-troubleshooting.md) | `doc("extension-troubleshooting")` |
+| Design tools, typed results, and tests | [Plugin design](plugin-design.md) | `doc("plugin-design")` |
+| Install, reload, remove, or share | [Plugin packages](plugin-packages.md) | `doc("plugin-packages")` |
+| Connect an editable uv project | [Plugin development](plugin-development.md) | `doc("plugin-development")` |
+| Look up declarations, defaults, callbacks, and host operations | [Plugin API](plugin-api.md) | `doc("plugin-api")` |
+| Fix missing tools, stale results, or import errors | [Troubleshooting](plugin-troubleshooting.md) | `doc("plugin-troubleshooting")` |

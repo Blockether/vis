@@ -250,7 +250,7 @@ fn a_declared_session_app_lists_before_opening_and_reuses_its_view() {
         },
     ));
     *host.gateway.lock() = Arc::downgrade(&gateway);
-    let route = format!("/v1/sessions/{SID}/app-launchers");
+    let route = format!("/v1/sessions/{SID}/views/launchers");
     let list = || call(&gateway, "GET", &route, "", Value::Null, 200);
     let first = list();
     assert_schema("gateway", "session_app_launchers", &first);
@@ -346,7 +346,7 @@ fn session_runtime_cannot_change_with_a_title_update() {
 fn lease_owns_manifest_and_result_and_disconnect_wakes_pending_call() {
     let g = setup();
     let (a, b) = (lease(&g, "a"), lease(&g, "b"));
-    let register = format!("/v1/sessions/{SID}/client-extensions");
+    let register = format!("/v1/sessions/{SID}/client-plugins");
     let calls = format!("/v1/sessions/{SID}/client-calls");
     let mut d = declaration();
     assert_schema("gateway", "client_extensions", &d);
@@ -448,7 +448,7 @@ fn a_time_unit_in_a_parameter_name_loads_with_a_warning() {
     call(
         &g,
         "PUT",
-        &format!("/v1/sessions/{SID}/client-extensions"),
+        &format!("/v1/sessions/{SID}/client-plugins"),
         &a,
         d,
         200,
@@ -460,7 +460,7 @@ fn a_time_unit_in_a_parameter_name_loads_with_a_warning() {
 fn manifest_refusals_do_not_echo_input() {
     let g = setup();
     let a = lease(&g, "owner");
-    let path = format!("/v1/sessions/{SID}/client-extensions");
+    let path = format!("/v1/sessions/{SID}/client-plugins");
     let mut manifest = declaration();
     manifest["extensions"][0]["symbols"][0]["contract"]["name"] = json!("private-value");
     let bad = call(&g, "PUT", &path, &a, manifest, 400);
@@ -534,7 +534,7 @@ fn catalogs_use_open_runtime_id_and_reload_returns_event_id() {
     let reply = call(
         &g,
         "POST",
-        "/v1/extensions/reload",
+        "/v1/plugins/reload",
         "",
         json!({"scope":"global"}),
         200,
@@ -548,7 +548,7 @@ fn session_reload_keeps_its_target_even_without_a_project_root() {
     let reply = call(
         &g,
         "POST",
-        "/v1/extensions/reload",
+        "/v1/plugins/reload",
         "",
         json!({"scope":"session","target_id":SID}),
         200,
@@ -563,18 +563,18 @@ fn session_reload_keeps_its_target_even_without_a_project_root() {
 /// Callback requests in order: method, path, client lease, body, status, reply.
 const CALLBACK_CASES: &str = r#"[
     ["GET", "/v1/sessions/${session}/client-calls", "", null, 403, {"error": {"is_public": true, "message": "A live client lease is required", "type": "client_extension_owner"}}],
-    ["PUT", "/v1/sessions/${session}/client-extensions", "a", {"extensions": [{"alias": "fixture", "description": "A fixture.", "name": "fixture-client", "symbols": [{"activity": {"label": "Echo", "presenter": "observation", "show_start": false}, "contract": {}, "doc": "Return text.", "hidden": false, "name": "fixture.echo", "params": [], "tag": "observation", "varargs": true}]}]}, 400, {"error": {"is_public": true, "manifest_field": "contract", "message": "Invalid client extension field: contract.", "type": "invalid_client_extension"}}],
-    ["PUT", "/v1/sessions/${session}/client-extensions", "a", {"extensions": [{"alias": "fixture", "description": "A fixture.", "name": "fixture-client", "symbols": [{"activity": {"label": "Echo", "presenter": "observation", "show_start": false}, "contract": {"description": "Return text.", "name": "fixture.echo", "parameters": [], "returns": {"kind": "any", "name": "Any"}, "signature": "(*args, **kwargs)", "tag": "observation", "version": 1}, "doc": "Return text.", "hidden": false, "name": "fixture.echo", "params": [], "tag": "observation", "varargs": true}]}]}, 200, {}],
+    ["PUT", "/v1/sessions/${session}/client-plugins", "a", {"extensions": [{"alias": "fixture", "description": "A fixture.", "name": "fixture-client", "symbols": [{"activity": {"label": "Echo", "presenter": "observation", "show_start": false}, "contract": {}, "doc": "Return text.", "hidden": false, "name": "fixture.echo", "params": [], "tag": "observation", "varargs": true}]}]}, 400, {"error": {"is_public": true, "manifest_field": "contract", "message": "Invalid client extension field: contract.", "type": "invalid_client_extension"}}],
+    ["PUT", "/v1/sessions/${session}/client-plugins", "a", {"extensions": [{"alias": "fixture", "description": "A fixture.", "name": "fixture-client", "symbols": [{"activity": {"label": "Echo", "presenter": "observation", "show_start": false}, "contract": {"description": "Return text.", "name": "fixture.echo", "parameters": [], "returns": {"kind": "any", "name": "Any"}, "signature": "(*args, **kwargs)", "tag": "observation", "version": 1}, "doc": "Return text.", "hidden": false, "name": "fixture.echo", "params": [], "tag": "observation", "varargs": true}]}]}, 200, {}],
     ["GET", "/v1/sessions/${session}/client-calls", "a", null, 200, {"calls": []}],
     ["GET", "/v1/sessions/${session}/client-calls", "b", null, 403, {"error": {"is_public": true, "message": "The client does not own these session extensions", "type": "client_extension_owner"}}],
     ["POST", "/v1/sessions/${session}/client-calls/00000000-0000-4000-8000-000000000033/activity", "a", {"content": [{"text": "Echo", "type": "text"}], "headline": "Echo", "summary": ""}, 410, {"error": {"message": "Application call is no longer pending", "type": "client_call_gone"}}],
     ["POST", "/v1/sessions/${session}/client-calls/00000000-0000-4000-8000-000000000033/result", "a", {"result": "fixture", "status": "success"}, 410, {"error": {"message": "Application call is no longer pending", "type": "client_call_gone"}}],
-    ["PUT", "/v1/sessions/${session}/client-extensions", "a", {"extensions": [{"alias": "fixture", "description": "A fixture.", "grants": [], "name": "fixture-client", "symbols": [{"activity": {"label": "Echo", "presenter": "observation", "show_start": false}, "contract": {"description": "Return text.", "name": "fixture.echo", "parameters": [], "returns": {"kind": "any", "name": "Any"}, "signature": "(*args, **kwargs)", "tag": "observation", "version": 1}, "doc": "Return text.", "hidden": false, "name": "fixture.echo", "params": [], "tag": "observation", "varargs": true}]}]}, 400, {"error": {"is_public": true, "manifest_field": "grants", "message": "A client extension cannot declare grants.", "type": "invalid_client_extension"}}],
-    ["DELETE", "/v1/sessions/${session}/client-extensions", "b", null, 403, {"error": {"is_public": true, "message": "The client does not own these session extensions", "type": "client_extension_owner"}}],
-    ["DELETE", "/v1/sessions/${session}/client-extensions", "a", null, 200, {}],
+    ["PUT", "/v1/sessions/${session}/client-plugins", "a", {"extensions": [{"alias": "fixture", "description": "A fixture.", "grants": [], "name": "fixture-client", "symbols": [{"activity": {"label": "Echo", "presenter": "observation", "show_start": false}, "contract": {"description": "Return text.", "name": "fixture.echo", "parameters": [], "returns": {"kind": "any", "name": "Any"}, "signature": "(*args, **kwargs)", "tag": "observation", "version": 1}, "doc": "Return text.", "hidden": false, "name": "fixture.echo", "params": [], "tag": "observation", "varargs": true}]}]}, 400, {"error": {"is_public": true, "manifest_field": "grants", "message": "A client extension cannot declare grants.", "type": "invalid_client_extension"}}],
+    ["DELETE", "/v1/sessions/${session}/client-plugins", "b", null, 403, {"error": {"is_public": true, "message": "The client does not own these session extensions", "type": "client_extension_owner"}}],
+    ["DELETE", "/v1/sessions/${session}/client-plugins", "a", null, 200, {}],
     ["GET", "/v1/sessions/${session}?include=slashes&channel=invalid", "", null, 400, {"error": {"is_public": true, "message": "channel must be one of `web`, `tui`.", "type": "invalid-query"}}],
     ["POST", "/v1/sessions/${session}/keybindings/run", "", {"extension": "fixture-client", "key": "x"}, 404, {"error": {"extension": "fixture-client", "key": "x", "message": "no such run key binding", "type": "keybinding-not-found"}}],
-    ["POST", "/v1/extensions/reload", "", {"scope": "unknown"}, 400, {"error": {"is_public": true, "message": "scope must be one of `global`, `project`, `group`, `session`.", "type": "invalid-request"}}]
+    ["POST", "/v1/plugins/reload", "", {"scope": "unknown"}, 400, {"error": {"is_public": true, "message": "scope must be one of `global`, `project`, `group`, `session`.", "type": "invalid-request"}}]
 ]"#;
 
 #[test]

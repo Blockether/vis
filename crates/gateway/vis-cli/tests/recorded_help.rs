@@ -58,10 +58,6 @@ fn pinned_built_in_commands_render_help_with_the_registered_flags() {
             assert!(help(&words).is_err(), "{heading} is now a root command");
             continue;
         }
-        if matches!(words.as_slice(), ["extension", "requests" | "approve"]) {
-            assert!(help(&words).is_err(), "{heading} is no longer a command");
-            continue;
-        }
         // The root help shows the main flags; `-p --help` shows every one-shot flag.
         let shown = if words.is_empty() {
             help(&[]).and_then(|root| help(&["-p"]).map(|run| root + &run))
@@ -81,7 +77,7 @@ fn pinned_built_in_commands_render_help_with_the_registered_flags() {
             }
         }
     }
-    assert_eq!(count, 79);
+    assert_eq!(count, 76);
     assert!(
         missing.is_empty(),
         "missing pinned CLI help:\n{}",

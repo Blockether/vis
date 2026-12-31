@@ -37,7 +37,7 @@ function initials(name: string): string {
 const KIND_WORD: Record<ViewMessage['author']['kind'], string> = {
   human: 'Human',
   agent: 'Agent',
-  extension: 'Extension',
+  extension: 'Plugin',
 };
 
 /** The mark of each kind of author. The kind also stands in words next to the name. */

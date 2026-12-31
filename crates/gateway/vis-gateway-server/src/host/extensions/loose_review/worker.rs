@@ -112,13 +112,13 @@ impl Access {
         rate.1 = rate.1.saturating_add(1);
         if rate.1 > REQUESTS_PER_SECOND {
             return Err(refuse(
-                "The loose extension access request rate limit was reached.",
+                "The loose plugin access request rate limit was reached.",
             ));
         }
         drop(rate);
         if kind == "env" && !self.declared.contains(name) {
             return Err(refuse(
-                "Declare the environment name in the loose extension before requesting access.",
+                "Declare the environment name in the loose plugin before requesting access.",
             ));
         }
         let request = self.identity.checked(&self.user, &self.home, kind, name)?;
@@ -355,7 +355,7 @@ impl HostCalls for Services {
                         .map(|is_approved| HostValue::new(AccessAnswer { is_approved }))
                         .map_err(|error| error.to_string())
                 } else {
-                    Err("Invalid loose extension access request.".into())
+                    Err("Invalid loose plugin access request.".into())
                 }
             }
             HostService::Env | HostService::HostEnv => {

@@ -1,5 +1,4 @@
 //! Publish and read native packages without involving a language runtime.
-use super::center;
 use super::*;
 use vis_contract::{
     env::Var,
@@ -85,7 +84,7 @@ fn artifact(root: &Path) -> io::Result<(Declaration, String, ProtocolRange)> {
     };
     if !is_supported(&protocol) {
         return Err(bad(
-            "The native extension worker protocol is outside the package range.",
+            "The native plugin worker protocol is outside the package range.",
         ));
     }
     entry(root, &worker)?;
@@ -113,75 +112,6 @@ pub(super) fn entry(root: &Path, name: &str) -> io::Result<PathBuf> {
         return Err(bad("The native worker entry must be executable."));
     }
     Ok(path)
-}
-
-/// A release that Extension Center approved for a catalog ID.
-#[derive(Debug, PartialEq, Eq)]
-pub struct ApprovedRelease {
-    pub name: String,
-    pub version: String,
-    /// Release tag, the receipt's release.
-    pub tag: String,
-    /// Receipt label, `github:owner/repository@tag`.
-    pub label: String,
-    /// `vis-extension.json` at the approved commit.
-    pub declaration_url: String,
-    /// `vis-extension-release.json` of the approved release.
-    pub index_url: String,
-}
-
-/// Resolve a catalog ID (`owner/repository[/folder]` or a listing URL) to its approved
-/// release. `None` when the source is not a catalog ID.
-pub fn approved_release(
-    source: &str,
-    subdirectory: Option<&str>,
-    version: Option<&str>,
-) -> io::Result<Option<ApprovedRelease>> {
-    let Some(repository) = center::Repository::from_source(source, subdirectory)? else {
-        return Ok(None);
-    };
-    let rt = tokio::runtime::Builder::new_current_thread()
-        .enable_all()
-        .build()?;
-    let http = vis_llm::native::NativeHttp::from_env()?;
-    let row = rt.block_on(repository.review(&http, version))?;
-    approved(&repository, row).map(Some)
-}
-
-fn approved(repository: &center::Repository, row: center::Release) -> io::Result<ApprovedRelease> {
-    let tag_ok = |tag: &str| {
-        tag.len() <= 240
-            && tag.split('/').all(|part| {
-                !matches!(part, "" | "." | "..")
-                    && part.bytes().all(|b| {
-                        b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'-' | b'+')
-                    })
-            })
-    };
-    let revision = row.revision;
-    let tag = row
-        .release_tag
-        .filter(|tag| tag_ok(tag) && center::sha(&revision))
-        .ok_or_else(|| bad("Extension Center returned invalid release data."))?;
-    let slug = repository.slug();
-    let folder = if repository.folder.is_empty() {
-        String::new()
-    } else {
-        format!("{}/", repository.folder)
-    };
-    Ok(ApprovedRelease {
-        name: row.name,
-        version: row.version,
-        label: format!("github:{slug}@{tag}"),
-        declaration_url: format!(
-            "https://raw.githubusercontent.com/{slug}/{revision}/{folder}{DECLARATION}"
-        ),
-        index_url: format!(
-            "https://github.com/{slug}/releases/download/{}/vis-extension-release.json",
-            tag.replace('/', "%2F")
-        ),
-        tag,
-    })
 }
 
 pub fn release_identity(name: &str, version: &str) -> bool {
@@ -285,25 +215,17 @@ fn catalog(home: &Path) -> PathBuf {
 
 /// Install after review. The pointer is changed last; a crash before that cannot
 /// admit an unapproved release. Each version is immutable until removed.
-pub fn publish(globals: &Globals, project: bool, reviewed: &Review) -> io::Result<String> {
-    let (home, directory) = scope(globals, project)?;
-    publish_in(&home, &directory, reviewed)
-}
-
-/// The installed release of the native package `name` in the scope `project` selects.
-pub fn installed_release(
+pub fn publish(
     globals: &Globals,
     project: bool,
-    name: &str,
-) -> io::Result<Option<String>> {
-    let (_, directory) = scope(globals, project)?;
-    let target = Target::host().ok_or_else(|| bad("Unsupported native extension platform."))?;
-    Ok(installed(&base(&directory, target))?
-        .into_iter()
-        .find_map(|(installed, release)| (installed == name).then_some(release)))
+    reviewed: &Review,
+    change: Change,
+) -> io::Result<String> {
+    let (home, directory) = scope(globals, project)?;
+    publish_in(&home, &directory, reviewed, change)
 }
 
-/// The Vis home and the extension store of the global or project scope.
+/// The Vis home and the plugin store of the global or project scope.
 fn scope(globals: &Globals, project: bool) -> io::Result<(PathBuf, PathBuf)> {
     let user = globals
         .user_home
@@ -321,11 +243,16 @@ fn scope(globals: &Globals, project: bool) -> io::Result<(PathBuf, PathBuf)> {
     let directory = session::layers(&home, &user, Some(&root))
         .find(|(layer, _)| *layer == scope)
         .map(|(_, directory)| directory)
-        .ok_or_else(|| bad("There is no project extension store here."))?;
+        .ok_or_else(|| bad("There is no project plugin store here."))?;
     Ok((home, directory))
 }
 
-pub(super) fn publish_in(home: &Path, directory: &Path, reviewed: &Review) -> io::Result<String> {
+pub(super) fn publish_in(
+    home: &Path,
+    directory: &Path,
+    reviewed: &Review,
+    change: Change,
+) -> io::Result<String> {
     if built_in::reserved(&reviewed.name) {
         return Err(io::Error::new(
             ErrorKind::InvalidInput,
@@ -340,6 +267,7 @@ pub(super) fn publish_in(home: &Path, directory: &Path, reviewed: &Review) -> io
     let base = create_dir(&base(directory, target))?;
     let _lock = claim(&base)?;
     let container = create_dir(&base.join(&reviewed.name))?;
+    change.check(pointer(&container, "current")?.as_deref())?;
     let snapshot = container.join(&reviewed.version);
     create_dir(&home.join("extension-approvals"))?;
     let catalog = create_dir(&catalog(home))?;
@@ -355,7 +283,8 @@ pub(super) fn publish_in(home: &Path, directory: &Path, reviewed: &Review) -> io
     };
     commit(&container, &snapshot, &path, &receipt, reviewed)?;
     Ok(format!(
-        "Installed {}@{} (native, {}). Reload extensions to use it.",
+        "{} {}@{} (native, {}). Reload plugins to use it.",
+        change.label(),
         reviewed.name,
         reviewed.version,
         target.wire()
@@ -363,7 +292,7 @@ pub(super) fn publish_in(home: &Path, directory: &Path, reviewed: &Review) -> io
 }
 
 pub(super) fn remove(base: &Path, name: &str) -> io::Result<String> {
-    let missing = || bad("No active installation matches this native extension.");
+    let missing = || bad("No active installation matches this native plugin.");
     real_dir(base).map_err(|_| missing())?;
     let _lock = claim(base)?;
     let container = base.join(name);
@@ -399,8 +328,7 @@ fn commit(
             Ok(mut previous) => {
                 // A program on the host can change between installs; the new pins replace the old.
                 previous.executables.clone_from(&receipt.executables);
-                // The same bytes can come from another source, such as a release link and
-                // then an Extension Center ID: only the provenance changes.
+                // A direct release link and a local archive can contain the same bytes.
                 previous.archive.source.clone_from(&receipt.archive.source);
                 previous
                     .archive
@@ -461,50 +389,4 @@ pub(super) fn read(
         return Err(bad("The native package grants do not match its approval."));
     }
     Ok((declaration, entry, receipt))
-}
-
-#[cfg(test)]
-mod approval_tests {
-    use super::*;
-
-    #[test]
-    fn a_catalog_release_names_its_forge_release() {
-        let repository =
-            center::Repository::from_source("Blockether/spel/extensions/vis-spel", None)
-                .unwrap()
-                .unwrap();
-        let revision = "9e92b4cb92bbf9c2e24ec3c9051f77248b358f3f";
-        let row = |tag: Option<&str>, revision: &str| center::Release {
-            name: "vis-spel".into(),
-            version: "0.5.2".into(),
-            revision: revision.into(),
-            repository_url: "https://github.com/blockether/spel".into(),
-            subdirectory: Some("extensions/vis-spel".into()),
-            prerelease: false,
-            release_tag: tag.map(str::to_owned),
-        };
-        assert_eq!(
-            approved(&repository, row(Some("vis-spel/v0.5.2"), revision)).unwrap(),
-            ApprovedRelease {
-                name: "vis-spel".into(),
-                version: "0.5.2".into(),
-                tag: "vis-spel/v0.5.2".into(),
-                label: "github:blockether/spel@vis-spel/v0.5.2".into(),
-                declaration_url: format!("https://raw.githubusercontent.com/blockether/spel/{revision}/extensions/vis-spel/vis-extension.json"),
-                index_url: "https://github.com/blockether/spel/releases/download/vis-spel%2Fv0.5.2/vis-extension-release.json".into(),
-            }
-        );
-        for bad_row in [
-            row(None, revision),
-            row(Some("../x"), revision),
-            row(Some("v1"), "main"),
-        ] {
-            assert!(approved(&repository, bad_row).is_err());
-        }
-        assert!(
-            approved_release("./not-a-catalog-id", None, None)
-                .unwrap()
-                .is_none()
-        );
-    }
 }

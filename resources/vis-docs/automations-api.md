@@ -56,7 +56,7 @@ the fields below. Missing values are `None`.
 | `webhook` | Webhook `path` if configured. |
 | `secrets` | Whether `webhook` and `callback` secrets exist. Omits their values. |
 | `last_run` | Newest run. |
-| `owner` | Declaring `extension`, its `key`, and its `root`. `root` is the project folder or empty for a global extension. |
+| `owner` | Declaring `extension`, its `key`, and its `root`. `root` is the project folder or empty for a global plugin. |
 
 ## Create an automation
 
@@ -144,7 +144,7 @@ deleted = client.routes.delete_automation(automation_id)
 print(deleted["is_deleted"])
 ```
 
-Deletion includes runs. Pause an [extension automation](automations.md#automations-from-extensions)
+Deletion includes runs. Pause a [plugin automation](automations.md#automations-from-plugins)
 to keep its runs.
 
 ## Handle errors
@@ -166,7 +166,7 @@ except GatewayError as error:
 | `401` | `unauthorized` | Missing or invalid token. |
 | `404` | `not-found` | Missing automation or run. |
 | `409` | `automation-limit` | Gateway has 256 automations. |
-| `409` | `extension-owned` | You can change only `enabled`. Edit the extension to change other fields. |
+| `409` | `plugin-owned` | You can change only `enabled`. Edit the plugin to change other fields. |
 
 ## Send a webhook
 

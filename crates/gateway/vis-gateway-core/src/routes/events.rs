@@ -46,7 +46,7 @@ pub(crate) const ROUTES: &[(Method, &str, Handler)] = &[
         "/v1/sessions/:sid/views/live/:view-id/events",
         view,
     ),
-    (Method::Get, "/v1/apps/:view-id/events", view),
+    (Method::Get, "/v1/views/live/:view-id/events", view),
     (Method::Get, "/v1/voice/jobs/:job-id/events", voice_job),
     (Method::Get, "/v1/speech/jobs/:job-id/events", speech_job),
 ];

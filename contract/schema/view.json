@@ -4400,7 +4400,7 @@
       "default": "app"
     },
     "app_scope": {
-      "description": "Who an app belongs to. A `session` app belongs to the session that opened it. A `global` app belongs to no session: only an SDK program opens it, through `POST /v1/apps`.",
+      "description": "Who an app belongs to. A `session` app belongs to the session that opened it. A `global` app belongs to no session: only an SDK program opens it, through `POST /v1/views/live`.",
       "type": "string",
       "enum": [
         "session",

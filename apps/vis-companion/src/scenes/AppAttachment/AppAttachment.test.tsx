@@ -839,7 +839,7 @@ describe('AppSurface against an engine-like host', () => {
 });
 
 describe('a global app', () => {
-  // A global app belongs to no session: it reads and acts on `/v1/apps` and
+  // A global app belongs to no session: it reads and acts on `/v1/views/live` and
   // follows the fleet stream, where session frames of the same id also arrive.
   it('uses the global routes and leaves out session frames', async () => {
     const fleet = new Set<(event: SseEvent) => void>();

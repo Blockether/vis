@@ -11,7 +11,7 @@ from dataclasses import fields
 from typing import TYPE_CHECKING, cast
 
 from blockether.vis import _binding, _contracts, _records
-from blockether.vis._declare import Extension, _CompiledExtension
+from blockether.vis._declare import Plugin, _CompiledExtension
 from blockether.vis._wire import JSONValue, compact_json_bytes
 from blockether.vis.errors import ProtocolError
 
@@ -65,11 +65,10 @@ class ClientExtensions:
 
     def __init__(
         self,
-        declarations: Iterable[Extension | _CompiledExtension] = (),
+        declarations: Iterable[Plugin | _CompiledExtension] = (),
     ) -> None:
         self.declarations = tuple(
-            ext._compile() if isinstance(ext, Extension) else ext
-            for ext in declarations
+            ext._compile() if isinstance(ext, Plugin) else ext for ext in declarations
         )
         self.manifest = []
         self._functions = {}
@@ -80,7 +79,7 @@ class ClientExtensions:
         self._draining = False
         for extension in self.declarations:
             if not isinstance(extension, _CompiledExtension):
-                raise TypeError("Agent extensions must be Extension declarations")
+                raise TypeError("Agent extensions must be Plugin declarations")
             # Send the field names so the gateway can refuse the declaration.
             # Never send host-only callbacks, secrets, or local configuration.
             wire_fields = {

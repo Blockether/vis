@@ -45,7 +45,7 @@ crate::vocab::vocabulary! {
     }
 }
 
-/// Usage of extension children at all depths.
+/// Usage of plugin children at all depths.
 /// `gateway.json` `/$defs/session_usage_totals/properties/extensions`.
 #[derive(Clone, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct ExtensionUsage {

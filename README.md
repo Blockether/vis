@@ -10,7 +10,7 @@
       <img src="https://img.shields.io/badge/license-Apache%202.0-green" alt="License - Apache 2.0">
     </a>
     <a href="https://vis.blockether.com/"><img src="https://img.shields.io/badge/Documentation-teal" alt="Documentation"></a>
-    <a href="https://vis.blockether.com/extensions/"><img src="https://img.shields.io/badge/Extension_Center-dimgray" alt="Extension Center"></a>
+    <a href="https://vis.blockether.com/plugin-packages.html"><img src="https://img.shields.io/badge/Plugins-dimgray" alt="Plugins"></a>
   </h2>
 </div>
 
@@ -70,7 +70,8 @@ Vis supports hosted models, local decision models, speech recognition and speech
 | `crates/` | Rust packages grouped by [domain](docs/subsystems/README.md#crate-groups) in one Cargo workspace. |
 | `apps/vis-companion/` | The Companion app for desktop, browser, iOS and Android. |
 | `crates/relay/` | The Companion push relay: shared logic, native server and Cloudflare Worker. |
-| `apps/vis-docs/` | The public documentation site and the Extension Center. |
+| `apps/vis-docs/` | The static manual, search and SDK reference. |
+| `plugins/` | The panel SDK and an example plugin. |
 | `contract/` | Wire schemas, fixtures and engine resources. Every client reads them. |
 | `resources/vis-docs/` | The user manual (Markdown). |
 | `docs/` | Design and maintenance notes. |

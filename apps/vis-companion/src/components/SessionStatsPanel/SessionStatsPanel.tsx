@@ -206,17 +206,17 @@ function UsageSources({ usage }: {
         </section>
       )}
       {usage.extensions && (
-        <section aria-label="Extensions" className="mt-(--layout-lg) border-t border-edge-strong pt-(--layout-lg)">
-          <h3 className="type-navigation-title emphasis-strong text-white">Extensions</h3>
+        <section aria-label="Plugins" className="mt-(--layout-lg) border-t border-edge-strong pt-(--layout-lg)">
+          <h3 className="type-navigation-title emphasis-strong text-white">Plugins</h3>
           <p className="mt-(--layout-xs) type-navigation-detail text-dialog-hint">
-            Every extension child session below this session, at any depth.
+            Every plugin child session below this session, at any depth.
           </p>
           <dl className="mt-(--layout-md) grid grid-cols-4 gap-x-(--layout-md) gap-y-(--layout-md)">
             <Stat label="Sessions" value={compactCount(usage.extensions.session_count)} />
             <Stat label="Calls" value={compactCount(usage.extensions.iteration_count)} />
             <Stat label="Total input" value={compactCount(usage.extensions.input_tokens)} />
             <Stat label="Total output" value={compactCount(usage.extensions.output_tokens)} />
-            <Stat label="Extension cost" value={formatUsd(usage.extensions.cost_usd)} />
+            <Stat label="Plugin cost" value={formatUsd(usage.extensions.cost_usd)} />
           </dl>
         </section>
       )}

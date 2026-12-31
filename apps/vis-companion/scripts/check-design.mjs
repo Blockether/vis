@@ -467,9 +467,24 @@ try {
   assert(sdk?.ok(), 'Open the SDK map on the design origin');
   assert(!(await sdk.text()).includes('CapacitorStorage.'), 'The SDK map must not seed gateway storage');
   assert.equal(await map.locator('#catalog').count(), 1, 'Expected the SDK catalog');
+  await map.getByRole('heading', { name: 'One plugin action' }).waitFor();
+  assert.doesNotMatch(await map.locator('main').innerText(), /kanban|contract draft|session tools/i);
+  await map.getByRole('button', { name: /^Mode:/ }).click();
   await map.getByRole('link', { name: /Review permissions/ }).click();
   await map.waitForURL('**#flows/network');
   await map.getByRole('button', { name: /Match action/ }).waitFor();
+  await map.setViewportSize({ width: 390, height: 844 });
+  await map.getByRole('button', { name: 'SDK navigation' }).click();
+  // The sticky mode selector must stay below the mobile search overlay.
+  await map.getByRole('searchbox', { name: 'Find an API' }).click();
+  assert.doesNotMatch(await map.locator('nav').innerText(), /\/v1\/|:view-id/);
+  await map.getByRole('button', { name: 'SDK navigation' }).click();
+  await map.getByRole('radio', { name: 'HTTP' }).click();
+  await map.waitForURL('**#http/index');
+  await map.goBack();
+  await map.getByRole('button', { name: /Match action/ }).waitFor();
+  await map.goForward();
+  await map.getByRole('radio', { name: 'HTTP', checked: true }).waitFor();
   await map.close();
   for (const [device, options] of Object.entries(devices)) {
     for (const theme of ['blockether-light', 'blockether-dark']) {

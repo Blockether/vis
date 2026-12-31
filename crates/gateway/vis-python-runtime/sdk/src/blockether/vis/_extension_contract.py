@@ -23,7 +23,7 @@ if TYPE_CHECKING:
         | _types.AutomationsEveryTrigger
         | _types.AutomationsOnceTrigger
     )
-    """What starts an automation of an extension. It cannot have a webhook."""
+    """What starts an automation of a plugin. It cannot have a webhook."""
 
     class SlashSpec(TypedDict):
         """A slash command, with its function. So is each record below: the declaration
@@ -148,7 +148,7 @@ _Table: TypeAlias = Literal[
 ]
 """A field that is a list of rows both in the extension and in its declaration."""
 Callbacks: TypeAlias = "dict[str, Callable[..., object]]"
-"""The callbacks of an extension by their stable IDs."""
+"""The callbacks of a plugin by their stable IDs."""
 
 _PROVIDER_FIELDS = ("id", "label", "preset", "is_managed")
 _SCALAR_TYPES: dict[str, _types.ExtensionJsonType] = {

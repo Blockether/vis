@@ -114,7 +114,7 @@
       "client_registrations_total": 0,
       "keep_awake": "inactive"
     },
-    "GET /v1/apps": {
+    "GET /v1/views/live": {
       "views": []
     },
     "GET /v1/capabilities": {
@@ -2468,7 +2468,7 @@
         443
       ]
     },
-    "DELETE /v1/apps/:view-id": {
+    "DELETE /v1/views/live/:view-id": {
       "is_open": false,
       "result": {
         "is_completed": true,
@@ -2492,7 +2492,7 @@
       },
       "view_id": "da836e8f-9006-413f-b261-26523d8b241a"
     },
-    "DELETE /v1/apps/:view-id/watch/:watch-id": {
+    "DELETE /v1/views/live/:view-id/watch/:watch-id": {
       "readiness": "cancelled"
     },
     "DELETE /v1/secrets/:name/cache": {
@@ -2529,7 +2529,7 @@
     "DELETE /v1/state/:owner/:key": {
       "value": null
     },
-    "GET /v1/apps/:view-id/events": {
+    "GET /v1/views/live/:view-id/events": {
       "cursor": 1,
       "events": [
         {
@@ -2542,7 +2542,7 @@
       "is_open": true,
       "seq": 3
     },
-    "GET /v1/apps/:view-id/state": {
+    "GET /v1/views/live/:view-id/state": {
       "is_open": true,
       "view": {
         "channel_ids": [
@@ -2571,7 +2571,7 @@
       },
       "view_id": "da836e8f-9006-413f-b261-26523d8b241a"
     },
-    "GET /v1/apps/:view-id/watch/:watch-id": {
+    "GET /v1/views/live/:view-id/watch/:watch-id": {
       "readiness": "closed",
       "result": {
         "is_completed": true,
@@ -2747,7 +2747,7 @@
         "fun-name": 42
       }
     },
-    "PATCH /v1/apps/:view-id": {
+    "PATCH /v1/views/live/:view-id": {
       "is_open": true,
       "seq": 1,
       "view_id": "da836e8f-9006-413f-b261-26523d8b241a"
@@ -2757,13 +2757,13 @@
       "seq": 1,
       "view_id": "a3bfafc2-9e17-4910-b401-8aae829d6be0"
     },
-    "POST /v1/apps/:view-id/archive": {
+    "POST /v1/views/live/:view-id/archive": {
       "is_archived": true,
       "is_closed": true,
       "is_open": false,
       "view_id": "9f09b1f7-0876-451f-be40-e5f40163bd50"
     },
-    "POST /v1/apps/:view-id/close": {
+    "POST /v1/views/live/:view-id/close": {
       "is_open": false,
       "result": {
         "is_completed": true,
@@ -2787,7 +2787,7 @@
       },
       "view_id": "da836e8f-9006-413f-b261-26523d8b241a"
     },
-    "POST /v1/apps/:view-id/reply": {
+    "POST /v1/views/live/:view-id/reply": {
       "is_open": true,
       "message_id": "5f47b5c5-f001-4cb2-8475-45924f23be3e",
       "node_id": "general",
@@ -2810,7 +2810,7 @@
       "thread_id": "general",
       "view_id": "9f09b1f7-0876-451f-be40-e5f40163bd50"
     },
-    "POST /v1/apps/:view-id/submission": {
+    "POST /v1/views/live/:view-id/submission": {
       "is_open": true,
       "seq": 2,
       "submission": {
@@ -2830,12 +2830,12 @@
       },
       "view_id": "9f09b1f7-0876-451f-be40-e5f40163bd50"
     },
-    "POST /v1/apps/:view-id/validated": {
+    "POST /v1/views/live/:view-id/validated": {
       "is_accepted": true,
       "is_open": true,
       "view_id": "9f09b1f7-0876-451f-be40-e5f40163bd50"
     },
-    "POST /v1/apps/:view-id/watch": {
+    "POST /v1/views/live/:view-id/watch": {
       "watch_id": "7446ee2b-6787-4fa5-945a-6dbf1c761c87"
     },
     "POST /v1/events": {
@@ -2915,7 +2915,7 @@
     },
     "POST /v1/sessions/:sid/shell/:shell-id/input": {
       "already_running": false,
-      "attach": "vis-agent extension bash attach read",
+      "attach": "vis-agent plugin bash attach read",
       "command": "read -r line; sleep 10",
       "cpu_ms": 10,
       "cpu_percent": 0.0,
@@ -2945,7 +2945,7 @@
     },
     "POST /v1/sessions/:sid/shell/:shell-id/stop": {
       "already_running": false,
-      "attach": "vis-agent extension bash attach read",
+      "attach": "vis-agent plugin bash attach read",
       "command": "read -r line; sleep 10",
       "cpu_ms": 10,
       "cpu_percent": 0.0,
@@ -3210,7 +3210,7 @@
         }
       }
     },
-    "DELETE /v1/sessions/:sid/client-extensions": {
+    "DELETE /v1/sessions/:sid/client-plugins": {
       "status": 403,
       "body": {
         "error": {
@@ -3219,7 +3219,7 @@
         }
       }
     },
-    "GET /v1/apps/:view-id": {
+    "GET /v1/views/live/:view-id": {
       "status": 404,
       "body": {
         "error": {
@@ -3354,7 +3354,7 @@
         }
       }
     },
-    "PUT /v1/sessions/:sid/client-extensions": {
+    "PUT /v1/sessions/:sid/client-plugins": {
       "status": 403,
       "body": {
         "error": {

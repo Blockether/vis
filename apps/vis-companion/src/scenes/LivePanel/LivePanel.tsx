@@ -98,7 +98,7 @@ export function LivePanel({
       <div className="flex session-row-height shrink-0 items-center gap-(--layout-gap) border-b border-edge-strong edge-start edge-end">
         {owners.length > 1 ? (
           <TabList
-            aria-label="Extensions"
+            aria-label="Plugins"
             className="flex min-w-0 flex-1 items-center gap-(--layout-xs) overflow-x-auto"
             onActivate={(index) => setTab(owners[index])}
           >

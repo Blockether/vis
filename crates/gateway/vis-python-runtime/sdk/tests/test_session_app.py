@@ -1,5 +1,5 @@
 import pytest
-from blockether.vis import Extension
+from blockether.vis import Plugin
 
 
 def open_board(app):
@@ -7,7 +7,7 @@ def open_board(app):
 
 
 def test_extension_carries_the_function_of_a_session_app_by_name():
-    ext = Extension("board", description="Board fixture.")
+    ext = Plugin("board", description="Board fixture.")
     ext.app(
         placement="session",
         key="board",
@@ -28,7 +28,7 @@ def test_extension_carries_the_function_of_a_session_app_by_name():
 
 
 def test_session_app_names_the_agent_roles_of_its_sessions():
-    ext = Extension("board", description="Board fixture.")
+    ext = Plugin("board", description="Board fixture.")
     ext.app(
         placement="session", key="board", title="Board", roles=["leader", "leader"]
     )(open_board)
@@ -37,7 +37,7 @@ def test_session_app_names_the_agent_roles_of_its_sessions():
 
 def test_session_app_refuses_a_function_that_a_new_process_cannot_find():
     with pytest.raises(TypeError, match="module level"):
-        ext = Extension("board", description="Board fixture.")
+        ext = Plugin("board", description="Board fixture.")
         ext.app(placement="session", key="board", title="Board")(lambda app: None)
         ext._compile()._spec()
 
@@ -54,7 +54,7 @@ def test_session_app_refuses_a_function_that_a_new_process_cannot_find():
     ],
 )
 def test_session_app_refuses_a_wrong_field(kwargs, error):
-    ext = Extension("board", description="Board fixture.")
+    ext = Plugin("board", description="Board fixture.")
     fields = {"key": "board", "title": "Board", **kwargs}
     with pytest.raises(error):
         ext.app(placement="session", **fields)(open_board)

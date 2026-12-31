@@ -439,7 +439,7 @@ fn stage(
     ShellResult {
         already_running: false,
         attach: (is_live && task.started.has_bridge)
-            .then(|| format!("vis-agent extension bash attach {}", task.alias)),
+            .then(|| format!("vis-agent plugin bash attach {}", task.alias)),
         command: task.request.command.clone(),
         cpu_ms: snapshot.cpu_ms,
         cpu_percent: snapshot.cpu_percent,

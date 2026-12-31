@@ -51,7 +51,7 @@ static OWN: LazyLock<Vec<String>> = LazyLock::new(|| {
 
 /// The names that no tool of an extension or a client can have: the tools of Vis, and the
 /// words and names of the session language. An MCP server with one of them gets `mcp_<name>`.
-/// The manual lists them in `extension-api.md`.
+/// The manual lists them in `plugin-api.md`.
 pub(super) fn reserved_names(runtime: &Descriptor) -> Vec<String> {
     let mut names = OWN.clone();
     names.extend(["gather", "ctx"].map(str::to_owned));
@@ -308,7 +308,7 @@ mod tests {
 
     #[test]
     fn the_manual_lists_each_reserved_name_of_vis() {
-        let manual = include_str!("../../../../../resources/vis-docs/extension-api.md");
+        let manual = include_str!("../../../../../resources/vis-docs/plugin-api.md");
         let (_, list) = manual.split_once("### Reserved tool names").unwrap();
         let (list, _) = list.split_once("\n###").unwrap();
         let mut runtime = super::super::runtime::interpreter::LANGUAGE.clone();

@@ -544,7 +544,7 @@ impl HostCalls for Services {
                 let name = payload.as_str().ok_or(HostFailure)?;
                 if !self.host_env.iter().any(|allowed| allowed == name) {
                     return Ok(problem(
-                        "Declare the environment name in the extension contract.",
+                        "Declare the environment name in the plugin contract.",
                     ));
                 }
                 HostResult::value(
@@ -582,7 +582,7 @@ impl HostCalls for Services {
                 let session = self.caller.as_ref().map(|(sid, _)| sid.as_str());
                 vis_tools::log::line(
                     session,
-                    format_args!("extension {:?} {level}: {message:?}", self.owner),
+                    format_args!("plugin {:?} {level}: {message:?}", self.owner),
                 );
                 HostResult::value(())
             }

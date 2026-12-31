@@ -1414,7 +1414,7 @@
         "$ref": "#/$defs/environmentSource"
       }
     },
-    "extensionPackage": {
+    "pluginPackage": {
       "type": "object",
       "properties": {
         "source": {
@@ -1431,35 +1431,24 @@
         "revision": {
           "type": "string",
           "pattern": "^[0-9a-f]{40}$"
-        },
-        "version": {
-          "type": "string",
-          "minLength": 1,
-          "maxLength": 64
         }
       },
       "required": [
         "source"
       ],
-      "not": {
-        "required": [
-          "version",
-          "revision"
-        ]
-      },
       "additionalProperties": false,
-      "description": "Explicit extension sync declaration. Review source and run extension sync --trust; config loading never installs code. Omitted selector chooses the latest approved stable release once, retained until --refresh; version: latest rechecks it on every sync. A local source with *, ? or [ is a glob of extension entries: it takes no other keys, loads in place at each load and /reload, and sync ignores it."
+      "description": "Review the plugin source and run vis-agent plugin sync --trust. GitHub sources require a full revision. Local globs load in place on reload and take no other keys. Sync skips them."
     },
-    "extensionArtifactLimits": {
+    "pluginArtifactLimits": {
       "type": "object",
       "additionalProperties": false,
-      "description": "Limits for prepared extension artifacts. Vis reads these limits from the merged global configuration, not the project. Set a lower limit to reduce disk use.",
+      "description": "Limits for prepared plugin artifacts. Vis reads these limits from the merged global configuration, not the project. Set a lower limit to reduce disk use.",
       "properties": {
         "max_bytes": {"type": "integer", "minimum": 0, "maximum": 2147483648, "default": 2147483648},
         "max_entries": {"type": "integer", "minimum": 0, "maximum": 32768, "default": 32768}
       }
     },
-    "extensions": {
+    "plugins": {
       "type": "object",
       "maxProperties": 128,
       "propertyNames": {
@@ -1467,7 +1456,7 @@
         "maxLength": 128
       },
       "additionalProperties": {
-        "$ref": "#/$defs/extensionPackage"
+        "$ref": "#/$defs/pluginPackage"
       },
       "description": "Packages keyed by normalized manifest name. Later tiers replace the entire same-named declaration. Global and project installations remain separate; project entries win at load time."
     },
@@ -1582,11 +1571,11 @@
         "mcp": {
           "$ref": "#/$defs/mcp"
         },
-        "extensions": {
-          "$ref": "#/$defs/extensions"
+        "plugins": {
+          "$ref": "#/$defs/plugins"
         },
-        "extension_artifact_limits": {
-          "$ref": "#/$defs/extensionArtifactLimits"
+        "plugin_artifact_limits": {
+          "$ref": "#/$defs/pluginArtifactLimits"
         },
         "runtime_settings": {
           "$ref": "#/$defs/runtimeSettings"

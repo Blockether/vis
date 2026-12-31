@@ -221,7 +221,7 @@ it('keeps one phone-height sheet and shows only a loading panel until the catalo
   vi.spyOn(client, 'mcpServers').mockResolvedValue([]);
   renderOpenBands(<ScopedSettingsDialog client={client} target={target} onClose={() => {}} />);
   await screen.findByRole('status', { name: 'Loading settings' });
-  for (const name of ['Tools', 'MCP servers', 'Extensions']) {
+  for (const name of ['Tools', 'MCP servers', 'Plugins']) {
     expect(screen.queryByRole('heading', { name })).toBeNull();
   }
   answer({

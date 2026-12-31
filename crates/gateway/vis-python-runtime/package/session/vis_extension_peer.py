@@ -356,7 +356,7 @@ class Extension:
         from blockether.vis._declare import discover
         from blockether.vis._extension_bindings import PackageBindings, current
         from blockether.vis._logging import install as install_logging
-        from blockether.vis.errors import ExtensionNotFound
+        from blockether.vis.errors import PluginNotFound
 
         self.backend = ServiceBackend()
         install_logging()
@@ -373,15 +373,13 @@ class Extension:
             module = load_module(path, name=self.module_name)
             try:
                 sdk_extension = discover(module)
-            except ExtensionNotFound:
+            except PluginNotFound:
                 sdk_extension = None
         finally:
             current.reset(token)
         if sdk_extension is not None:
             if package is None or sdk_extension._package is not package:
-                raise Fault(
-                    "missing-tool", "Bind the declared package with Extension()."
-                )
+                raise Fault("missing-tool", "Bind the declared package with Plugin().")
             _, handlers = sdk_extension._declaration()
             reply = sdk_extension._bind_reply()
             tools = package.tool_targets()
@@ -398,7 +396,7 @@ class Extension:
             return reply
         if declaration.get("groups"):
             raise Fault(
-                "missing-tool", "Expose the declared tool groups with Extension()."
+                "missing-tool", "Expose the declared tool groups with Plugin()."
             )
         for name, tool in declared_tools(declaration).items():
             handler = vars(module).get(name)

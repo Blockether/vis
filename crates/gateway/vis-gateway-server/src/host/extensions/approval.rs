@@ -34,7 +34,7 @@ pub(super) const ROW_LIMIT: u64 = 256 * 1024;
 fn invalid() -> io::Error {
     io::Error::new(
         io::ErrorKind::InvalidData,
-        "The extension snapshot changed or exceeds its limits.",
+        "The plugin snapshot changed or exceeds its limits.",
     )
 }
 
@@ -85,7 +85,7 @@ pub(super) fn read_row<T: DeserializeOwned>(path: &Path) -> io::Result<T> {
         io::Error::new(
             io::ErrorKind::InvalidData,
             format!(
-                "Vis cannot read the approval {}. Review the extension and install it again, or run `vis-agent extension sync --trust`.",
+                "Vis cannot read the approval {}. Review the plugin and install it again, or run `vis-agent plugin sync --trust`.",
                 path.display()
             ),
         )

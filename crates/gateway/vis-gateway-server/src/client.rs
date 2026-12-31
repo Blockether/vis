@@ -906,6 +906,7 @@ mod infer;
 pub(crate) mod launch;
 mod mcp;
 mod one_shot;
+pub(crate) mod plugins;
 mod provider;
 mod set;
 mod structured;

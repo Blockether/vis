@@ -17,7 +17,7 @@ from blockether.vis import (
     AsyncClient,
     Client,
     Council,
-    Extension,
+    Plugin,
     activity,
     aio,
     testing,
@@ -225,7 +225,7 @@ def render(phase, **_):
 def test_agent_publishes_compiled_tool_activity_before_the_receipt(
     is_async, is_coroutine
 ):
-    ext = Extension("worker", description="Run a task.")
+    ext = Plugin("worker", description="Run a task.")
 
     def work() -> str:
         """Run a task."""
@@ -247,7 +247,7 @@ def test_agent_publishes_compiled_tool_activity_before_the_receipt(
             return result
         if path == "/v1/sessions":
             return 201, {"id": "agent"}
-        if path.endswith("/client-extensions"):
+        if path.endswith("/client-plugins"):
             return 200, {}
         if path.endswith("/turns"):
             return 202, {"turn_id": "turn"}
@@ -271,7 +271,7 @@ def test_agent_publishes_compiled_tool_activity_before_the_receipt(
     async def exercise(url):
         async with (
             AsyncClient.gateway(url) as client,
-            AsyncAgent("/work", client=client, extensions=[ext]) as agent,
+            AsyncAgent("/work", client=client, plugins=[ext]) as agent,
         ):
             await agent.run("Run a task")
 
@@ -281,7 +281,7 @@ def test_agent_publishes_compiled_tool_activity_before_the_receipt(
         else:
             with (
                 Client.gateway(url) as client,
-                Agent("/work", client=client, extensions=[ext]) as agent,
+                Agent("/work", client=client, plugins=[ext]) as agent,
             ):
                 agent.run("Run a task")
     assert seen == ["start", "success", "receipt"]
@@ -328,7 +328,7 @@ def test_tool_records_have_the_same_shape_on_each_backend(transport, tmp_path):
             assert inspect_rows() == "two"
         return
 
-    ext = Extension("records", description="Read rows.")
+    ext = Plugin("records", description="Read rows.")
     quiet = activity.Activity(label="Read rows", show_start=False)
     ext.tool(_tool_rows, name="rows_source", activity=quiet)
     ext.tool(_read_rows, name="rows_read", activity=quiet)
@@ -344,8 +344,8 @@ def test_tool_records_have_the_same_shape_on_each_backend(transport, tmp_path):
         ("POST", "/v1/clients"): (201, {"client_id": "sdk-lease"}),
         ("DELETE", "/v1/clients/sdk-lease"): (200, {"is_released": True}),
         ("POST", "/v1/sessions"): (201, {"id": "agent"}),
-        ("PUT", "/v1/sessions/agent/client-extensions"): (200, {}),
-        ("DELETE", "/v1/sessions/agent/client-extensions"): (200, {}),
+        ("PUT", "/v1/sessions/agent/client-plugins"): (200, {}),
+        ("DELETE", "/v1/sessions/agent/client-plugins"): (200, {}),
         ("POST", "/v1/sessions/agent/turns"): (202, {"turn_id": "turn"}),
         ("GET", "/v1/sessions/agent/turns/turn"): (200, {"status": "completed"}),
     }
@@ -366,7 +366,7 @@ def test_tool_records_have_the_same_shape_on_each_backend(transport, tmp_path):
         return responses.get((method, path), (404, {}))
 
     with endpoint(respond) as (url, _), Client.gateway(url) as client:
-        with Agent(tmp_path, client=client, extensions=[ext]) as agent:
+        with Agent(tmp_path, client=client, plugins=[ext]) as agent:
             agent.run("Read rows")
     assert json.loads(accepted.read_text(encoding="utf-8")) == receipt
 

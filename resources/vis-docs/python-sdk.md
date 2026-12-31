@@ -1,6 +1,6 @@
 # Python SDK basics
 
-The Python SDK runs a local Vis agent or connects to a gateway. Scripts and extensions share
+The Python SDK runs a local Vis agent or connects to a gateway. Scripts and plugins share
 operation names and result types.
 
 - [Python API reference](https://vis.blockether.com/python-sdk-api/) (classes, methods, signatures,
@@ -30,7 +30,7 @@ paid model calls and an [access policy](jail.md) before file reads.
 | First start | What happens |
 | --- | --- |
 | Missing engine | The SDK downloads the matching release to `~/.vis/sdk` and verifies its checksums. Allow about 420 MB. Set `VIS_NO_AUTO_INSTALL=1` to skip, or [install it in advance](configuration-api.md#install-the-engine-from-python). |
-| Extension setup | The engine prepares Python extensions. The SDK raises `errors.VisTimeout` if startup exceeds `startup_timeout` (default 120 seconds). Increase it on `Client.local()`. |
+| Plugin setup | The engine prepares Python plugins. The SDK raises `errors.VisTimeout` if startup exceeds `startup_timeout` (default 120 seconds). Increase it on `Client.local()`. |
 
 ## Run a local agent
 
@@ -108,13 +108,13 @@ With `AsyncAgent`, call `await agent.run(request, response_model=Quote)`.
 
 ### Give the agent your functions
 
-An `Extension` in `extensions` exposes tools that run in your process and can use your objects.
+A `Plugin` in `plugins` exposes tools that run in your process and can use your objects.
 
 ```python
 # delivery_task.py
 from __future__ import annotations
 
-from blockether.vis import Agent, Extension, activity
+from blockether.vis import Agent, Plugin, activity
 
 
 def quote_activity(*, phase, result, **_):
@@ -123,8 +123,8 @@ def quote_activity(*, phase, result, **_):
     return activity.ActivityPresentation("Quote delivery", f"{result} cents")
 
 
-def make_delivery_extension(quoted_weights: list[int]) -> Extension:
-    ext = Extension(
+def make_delivery_plugin(quoted_weights: list[int]) -> Plugin:
+    ext = Plugin(
         "delivery",
         description="Calculate delivery prices.",
         prompt="Use delivery_quote for delivery prices.",
@@ -162,8 +162,8 @@ def quote_delivery(agent: Agent) -> dict:
 
 def main():
     quoted_weights = []
-    extension = make_delivery_extension(quoted_weights)
-    with Agent(extensions=[extension]) as agent:
+    plugin = make_delivery_plugin(quoted_weights)
+    with Agent(plugins=[plugin]) as agent:
         quote_delivery(agent)
     print("Quoted weights:", quoted_weights)
 
@@ -172,11 +172,11 @@ if __name__ == "__main__":
     main()
 ```
 
-In `AsyncAgent(extensions=[extension])`, use `await agent.run(...)` and `await agent.session`.
+In `AsyncAgent(plugins=[plugin])`, use `await agent.run(...)` and `await agent.session`.
 
 ### Refuse a tool call from your application
 
-Add [`@ext.hook(when="before", op=...)`](extension-api.md#op-hooks) to the agent's extension. Return
+Add [`@ext.hook(when="before", op=...)`](plugin-api.md#op-hooks) to the agent's plugin. Return
 `hooks.block(reason)`.
 
 ### Handle invalid answers
@@ -242,7 +242,7 @@ async def main():
 | `Client.local(name="release-review")` | Starts or reuses a local SDK gateway. The name identifies stored client state and data. |
 | `client.shutdown()` | Stops the shared gateway. Call only once all programs are done. |
 | `timeout` on `Client.gateway` or `Client.local` | Seconds. Default 30. |
-| `Client.gateway(url, name=...)` or `AsyncClient.gateway(url, name=...)` | Sets the SDK owner for calls such as `state.set` when no extension owns them. |
+| `Client.gateway(url, name=...)` or `AsyncClient.gateway(url, name=...)` | Sets the SDK owner for calls such as `state.set` when no plugin owns them. |
 
 ## List sessions and follow events
 

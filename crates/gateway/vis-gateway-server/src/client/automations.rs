@@ -122,7 +122,7 @@ fn list(rows: &[Automation]) -> String {
             table::Column::left("ID", 36),
             table::Column::left("Name", 24).grow(),
             table::Column::left("State", 8),
-            table::Column::left("Extension", 12),
+            table::Column::left("Plugin", 12),
             table::Column::left("Next run", 16),
         ],
         &cells,
@@ -156,7 +156,7 @@ fn show(row: &Automation) -> String {
         |run| format!("{} {}", run.status.wire(), time(Some(run.created_at))),
     );
     format!(
-        "  ID: {}\n  Name: {}\n  State: {}\n  Extension: {}\n  Triggers: {}\n  Target: {target}\n  Next run: {}\n  Last run: {last}\n",
+        "  ID: {}\n  Name: {}\n  State: {}\n  Plugin: {}\n  Triggers: {}\n  Target: {target}\n  Next run: {}\n  Last run: {last}\n",
         row.id,
         row.name,
         state(row),

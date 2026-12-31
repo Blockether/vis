@@ -93,7 +93,7 @@ impl Gate for WorkerGate {
     ) -> Verdict<'a> {
         Box::pin(async move {
             if !self.bound.load(Ordering::Acquire) {
-                return Some("The extension is not bound.".into());
+                return Some("The plugin is not bound.".into());
             }
             self.network
                 .decide(host, method, path, Some(port))

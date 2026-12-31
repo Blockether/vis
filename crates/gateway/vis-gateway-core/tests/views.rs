@@ -256,14 +256,14 @@ fn open(g: &Gateway, lease: &str, nodes: &Value, validators: &[&str]) -> (Value,
     let opened = call(
         g,
         "POST",
-        "/v1/apps",
+        "/v1/views/live",
         lease,
         json!({"title":"App", "nodes":nodes, "validators":validators}),
         201,
     );
     assert_schema("gateway", "sdk_view_result", &opened);
     assert_schema("view", "live_view", &opened["view"]);
-    let path = format!("/v1/apps/{}", opened["view_id"].as_str().unwrap());
+    let path = format!("/v1/views/live/{}", opened["view_id"].as_str().unwrap());
     (opened, path)
 }
 
@@ -403,7 +403,14 @@ fn producer_can_patch_while_operator_listens_and_watch_keeps_the_first_transitio
         call(&g, "GET", &changed, &a, Value::Null, 200),
         json!({"readiness":"changed"})
     );
-    let listed = call(&g, "GET", "/v1/apps?summary=true", "", Value::Null, 200);
+    let listed = call(
+        &g,
+        "GET",
+        "/v1/views/live?summary=true",
+        "",
+        Value::Null,
+        200,
+    );
     assert_schema("gateway", "app_list", &listed);
     assert_schema("view", "live_view_summary", &listed["views"][0]);
     assert_eq!(listed["views"][0]["is_closed"], true);
@@ -418,9 +425,9 @@ fn a_validation_cannot_cross_a_form_change_close_or_adoption() {
             {"id":"port","type":"plaintext","label":"Port"},
             {"id":"send","type":"button","label":"Send","action":"submit"}
         ]});
-        let open = || call(&g, "POST", "/v1/apps", &owner, form.clone(), 201);
+        let open = || call(&g, "POST", "/v1/views/live", &owner, form.clone(), 201);
         let first = open();
-        let route = format!("/v1/apps/{}", first["view_id"].as_str().unwrap());
+        let route = format!("/v1/views/live/{}", first["view_id"].as_str().unwrap());
         let mut submit = Box::pin(g.handle(request("POST", &format!("{route}/actions"), "", json!({
             "action":"submit","node_id":"send","values":{"port":"80"},"idempotency_key":"validation-one"
         }))));
@@ -1095,7 +1102,7 @@ fn a_view_validates_only_with_its_own_extension_generation() {
     let opened = open(first.clone(), "act").unwrap();
     assert_schema("view", "live_view", &opened["view"]);
     let view = &opened["view_id"];
-    let route = format!("/v1/apps/{}", view.as_str().unwrap());
+    let route = format!("/v1/views/live/{}", view.as_str().unwrap());
     let actions = format!("{route}/actions");
     let mut submit = Box::pin(g.handle(request("POST", &actions, "", json!({
         "action":"submit","node_id":"send","values":{"port":"80"},"idempotency_key":"validation-one"
@@ -1217,13 +1224,13 @@ fn a_corrupt_stored_view_cannot_stop_a_patch_or_an_action() {
         let replace = json!({"nodes":nodes});
         let ops = json!({"ops":[{"op":"shortcuts","shortcuts":[{"key":"r","action":"refresh"}]}]});
         let valid = view["channel_ids"].is_array();
-        let reply = ready(g.handle(request("PATCH", "/v1/apps/bad", &a, ops)));
+        let reply = ready(g.handle(request("PATCH", "/v1/views/live/bad", &a, ops)));
         assert_eq!(reply.status == 200, valid, "{view}");
-        let reply = ready(g.handle(request("PATCH", "/v1/apps/bad", &a, replace)));
+        let reply = ready(g.handle(request("PATCH", "/v1/views/live/bad", &a, replace)));
         assert!(valid || reply.status >= 400, "{view}");
         let reply = ready(g.handle(request(
             "POST",
-            "/v1/apps/bad/actions",
+            "/v1/views/live/bad/actions",
             &a,
             json!({"values":{}}),
         )));
@@ -1271,7 +1278,7 @@ fn a_private_input_has_no_default_of_any_kind() {
     for default in [json!("one"), json!({"text": "one"}), json!([[1]])] {
         let nodes = json!([{"type": "password", "id": "p", "label": "P", "default": default}]);
         let app = json!({"title": "App", "nodes": nodes});
-        let error = call(&g, "POST", "/v1/apps", &a, app, 400).to_string();
+        let error = call(&g, "POST", "/v1/views/live", &a, app, 400).to_string();
         assert!(!error.contains("one"), "{error}");
     }
 }
@@ -2107,9 +2114,12 @@ fn an_app_of_a_program_keeps_what_people_wrote() {
     let nodes = json!([{"id":"general","type":"thread","messages":[]}]);
     let open = || {
         let app = json!({"title":"App","key":"notes","nodes":nodes});
-        call(&gw, "POST", "/v1/apps", &lease, app, 201)
+        call(&gw, "POST", "/v1/views/live", &lease, app, 201)
     };
-    let route = format!("/v1/apps/{}/actions", open()["view_id"].as_str().unwrap());
+    let route = format!(
+        "/v1/views/live/{}/actions",
+        open()["view_id"].as_str().unwrap()
+    );
     let draft = json!({"action":"draft","node_id":"general","body":"Why?"});
     call(&gw, "POST", &route, "", draft, 200);
     assert_eq!(open()["view"]["nodes"][0]["draft"], "Why?");

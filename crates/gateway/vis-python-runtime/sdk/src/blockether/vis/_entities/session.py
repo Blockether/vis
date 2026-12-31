@@ -259,7 +259,7 @@ class Session(Entity[_Record]):
         Omit `runtime_id` to use the runtime configured on the gateway.
         The runtime does not change after creation.
         A retry with the same `idempotency_key` returns the same session.
-        Only an extension with a bound session can set `is_child` to true.
+        Only a plugin with a bound session can set `is_child` to true.
         """
         ...
 

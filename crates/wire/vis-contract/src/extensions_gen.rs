@@ -69,17 +69,15 @@ pub struct AppLaunch {
 /// `gateway.json` `/$defs/bus_signal`.
 #[derive(Clone, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct BusSignal {
-    /// The topic of a signal: words of a-z, 0-9, '_' and '-', joined with '.'. Each extension has
-    /// its own topics. The first word 'vis' is for the signals of Vis: only the gateway publishes
-    /// them.
+    /// The topic of a signal: words of a-z, 0-9, '_' and '-', joined with '.'. Each plugin has its
+    /// own topics. The first word 'vis' is for the signals of Vis: only the gateway publishes them.
     /// Bounds: `minLength` 1, `maxLength` 200, `pattern`
     /// `^[a-z0-9][a-z0-9_-]*(\.[a-z0-9][a-z0-9_-]*)*$`.
     pub topic: String,
-    /// The extension chooses the data of the signal.
+    /// The author chooses the data of the signal.
     pub data: Option<crate::open::Any>,
-    /// The subscribers that get a signal. 'global': each subscriber of the extension, in all
-    /// sessions and in the global app. 'session': only the subscribers in the session of the
-    /// publisher.
+    /// The subscribers that get a signal. 'global': each subscriber of the plugin, in all sessions
+    /// and in the global view. 'session': only the subscribers in the session of the publisher.
     pub scope: crate::sessions::Reach,
     pub published_at: u64,
 }
@@ -405,8 +403,7 @@ pub struct ExtensionReload {
     pub scopes: Vec<ReloadedScope>,
 }
 
-/// The TUI key bindings of the extensions of one session, in extension order, then declaration
-/// order.
+/// The TUI key bindings of the plugins of one session, in plugin order, then declaration order.
 /// `gateway.json` `/$defs/keybinding_list`.
 #[derive(Clone, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct KeybindingList {
@@ -436,8 +433,8 @@ impl KeybindingResult {
     }
 }
 
-/// One TUI key binding that an extension declares: the key after C-x runs a slash command, a
-/// built-in TUI verb or an extension function.
+/// One TUI key binding that a plugin declares: the key after C-x runs a slash command, a built-in
+/// TUI verb or a plugin function.
 /// Bounds: a rule in `oneOf`.
 /// `gateway.json` `/$defs/keybinding`.
 #[derive(Clone, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
@@ -453,7 +450,7 @@ pub struct KeybindingRow {
     /// Bounds: `pattern` `^[a-z0-9]+(-[a-z0-9]+)*$`, `maxLength` 64.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub action: Option<String>,
-    /// The key runs a function of the extension in the gateway. Run it with POST
+    /// The key runs a function of the plugin in the gateway. Run it with POST
     /// /v1/sessions/:sid/keybindings/run.
     /// Bounds: only `true`.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -462,11 +459,11 @@ pub struct KeybindingRow {
     /// Bounds: `minLength` 1, `maxLength` 40.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub label: Option<String>,
-    /// The hydra heading. A command or run binding uses Extensions when it gives none.
+    /// The hydra heading. A command or run binding uses Plugins when it gives none.
     /// Bounds: `minLength` 1, `maxLength` 24.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub group: Option<String>,
-    /// The name of the extension that declares the binding.
+    /// The name of the plugin that declares the binding.
     /// Bounds: `minLength` 1.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub extension: Option<String>,
@@ -488,7 +485,7 @@ impl KeybindingRow {
     }
 }
 
-/// The run binding that the person pressed: its extension, its declared group and its key.
+/// The run binding that the person pressed: its plugin, its declared group and its key.
 /// `gateway.json` `/$defs/keybinding_run`.
 #[derive(Clone, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -553,7 +550,7 @@ pub struct PluginCommand {
     pub sid: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub revision: Option<u64>,
-    /// The extension defines the fields of its action.
+    /// The author defines the fields of its action.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub action: Option<crate::open::Object>,
 }
@@ -582,9 +579,9 @@ pub struct PluginInvocation {
     /// Bounds: `minLength` 1, `maxLength` 128.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub sid: Option<String>,
-    /// The extension defines its state. It can be any JSON.
+    /// The author defines its state. It can be any JSON.
     pub state: Option<crate::open::Any>,
-    /// The extension defines the fields of its request.
+    /// The author defines the fields of its request.
     pub request: crate::open::Object,
 }
 
@@ -733,10 +730,10 @@ impl PluginPackage {
 #[derive(Clone, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct PluginSnapshot {
     pub installed: bool,
-    /// The extension defines its tool reply. It can be any JSON.
+    /// The author defines its tool reply. It can be any JSON.
     #[serde(default, skip_serializing_if = "crate::nullable::Nullable::is_absent")]
     pub result: crate::nullable::Nullable<crate::open::Any>,
-    /// The extension defines its state. It can be any JSON.
+    /// The author defines its state. It can be any JSON.
     pub state: Option<crate::open::Any>,
 }
 
@@ -756,10 +753,10 @@ impl PluginSnapshot {
 #[derive(Clone, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct PluginWorkerReply {
     pub kind: PluginWorkerReplyKind,
-    /// The extension defines the fields of its action.
+    /// The author defines the fields of its action.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub action: Option<crate::open::Object>,
-    /// The extension defines its tool reply. It can be any JSON.
+    /// The author defines its tool reply. It can be any JSON.
     #[serde(default, skip_serializing_if = "crate::nullable::Nullable::is_absent")]
     pub result: crate::nullable::Nullable<crate::open::Any>,
 }
@@ -791,7 +788,7 @@ pub struct ReloadedScope {
 #[derive(Clone, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct StateEntry {
     pub found: bool,
-    /// The extension keeps this value. It can be any JSON. Null when the key has none.
+    /// The author chooses this value. It can be any JSON. Null when the key has none.
     pub value: Option<crate::open::Any>,
 }
 
@@ -801,7 +798,7 @@ pub struct StateEntry {
 pub struct StatePop {
     /// Bounds: `minLength` 1.
     pub key: String,
-    /// The extension chooses the answer for a key without a value.
+    /// The author chooses the answer for a key without a value.
     #[serde(default, skip_serializing_if = "crate::nullable::Nullable::is_absent")]
     pub default: crate::nullable::Nullable<crate::open::Any>,
 }
@@ -821,7 +818,7 @@ impl StatePop {
 #[derive(Clone, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct StateUpdate {
-    /// The extension chooses the keys and the values of its state.
+    /// The author chooses the keys and the values of its state.
     pub values: crate::open::Object,
 }
 
@@ -829,7 +826,7 @@ pub struct StateUpdate {
 #[derive(Clone, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct StateValue {
-    /// The extension keeps this value. It can be any JSON.
+    /// The author chooses this value. It can be any JSON.
     #[serde(deserialize_with = "crate::open::required")]
     pub value: Option<crate::open::Any>,
 }

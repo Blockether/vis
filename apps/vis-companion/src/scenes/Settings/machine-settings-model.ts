@@ -120,7 +120,7 @@ export function searchMachine(groups: readonly SettingGroup[], search: string) {
   const skills = shown.filter(isSkillGroup);
   const sectionIds = ['general', 'engines', 'providers'];
   // Panels without setting rows stand in a search only when their own name matches.
-  const extensions = (hit('Extensions') ? sections : shown).filter(isExtensionGroup);
+  const extensions = (hit('Plugins') ? sections : shown).filter(isExtensionGroup);
   const isNotificationsShown = hit('Notifications') || sounds.length > 0;
   const isSpeechShown = showSpeechGroup;
   const isGenerationShown = hit(

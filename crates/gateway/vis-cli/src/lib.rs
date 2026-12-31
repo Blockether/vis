@@ -22,8 +22,8 @@ use std::io::{self, Write};
 
 pub use arguments::Arguments;
 pub use command::{
-    AutomationAction, Automations, Extension, GatewayCommand, LocalCommand, Mcp, McpAction,
-    McpServers, Projects, Providers, Runtime, SessionAction, Sessions, Speech,
+    AutomationAction, Automations, GatewayCommand, LocalCommand, Mcp, McpAction, McpServers,
+    Plugin, Projects, Providers, Runtime, SessionAction, Sessions, Speech,
 };
 pub use name::Name;
 
@@ -176,7 +176,7 @@ fn globals(args: Vec<String>) -> Result<(Globals, Vec<String>, Vec<String>), Str
             globals.user_home = Some(home.into());
         }
     }
-    while let Some(mut arg) = args.next() {
+    while let Some(arg) = args.next() {
         if arg == "--" {
             out.push(arg.clone());
             run.push(arg);
@@ -214,9 +214,6 @@ fn globals(args: Vec<String>) -> Result<(Globals, Vec<String>, Vec<String>), Str
                 run.push(arg);
             }
             _ => {
-                if arg == "ext" && out.is_empty() {
-                    arg = "extension".into();
-                }
                 let env_value = arg == "--env" && out.first().is_some_and(|s| s == "python");
                 out.push(arg.clone());
                 run.push(arg);
@@ -673,7 +670,7 @@ const ONE_SHOT: &[(Name, bool)] = &[
     (Name::NoGlobal, false),
     (Name::NoProject, false),
     (Name::Vanilla, false),
-    (Name::Extensions, true),
+    (Name::Plugins, true),
     (Name::Debug, false),
     (Name::Help, false),
 ];
@@ -729,7 +726,7 @@ fn one_shot(raw: Vec<String>) -> Command {
         }
         let val = words.peek().copied().unwrap_or_default();
         let looks_like_flag = option_shape(val);
-        let exclusion = name == Name::Extensions && !val.starts_with("--");
+        let exclusion = name == Name::Plugins && !val.starts_with("--");
         if val.trim().is_empty() || val == "--" || (looks_like_flag && !exclusion) {
             let got = if looks_like_flag {
                 format!(" (got {val})")
@@ -756,11 +753,11 @@ fn one_shot(raw: Vec<String>) -> Command {
         errors.push("--json-schema does not work with --code; use --json".into());
     }
     if args.flag(Name::SessionId)
-        && [Name::NoGlobal, Name::NoProject, Name::Extensions]
+        && [Name::NoGlobal, Name::NoProject, Name::Plugins]
             .iter()
             .any(|name| args.flag(*name))
     {
-        errors.push("--no-global, --no-project, --vanilla and --extensions apply only to a new session; do not use them with --session-id".into());
+        errors.push("--no-global, --no-project, --vanilla and --plugins apply only to a new session; do not use them with --session-id".into());
     }
     if !errors.is_empty() {
         let mut stderr = String::new();

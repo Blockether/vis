@@ -1,4 +1,4 @@
-"""Python APIs for agents, extensions and scripts."""
+"""Python APIs for agents, plugins and scripts."""
 
 from importlib import import_module as _import_module
 from typing import TYPE_CHECKING as _TYPE_CHECKING
@@ -33,7 +33,7 @@ if _TYPE_CHECKING:
     )
     from blockether.vis._agent import Agent, AsyncAgent
     from blockether.vis._client import AsyncClient, Client
-    from blockether.vis._declare import Extension, Setting
+    from blockether.vis._declare import Plugin, Setting
     from blockether.vis._entities.attachment import Attachment
     from blockether.vis._entities.council import Council
     from blockether.vis._entities.inputrequest import InputRequest
@@ -56,7 +56,7 @@ _ENTITIES = {
     "Voice": "voice",
 }
 _OBJECTS = {
-    "Extension": "_declare",
+    "Plugin": "_declare",
     "Setting": "_declare",
     "Client": "_client",
     "AsyncClient": "_client",
@@ -97,7 +97,7 @@ __all__ = [
     "Attachment",
     "Client",
     "Council",
-    "Extension",
+    "Plugin",
     "Space",
     "InputRequest",
     "Model",

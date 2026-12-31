@@ -4,13 +4,13 @@ import json
 from itertools import combinations
 
 import pytest
-from blockether.vis import Agent, Extension, testing
+from blockether.vis import Agent, Plugin, testing
 from sdk_paths import CONTRACT
 from test_agent_extension_lifecycle import gateway as gateway
 
 
 def declaration(**fields):
-    ext = Extension("settings-test", description="Settings test")
+    ext = Plugin("settings-test", description="Settings test")
     name = fields.pop("id")
     handle = ext.setting(name, **fields)
     return ext._compile()._spec()["settings"][0], handle
@@ -152,13 +152,13 @@ def test_description_limit_and_actionable_error():
 
 
 def test_application_bridge_rejects_host_only_settings_at_the_gateway(gateway):
-    ext = Extension("settings-test", description="Settings test")
+    ext = Plugin("settings-test", description="Settings test")
     ext.setting("test_feature", label="Test feature", default=True)
     from blockether.vis.errors import GatewayError
 
     client, state, _ = gateway
     with pytest.raises(GatewayError, match="invalid_client_extension"):
-        with Agent("/work", client=client, extensions=[ext]):
+        with Agent("/work", client=client, plugins=[ext]):
             pytest.fail("The gateway accepted the declaration")
     assert state["manifests"] == {}
 
@@ -198,7 +198,7 @@ def test_extension_compiles_once_and_batches_its_settings():
         return [{**spec, "scopes": ["global"]} for spec in specs]
 
     module = ModuleType("settings_test")
-    extension = module.ext = Extension("settings-test", description="Settings test")
+    extension = module.ext = Plugin("settings-test", description="Settings test")
     for number in range(3):
         extension.setting(f"test_{number}", label="Test setting", default=True)
     host = HostBackend(SimpleNamespace(setting_declarations=validate))

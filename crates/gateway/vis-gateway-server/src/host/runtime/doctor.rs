@@ -129,7 +129,7 @@ async fn run_async(inputs: &Inputs<'_>, config: Option<Config>, gateway: Gateway
     out.extend(
         inspect(inputs.home, inputs.root, config.as_ref())
             .await
-            .unwrap_or_else(|error| vec![threw("extensions", &error)]),
+            .unwrap_or_else(|error| vec![threw("plugins", &error)]),
     );
     out.extend(checks::agents(inputs.home, inputs.root));
     if let Some(config) = &config {
@@ -279,18 +279,18 @@ fn messages(loaded: &[String], failed: &[extensions::LoadFailure]) -> Vec<Messag
     let quote = |text: &str| crate::json_text(&text);
     loaded
         .iter()
-        .map(|name| (Level::Info, format!("Extension {} loaded.", quote(name))))
+        .map(|name| (Level::Info, format!("Plugin {} loaded.", quote(name))))
         .chain(failed.iter().map(|failure| {
             (
                 Level::Warn,
                 format!(
-                    "Extension {} did not load: {}",
+                    "Plugin {} did not load: {}",
                     quote(&failure.label()),
                     failure.error
                 ),
             )
         }))
-        .map(|(level, text)| Message::new(level, "extensions", None, text))
+        .map(|(level, text)| Message::new(level, "plugins", None, text))
         .collect()
 }
 
@@ -433,12 +433,7 @@ mod tests {
         let rows = [
             Message::new(Level::Info, "vis", Some("system"), "OS: x".into()),
             Message::new(Level::Warn, "vis", Some("mounts"), "gone".into()).fix("Create it."),
-            Message::new(
-                Level::Info,
-                "extensions",
-                None,
-                "Extension \"a\" loaded.".into(),
-            ),
+            Message::new(Level::Info, "plugins", None, "Plugin \"a\" loaded.".into()),
             Message::new(
                 Level::Error,
                 "foundation-core",
@@ -448,7 +443,7 @@ mod tests {
         ];
         assert_eq!(
             format_output(&rows, false),
-            "vis-agent doctor\n\n  vis\n  ───\n  ℹ system: OS: x\n  ⚠ mounts: gone\n      -> Create it.\n\n  extensions\n  ──────────\n  ℹ ?: Extension \"a\" loaded.\n\n  foundation-core\n  ───────────────\n  ✗ image-render: bad\n\nSummary: 1 errors, 1 warnings, 2 info"
+            "vis-agent doctor\n\n  vis\n  ───\n  ℹ system: OS: x\n  ⚠ mounts: gone\n      -> Create it.\n\n  plugins\n  ───────\n  ℹ ?: Plugin \"a\" loaded.\n\n  foundation-core\n  ───────────────\n  ✗ image-render: bad\n\nSummary: 1 errors, 1 warnings, 2 info"
         );
         assert_eq!(
             format_output(&rows[..1], true),

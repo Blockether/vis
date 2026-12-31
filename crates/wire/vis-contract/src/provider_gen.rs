@@ -899,7 +899,7 @@ pub struct RouterProvider {
     pub id: String,
     /// Bounds: `minLength` 1.
     pub label: String,
-    /// An extension or another machine owns this provider. A client cannot remove it.
+    /// A plugin or another machine owns this provider. A client cannot remove it.
     pub is_managed: bool,
     pub auth_kind: RouterAuthKind,
     /// The address of the provider API. Null when its owner gives none.

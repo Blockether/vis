@@ -215,8 +215,8 @@ function makeGateway(protocol, answers, frameTemplates, files, { turns, title, p
     });
     if (path === `${API}/suggest`) return json([]);
     if (path === '/v1/router') return json({ providers: [] });
-    if (path === '/v1/apps') return json({ views: [] });
-    if (path === `${API}/app-launchers`) return json({ apps: [] });
+    if (path === '/v1/views/live') return json({ views: [] });
+    if (path === `${API}/views/launchers`) return json({ apps: [] });
     if (path === '/v1/spaces') return json({
       spaces: [], total: 0, session_total: 0, has_more: false,
       limit: url.searchParams.has('limit') ? Number(url.searchParams.get('limit')) : null,

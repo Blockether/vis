@@ -3087,7 +3087,7 @@ class SessionGoal(TypedDict):
 
 class SessionOriginExtension(TypedDict):
     """The program that created the session. session_id is the session bound to the
-    extension, absent for a global extension.
+    plugin, absent for a global plugin.
     """
 
     kind: Literal["extension"]
@@ -4405,8 +4405,8 @@ class SessionSlashes(TypedDict):
 
 
 class KeybindingCommand(TypedDict):
-    """One TUI key binding that an extension declares: the key after C-x runs a slash
-    command, a built-in TUI verb or an extension function.
+    """One TUI key binding that a plugin declares: the key after C-x runs a slash
+    command, a built-in TUI verb or a plugin function.
     """
 
     key: str
@@ -4417,8 +4417,8 @@ class KeybindingCommand(TypedDict):
 
 
 class KeybindingAction(TypedDict):
-    """One TUI key binding that an extension declares: the key after C-x runs a slash
-    command, a built-in TUI verb or an extension function.
+    """One TUI key binding that a plugin declares: the key after C-x runs a slash
+    command, a built-in TUI verb or a plugin function.
     """
 
     key: str
@@ -4429,8 +4429,8 @@ class KeybindingAction(TypedDict):
 
 
 class KeybindingRun(TypedDict):
-    """One TUI key binding that an extension declares: the key after C-x runs a slash
-    command, a built-in TUI verb or an extension function.
+    """One TUI key binding that a plugin declares: the key after C-x runs a slash
+    command, a built-in TUI verb or a plugin function.
     """
 
     key: str
@@ -4444,7 +4444,7 @@ Keybinding: TypeAlias = KeybindingCommand | KeybindingAction | KeybindingRun
 
 
 class KeybindingList(TypedDict):
-    """The TUI key bindings of the extensions of one session, in extension order, then
+    """The TUI key bindings of the plugins of one session, in plugin order, then
     declaration order.
     """
 
@@ -4866,7 +4866,7 @@ class ContextProject(TypedDict):
 
 
 class ContextExtensions(TypedDict):
-    """The extensions of the session."""
+    """The plugins of the session."""
 
     active_count: int
     aliases: list[str]
@@ -6131,7 +6131,7 @@ class TurnAttachmentLink(TypedDict):
 
 
 class SessionUsageTotalsExtensions(TypedDict):
-    """Usage of extension children at all depths."""
+    """Usage of plugin children at all depths."""
 
     cost_usd: float
     input_tokens: int
@@ -6517,7 +6517,7 @@ class SessionSearch(TypedDict):
 
 
 class SettingsProjectExtensions(TypedDict):
-    """Project extensions of the context session. Only Machine settings show them."""
+    """Project plugins of the context session. Only Machine settings show them."""
 
     target_id: str
     label: NotRequired[str]
@@ -7245,7 +7245,7 @@ class IdentityLoginResult(TypedDict):
 
 
 class AppEnvelopeHooks(TypedDict):
-    """The callbacks of an extension that Vis calls without an event."""
+    """The callbacks of a plugin that Vis calls without an event."""
 
     reload: str
 
@@ -7806,8 +7806,8 @@ class ExtensionHook(TypedDict):
 
 
 class ExtensionCommandKeybinding(TypedDict):
-    """One TUI key binding that an extension declares: the key after C-x runs a slash
-    command, a built-in TUI verb or an extension function.
+    """One TUI key binding that a plugin declares: the key after C-x runs a slash
+    command, a built-in TUI verb or a plugin function.
     """
 
     key: str
@@ -7817,8 +7817,8 @@ class ExtensionCommandKeybinding(TypedDict):
 
 
 class ExtensionActionKeybinding(TypedDict):
-    """One TUI key binding that an extension declares: the key after C-x runs a slash
-    command, a built-in TUI verb or an extension function.
+    """One TUI key binding that a plugin declares: the key after C-x runs a slash
+    command, a built-in TUI verb or a plugin function.
     """
 
     key: str
@@ -10713,15 +10713,13 @@ class VoiceUtteranceData(TypedDict):
 
 
 RESPONSE_TYPES: dict[str, str] = {
-    "DELETE /v1/apps/:view-id": "SdkViewStatus",
-    "DELETE /v1/apps/:view-id/watch/:watch-id": "SdkViewWatchReply",
     "DELETE /v1/automations/:automation-id": "AutomationsDeleted",
     "DELETE /v1/clients/:cid": "ClientRelease",
     "DELETE /v1/devices/:token": "Removed",
     "DELETE /v1/mcp/servers/:name": "McpDeleted",
     "DELETE /v1/providers/:provider-id": "RouterFleet",
     "DELETE /v1/secrets/:name/cache": "SdkFsBoolean",
-    "DELETE /v1/sessions/:sid/client-extensions": "EmptyObject",
+    "DELETE /v1/sessions/:sid/client-plugins": "EmptyObject",
     "DELETE /v1/sessions/:sid/secrets/:name": "SdkFsBoolean",
     "DELETE /v1/sessions/:sid/spaces/:gid": "SessionRecord",
     "DELETE /v1/sessions/:sid/turns/:tid": "TurnCancel",
@@ -10733,16 +10731,13 @@ RESPONSE_TYPES: dict[str, str] = {
     "DELETE /v1/speech/jobs/:job-id": "Forgotten",
     "DELETE /v1/speech/voices/:voice-id": "Forgotten",
     "DELETE /v1/state/:owner/:key": "SdkNullValue",
+    "DELETE /v1/views/live/:view-id": "SdkViewStatus",
+    "DELETE /v1/views/live/:view-id/watch/:watch-id": "SdkViewWatchReply",
     "DELETE /v1/voice/jobs/:job-id": "Forgotten",
     "GET /healthz": "Health",
     "GET /openapi.json": "OpenapiDocument",
     "GET /readyz": "GatewayStatus",
     "GET /v1/admin/status": "GatewayStatus",
-    "GET /v1/apps": "AppList",
-    "GET /v1/apps/:view-id": "AppView",
-    "GET /v1/apps/:view-id/events": "SdkViewEvents",
-    "GET /v1/apps/:view-id/state": "SdkViewState",
-    "GET /v1/apps/:view-id/watch/:watch-id": "SdkViewWatchReply",
     "GET /v1/automations": "AutomationsList",
     "GET /v1/automations/runs": "AutomationsRunList",
     "GET /v1/automations/runs/:run-id": "AutomationsRun",
@@ -10771,7 +10766,6 @@ RESPONSE_TYPES: dict[str, str] = {
     "GET /v1/sessions/:sid": "SessionRecord",
     "GET /v1/sessions/:sid/agents/:child-id/timeline": "AgentTimeline",
     "GET /v1/sessions/:sid/alert": "SessionAlert",
-    "GET /v1/sessions/:sid/app-launchers": "SessionAppLaunchers",
     "GET /v1/sessions/:sid/artifacts": "SessionArtifacts",
     "GET /v1/sessions/:sid/client-calls": "ClientCalls",
     "GET /v1/sessions/:sid/context": "SessionContext",
@@ -10810,6 +10804,7 @@ RESPONSE_TYPES: dict[str, str] = {
     "GET /v1/sessions/:sid/turns/:tid/steps": "TurnSteps",
     "GET /v1/sessions/:sid/usage": "SessionUsage",
     "GET /v1/sessions/:sid/views/input/:view-id": "SdkInputWait",
+    "GET /v1/sessions/:sid/views/launchers": "SessionAppLaunchers",
     "GET /v1/sessions/:sid/views/live/:view-id": "AppView",
     "GET /v1/sessions/:sid/views/live/:view-id/events": "SdkViewEvents",
     "GET /v1/sessions/:sid/views/live/:view-id/log": "ViewLog",
@@ -10825,12 +10820,16 @@ RESPONSE_TYPES: dict[str, str] = {
     "GET /v1/speech/voices": "SpeechVoices",
     "GET /v1/state/:owner": "SdkStateEntries",
     "GET /v1/state/:owner/:key": "SdkStateEntry",
+    "GET /v1/views/live": "AppList",
+    "GET /v1/views/live/:view-id": "AppView",
+    "GET /v1/views/live/:view-id/events": "SdkViewEvents",
+    "GET /v1/views/live/:view-id/state": "SdkViewState",
+    "GET /v1/views/live/:view-id/watch/:watch-id": "SdkViewWatchReply",
     "GET /v1/voice/jobs/:job-id": "VoiceJob",
     "GET /v1/voice/jobs/:job-id/events": "JobEventPayload",
     "GET /v1/voice/live/capabilities": "VoiceLiveCapabilities",
     "GET /v1/voice/model": "VoiceModel",
     "GET /v1/web/brand": "WebBrand",
-    "PATCH /v1/apps/:view-id": "SdkViewStatus",
     "PATCH /v1/automations/:automation-id": "AutomationsAutomation",
     "PATCH /v1/projects/:pid": "Project",
     "PATCH /v1/projects/:pid/sessions": "ProjectSessionsMoved",
@@ -10842,16 +10841,9 @@ RESPONSE_TYPES: dict[str, str] = {
     "PATCH /v1/settings": "Settings",
     "PATCH /v1/spaces/:gid": "SpaceRecord",
     "PATCH /v1/speech/voices/:voice-id": "SpeechVoice",
+    "PATCH /v1/views/live/:view-id": "SdkViewStatus",
     "POST /v1/admin/drain": "GatewayDrain",
     "POST /v1/admin/stop": "GatewayStop",
-    "POST /v1/apps": "AppDoorAnswer",
-    "POST /v1/apps/:view-id/actions": "ViewOutcome",
-    "POST /v1/apps/:view-id/archive": "SdkViewArchived",
-    "POST /v1/apps/:view-id/close": "SdkViewStatus",
-    "POST /v1/apps/:view-id/reply": "SdkViewReplyAnswer",
-    "POST /v1/apps/:view-id/submission": "SdkViewSubmissionAnswer",
-    "POST /v1/apps/:view-id/validated": "SdkViewValidated",
-    "POST /v1/apps/:view-id/watch": "SdkViewWatchReply",
     "POST /v1/attach/:stream_id": "AttachResponse",
     "POST /v1/automations": "AutomationsAutomation",
     "POST /v1/automations/:automation-id/run": "AutomationsRun",
@@ -10861,7 +10853,6 @@ RESPONSE_TYPES: dict[str, str] = {
     "POST /v1/devices": "DeviceRegistered",
     "POST /v1/devices/actions/test": "DeviceTest",
     "POST /v1/events": "SdkEventReceipt",
-    "POST /v1/extensions/reload": "ExtensionReload",
     "POST /v1/fs/actions/mkdir": "FsEntry",
     "POST /v1/generate": "GenerationAnswer",
     "POST /v1/hooks/:automation-id": "AutomationsWebhookResult",
@@ -10881,6 +10872,7 @@ RESPONSE_TYPES: dict[str, str] = {
     "POST /v1/mcp/servers/actions/test": "McpTest",
     "POST /v1/notifications": "EmptyObject",
     "POST /v1/plugins/actions/run": "PluginSnapshot",
+    "POST /v1/plugins/reload": "ExtensionReload",
     "POST /v1/projects": "Project",
     "POST /v1/projects/actions/ensure": "Project",
     "POST /v1/providers": "RouterFleet",
@@ -10901,8 +10893,6 @@ RESPONSE_TYPES: dict[str, str] = {
     "POST /v1/sessions/:sid/agents": "AgentSpawned",
     "POST /v1/sessions/:sid/agents/answer": "AgentRecords",
     "POST /v1/sessions/:sid/agents/run": "SubagentTasks",
-    "POST /v1/sessions/:sid/app-launchers": "SessionAppLaunched",
-    "POST /v1/sessions/:sid/apps": "AppDoorAnswer",
     "POST /v1/sessions/:sid/attachments": "Upload",
     "POST /v1/sessions/:sid/cancel-current": "TurnCancel",
     "POST /v1/sessions/:sid/client-calls/:call_id/activity": "EmptyObject",
@@ -10946,6 +10936,8 @@ RESPONSE_TYPES: dict[str, str] = {
     "POST /v1/sessions/:sid/turns/:tid/cancel": "TurnCancel",
     "POST /v1/sessions/:sid/views/:view-id/actions": "ViewOutcome",
     "POST /v1/sessions/:sid/views/input": "SdkInputCreated",
+    "POST /v1/sessions/:sid/views/launch": "AppDoorAnswer",
+    "POST /v1/sessions/:sid/views/launchers": "SessionAppLaunched",
     "POST /v1/sessions/:sid/views/live": "SdkViewResult",
     "POST /v1/sessions/:sid/views/live/:view-id/archive": "SdkViewArchived",
     "POST /v1/sessions/:sid/views/live/:view-id/close": "SdkViewStatus",
@@ -10968,11 +10960,19 @@ RESPONSE_TYPES: dict[str, str] = {
     "POST /v1/state/:owner/actions/pop": "SdkValue",
     "POST /v1/state/:owner/actions/update": "SdkNullValue",
     "POST /v1/systemone": "DecisionAnswer",
+    "POST /v1/views/live": "AppDoorAnswer",
+    "POST /v1/views/live/:view-id/actions": "ViewOutcome",
+    "POST /v1/views/live/:view-id/archive": "SdkViewArchived",
+    "POST /v1/views/live/:view-id/close": "SdkViewStatus",
+    "POST /v1/views/live/:view-id/reply": "SdkViewReplyAnswer",
+    "POST /v1/views/live/:view-id/submission": "SdkViewSubmissionAnswer",
+    "POST /v1/views/live/:view-id/validated": "SdkViewValidated",
+    "POST /v1/views/live/:view-id/watch": "SdkViewWatchReply",
     "POST /v1/voice": "VoiceJob",
     "POST /v1/voice/model": "VoiceModel",
     "POST /v1/web/launches": "WebLaunch",
     "POST /v1/web/launches/redeem": "WebLaunchGrant",
-    "PUT /v1/sessions/:sid/client-extensions": "EmptyObject",
+    "PUT /v1/sessions/:sid/client-plugins": "EmptyObject",
     "PUT /v1/sessions/:sid/iterations/:iid/attachments/:idx/agent-note": "AgentNote",
     "PUT /v1/sessions/:sid/iterations/:iid/attachments/:idx/visualization": "VisualizationState",
     "PUT /v1/sessions/:sid/read": "SessionRead",

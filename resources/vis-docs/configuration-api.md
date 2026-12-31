@@ -14,7 +14,7 @@ Private Space, or session. Connect the Python SDK with `Client.gateway()` to get
 | Change many settings at once | `client.routes.patch_settings(body=...)` |
 | Read or save the machine name | `machine.name()`, `machine.set_name(name)` |
 | Read, save, or lock the agent name | `client.agent.get()`, `client.agent.set(name, locked=...)` |
-| Reload extensions | `client.routes.post_extensions_reload(body=...)` |
+| Reload plugins | `client.routes.post_plugins_reload(body=...)` |
 
 ## How settings requests work
 
@@ -32,15 +32,15 @@ Methods take a Python `dict` as `body` or `query` and send and return JSON. Fail
 
 Single-setting reads and writes omit `children`. Keep cached children when replacing a row.
 
-An extension group's `extension` has these fields. A `failed` extension that never loaded has no rows.
+A plugin group's `extension` has these fields. A `failed` plugin that never loaded has no rows.
 
 | Field | Values |
 | --- | --- |
-| `name` | Extension name |
+| `name` | Plugin name |
 | `origin` | `built_in`, `global`, or `project` |
 | `status` | `loaded`, `stale`, or `failed` |
-| `path` | Present for `global` or `project` extensions |
-| `error` | Present for `stale` or `failed` extensions |
+| `path` | Present for `global` or `project` plugins |
+| `error` | Present for `stale` or `failed` plugins |
 
 | Status | Meaning |
 |---|---|
@@ -136,15 +136,15 @@ client.agent.set("Acme", locked=False)
 Each call returns the current name. `VIS_AGENT_NAME` makes every write return 409.
 [Environment and YAML settings](configuration.md#one-fixed-name).
 
-## Reload extensions
+## Reload plugins
 
 ```python
-result = client.routes.post_extensions_reload(body={"scope": "project", "target_id": project_id})
+result = client.routes.post_plugins_reload(body={"scope": "project", "target_id": project_id})
 for scope in result["scopes"]:
     print(scope["scope"], scope["dirs"], scope["loaded"], scope["failed"], scope["extensions"])
 ```
 
-A global reload covers only machine extensions. Catalog reads run no extension code.
+A global reload covers only machine plugins. Catalog reads run no plugin code.
 
 The response totals `loaded` and `failed`. Each entry in `scopes` gives the `scope`
 (`global` or `project`), scanned `dirs`, counts, and loaded `extensions` by name.

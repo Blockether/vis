@@ -173,7 +173,7 @@ impl Launcher for ShellJail {
             || !request.args.is_empty()
         {
             return Err(Error::tool(
-                "A loose extension shell uses only the worker's declared grants.",
+                "A loose plugin shell uses only the worker's declared grants.",
             ));
         }
         #[cfg(windows)]
@@ -265,8 +265,8 @@ fn is_running(process: &ShellProcess) -> bool {
     process.result.status == ShellStatus::Running
 }
 
-const COMMAND: &str = "Give a short, single shell command for the loose extension.";
-const GRANTS: &str = "A loose extension shell uses only the worker's declared grants.";
+const COMMAND: &str = "Give a short, single shell command for the loose plugin.";
+const GRANTS: &str = "A loose plugin shell uses only the worker's declared grants.";
 
 /// The shell of a loose worker starts in its scratch with the environment of the worker.
 fn own_place(
@@ -386,7 +386,7 @@ impl Shells {
         self.runtime.block_on(async {
             tokio::select! {
                 biased;
-                () = cancel.cancelled() => Err(problem(499, "cancelled", "The extension call ended.")),
+                () = cancel.cancelled() => Err(problem(499, "cancelled", "The plugin call ended.")),
                 result = self.actor.shell(call) => result,
             }
         })
@@ -677,7 +677,7 @@ fn checked_shell(
     program: impl FnOnce(&str) -> Result<String, String>,
 ) -> Result<String, String> {
     let invalid = || {
-        "Use one literal program and optional output redirection in a loose extension shell."
+        "Use one literal program and optional output redirection in a loose plugin shell."
             .to_owned()
     };
     let mut words = Vec::new();

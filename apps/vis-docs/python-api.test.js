@@ -4,7 +4,7 @@ import { existsSync, readFileSync, readdirSync } from 'node:fs';
 import { JSDOM, requestInterceptor, VirtualConsole } from 'jsdom';
 import { pdocInterpreter, sdkPython } from './python-api.mjs';
 import { sdkSource } from './sdk-source.mjs';
-import { origin } from './web/discovery.js';
+import { origin } from './discovery.js';
 
 const prefix = '/python-sdk-api/';
 const files = readdirSync('dist' + prefix, { recursive: true }).filter((name) =>
@@ -81,7 +81,8 @@ print(json.dumps({
     const agent = document.getElementById('Agent').textContent;
     expect(agent).toContain('client:');
     expect(agent).toContain('Client');
-    expect(agent).toContain('extensions: Iterable[');
+    expect(agent).toContain('plugins: Iterable[');
+    expect(document.getElementById('Plugin')).not.toBeNull();
     expect(document.querySelector('.view-source-button')).toBeNull();
     expect(document.body.textContent).toContain('development API');
     expect(document.querySelector('meta[name="generator"]').content).toMatch(/^pdoc /);

@@ -1,6 +1,6 @@
 """Vis entrypoint. The business logic lives in vis_greeter, not in this file."""
 
-from blockether.vis import Extension, activity
+from blockether.vis import Plugin, activity
 from vis_greeter import Greeter
 
 
@@ -15,7 +15,7 @@ def greeting_activity(*, phase, result, **_):
     )
 
 
-ext = Extension(
+ext = Plugin(
     name="vis-greeter",
     description="Typed greeting tools and an optional greeting procedure.",
     alias="greet",

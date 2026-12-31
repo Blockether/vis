@@ -45,7 +45,7 @@ crate::vocab::vocabulary! {
         Board => "board",
     }
     /// Who an app belongs to. A `session` app belongs to the session that opened it. A `global` app
-    /// belongs to no session: only an SDK program opens it, through `POST /v1/apps`.
+    /// belongs to no session: only an SDK program opens it, through `POST /v1/views/live`.
     /// Bounds: `default` `session`.
     /// `view.json` `/$defs/app_scope`.
     AppScope {

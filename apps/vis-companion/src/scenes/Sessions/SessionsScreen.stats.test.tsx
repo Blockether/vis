@@ -110,7 +110,7 @@ describe('session statistics', () => {
     expect(screen.getByText('Total cost').nextElementSibling).toHaveTextContent('$25.46');
   });
 
-  it('splits the extension cost from the session and subagent cost', async () => {
+  it('splits the plugin cost from the session and subagent cost', async () => {
     await open({
       ...usage,
       total_cost_usd: 1.71,
@@ -123,13 +123,13 @@ describe('session statistics', () => {
         cost_usd: 0.5,
       },
     });
-    const extensions = within(await screen.findByRole('region', { name: 'Extensions' }));
+    const extensions = within(await screen.findByRole('region', { name: 'Plugins' }));
     for (const [label, value] of [
       ['Sessions', '2'],
       ['Calls', '7'],
       ['Total input', '4.0k'],
       ['Total output', '850'],
-      ['Extension cost', '$0.50'],
+      ['Plugin cost', '$0.50'],
     ]) {
       expect(extensions.getByText(label).nextElementSibling).toHaveTextContent(value);
     }

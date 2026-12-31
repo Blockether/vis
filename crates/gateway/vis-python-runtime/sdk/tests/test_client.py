@@ -2181,7 +2181,7 @@ def test_global_apps_read_and_act_on_the_global_routes():
     def respond(method, path, body):
         if path.startswith(("/v1/capabilities", "/v1/clients")):
             return compatible(method, path, body)
-        if path.startswith("/v1/apps/app-g/actions"):
+        if path.startswith("/v1/views/live/app-g/actions"):
             action = json.loads(body)
             if action["action"] == "no-such-action":
                 return 400, {
@@ -2192,7 +2192,7 @@ def test_global_apps_read_and_act_on_the_global_routes():
                     }
                 }
             return 200, {"is_accepted": True, **action}
-        if path.startswith("/v1/apps/app-g"):
+        if path.startswith("/v1/views/live/app-g"):
             return 200, {"view": app}
         return 200, {"views": [app]}
 
@@ -2216,11 +2216,11 @@ def test_global_apps_read_and_act_on_the_global_routes():
         if not path.startswith(("/v1/capabilities", "/v1/clients"))
     ]
     assert sent == [
-        ("GET", "/v1/apps?archived=true"),
-        ("GET", "/v1/apps/app-g"),
-        ("POST", "/v1/apps/app-g/actions"),
-        ("POST", "/v1/apps/app-g/actions"),
-        ("POST", "/v1/apps/app-g/actions"),
+        ("GET", "/v1/views/live?archived=true"),
+        ("GET", "/v1/views/live/app-g"),
+        ("POST", "/v1/views/live/app-g/actions"),
+        ("POST", "/v1/views/live/app-g/actions"),
+        ("POST", "/v1/views/live/app-g/actions"),
     ]
 
 

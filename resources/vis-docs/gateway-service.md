@@ -205,7 +205,7 @@ opens its port at once and runs the login shell of its user beside it: `$SHELL -
 8 s at most, then `$SHELL -l -c` for 2 s if that fails. Bash, `py3` and the runtimes then see
 what a terminal sees.
 
-Turns, MCP servers, installed extensions and the list of models wait for that shell: a message
+Turns, MCP servers, installed plugins and the list of models wait for that shell: a message
 that you send before stays queued. Sessions, projects and settings do not wait.
 
 - Variables the gateway lacks, such as `JAVA_HOME` or `LANG`, come from the shell.
@@ -230,7 +230,7 @@ to run Python tools.
 ## Operate a small server
 
 Use a prebuilt release or build for the target OS and architecture on a larger machine.
-Start with low concurrency and measure memory under load from workers, extensions, and commands.
+Start with low concurrency and measure memory under load from workers, plugins, and commands.
 
 Keep the service account's `~/.vis` outside releases and protect backups. Allow room for
 databases, attachments, logs, and builds. `VIS_HOME` moves launcher and engine state.
@@ -249,17 +249,17 @@ default. For the replay budget, `0` keeps no idle replay. For the other variable
 | --- | ---: | --- |
 | `VIS_GATEWAY_MAX_CONCURRENT_TURNS` | `50` | Turns that can run at once across all sessions |
 | `VIS_ENV_IDLE_TTL_MS` | `60000` | Milliseconds a session worker stays after its turn ends and the last client leaves the session. An open session keeps its worker. |
-| `VIS_EXTENSION_IDLE_TTL_MS` | `180000` | Idle milliseconds before a session's extension workers stop |
-| `VIS_EXTENSION_CACHE_MAX` | `8` | Idle session and project scopes that keep extension workers. Vis stops the least recently used first. |
-| `VIS_EXTENSION_REAPER_INTERVAL_MS` | `15000` | How often Vis checks for idle extension workers |
-| `VIS_SDK_SHELL_IDLE_TTL_MS` | `600000` | Idle milliseconds before Vis closes an SDK or extension Shell registry with no running processes |
+| `VIS_EXTENSION_IDLE_TTL_MS` | `180000` | Idle milliseconds before a session's plugin workers stop |
+| `VIS_EXTENSION_CACHE_MAX` | `8` | Idle session and project scopes that keep plugin workers. Vis stops the least recently used first. |
+| `VIS_EXTENSION_REAPER_INTERVAL_MS` | `15000` | How often Vis checks for idle plugin workers |
+| `VIS_SDK_SHELL_IDLE_TTL_MS` | `600000` | Idle milliseconds before Vis closes an SDK or plugin Shell registry with no running processes |
 | `VIS_SDK_SHELL_REAPER_INTERVAL_MS` | `60000` | Milliseconds between checks for idle Shell registries |
 | `VIS_SESSION_IDLE_TTL_MS` | `300000` | Idle milliseconds before Vis drops session caches, checked once a minute. A session is idle when it has no running turn or live subscriber. `0` disables time-based eviction. |
 | `VIS_EVENT_REPLAY_BUDGET_BYTES` | `67108864` | Replay bytes across all sessions. Vis drops the oldest idle rings first. Running or watched sessions may exceed this budget. |
 | `VIS_FILE_INDEX_IDLE_TTL_MS` | `600000` | Idle milliseconds before Vis closes a file index and its watcher |
 | `VIS_FILE_INDEX_REAPER_INTERVAL_MS` | `60000` | Milliseconds between checks for idle file indexes |
 
-A running turn, a busy worker or an open extension view keeps its scope active.
+A running turn, a busy worker or an open plugin view keeps its scope active.
 Vis loads an evicted scope again when the session or project next needs it.
 
 A running process keeps its Shell registry open. A search or file update keeps its index
@@ -267,7 +267,7 @@ open while it runs. Setting either idle time or its check interval to `0` disabl
 expiry for that resource, not the cache limit.
 
 `GET /metrics` shows what is live now: `extension_scopes` (sessions and projects with
-extension workers), `extension_workers` (each extension counts once, also in a shared process),
+plugin workers), `extension_workers` (each plugin counts once, also in a shared process),
 `extension_processes` (worker processes; a shared process counts once) and `env_cache_size`
 (idle Python sandboxes). A subagent gives back its workers when it finishes.
 
@@ -289,7 +289,7 @@ Linux and Windows. For other runtimes, check the package manual for supported
 platforms and interpreter versions. The service account must be able to run the interpreter.
 
 Vis takes the first supported interpreter on `PATH`, as a terminal does. If there is none, Vis can use the bundled MicroPython runtime for
-new sessions without extensions. This experimental runtime supports only a subset of the
+new sessions without plugins. This experimental runtime supports only a subset of the
 language. Use it only for trusted blocks. An explicit runtime or interpreter path prevents
 fallback. Existing sessions never switch runtimes.
 

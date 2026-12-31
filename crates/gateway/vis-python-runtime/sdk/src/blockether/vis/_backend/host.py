@@ -1,4 +1,4 @@
-"""In-process SDK transport for an extension worker."""
+"""In-process SDK transport for a plugin worker."""
 
 from __future__ import annotations
 

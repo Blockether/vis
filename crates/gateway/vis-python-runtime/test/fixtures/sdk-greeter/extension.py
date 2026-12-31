@@ -1,5 +1,5 @@
-from blockether.vis import Extension
+from blockether.vis import Plugin
 from greetings import Greetings
 
-ext = Extension()
+ext = Plugin()
 ext.expose(Greetings(), name="greetings")

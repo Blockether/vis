@@ -7,13 +7,13 @@ from contextlib import contextmanager
 from dataclasses import dataclass
 
 import pytest
-from blockether.vis import Agent, Extension, errors, hooks
+from blockether.vis import Agent, Plugin, errors, hooks
 from blockether.vis import activity as ui_activity
 from test_agent_extension_lifecycle import gateway as gateway
 
 
 def extension(fn, *, activity=None, **options):
-    ext = Extension(
+    ext = Plugin(
         "application", description="Application-owned tools.", alias="app", **options
     )
     ext.tool(fn, activity=activity or ui_activity.Activity(label="Read state"))
@@ -44,7 +44,7 @@ class Calls:
 @contextmanager
 def connected(gateway, *extensions):
     client, server, _ = gateway
-    with Agent("/work", client=client, extensions=extensions) as agent:
+    with Agent("/work", client=client, plugins=extensions) as agent:
         yield Calls(agent, server)
 
 
@@ -81,7 +81,7 @@ def test_closure_keeps_application_pid_thread_and_state_without_registration(
 
 
 def test_object_namespace_methods_keep_the_original_instance(gateway):
-    ext = Extension("counter", description="Count calls.", alias="count")
+    ext = Plugin("counter", description="Count calls.", alias="count")
 
     class Counter:
         def __init__(self):
@@ -182,7 +182,7 @@ def test_host_only_fields_reach_the_gateway(options, gateway):
 
     client, state, calls = gateway
     with pytest.raises(errors.GatewayError, match="invalid_client_extension"):
-        with Agent("/work", client=client, extensions=[extension(read, **options)]):
+        with Agent("/work", client=client, plugins=[extension(read, **options)]):
             pytest.fail("The gateway accepted the declaration")
     assert any(
         method == "POST"
@@ -200,11 +200,11 @@ def test_host_only_fields_reach_the_gateway(options, gateway):
 
 def test_prompt_is_text_only():
     with pytest.raises(TypeError, match="ctx="):
-        Extension("dynamic", description="Dynamic prompt.", prompt=lambda: "text")
+        Plugin("dynamic", description="Dynamic prompt.", prompt=lambda: "text")
 
 
 def test_gateway_accepts_a_plain_tool(gateway):
-    extension = Extension("plain", description="Plain application tools.")
+    extension = Plugin("plain", description="Plain application tools.")
 
     @extension.tool
     def read():
@@ -383,7 +383,7 @@ def test_op_hook_becomes_a_deny_only_gate_that_the_model_cannot_call(gateway):
     after.hook(when="after", op="app/lookup")(guard)
     client, _, calls = gateway
     with pytest.raises(errors.GatewayError, match="invalid_client_extension"):
-        with Agent("/work", client=client, extensions=[after]):
+        with Agent("/work", client=client, plugins=[after]):
             pytest.fail("The gateway accepted an after hook")
     body = json.loads(
         [row[3] for row in calls if row[:2] == ("POST", "/v1/sessions")][-1]
@@ -422,7 +422,7 @@ def test_application_gate_denies_one_tool_call_end_to_end(tmp_path, monkeypatch)
         work,
         requests,
     ):
-        with Agent(work, client=client, extensions=[gated]) as agent:
+        with Agent(work, client=client, plugins=[gated]) as agent:
             result = agent.run("Read the application keys.", timeout=60)
             assert result["status"] == "completed", result
     text = tool_output(requests)

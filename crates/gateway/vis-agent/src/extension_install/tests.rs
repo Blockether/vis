@@ -65,7 +65,7 @@ fn local_manifest_reviews_without_running_the_worker() {
     review::summary(&mut out, &checked, false).unwrap();
     let out = String::from_utf8(out).unwrap();
     assert!(out.contains(&checked.tree_sha256));
-    assert!(out.contains("Extension files: []") && out.contains("Host programs: none"));
+    assert!(out.contains("Plugin files: []") && out.contains("Host programs: none"));
 }
 
 #[test]
@@ -169,52 +169,56 @@ fn local_http_resolves_relative_archive_and_redacts_query() {
 }
 
 #[test]
-fn explicit_install_needs_no_trust_flag() {
-    let (_, Command::Local(LocalCommand::Extension(Extension::Install), args)) = vis_cli::parse(
-        ["extension", "install", "./example"]
+fn explicit_install_requires_trust_even_with_a_pinned_digest() {
+    let (_, Command::Local(LocalCommand::Plugin(Plugin::Install), args)) = vis_cli::parse(
+        ["plugin", "install", "./example"]
             .into_iter()
             .map(String::from),
     ) else {
-        panic!("expected extension install");
+        panic!("expected plugin install");
     };
     let digest = "a".repeat(64);
     let options = Options {
         hash: Some(&digest),
         allow_http: false,
     };
-    review_options(&args, options, false).unwrap();
+    let error = review_options(&args, options).unwrap_err();
+    assert!(error.to_string().contains("--trust"));
 }
 
-// Issue #553: after a host program update, `extension update` refused native packages.
+// Issue #553: after a host program update, `plugin update` refused native packages.
 #[test]
 fn a_native_update_needs_trust_and_takes_an_archive_digest() {
     let parse = |words: &[&str]| {
-        let (_, Command::Local(LocalCommand::Extension(Extension::Update), args)) =
+        let (_, Command::Local(LocalCommand::Plugin(Plugin::Update), args)) =
             vis_cli::parse(words.iter().map(|word| (*word).to_owned()))
         else {
-            panic!("expected extension update");
+            panic!("expected plugin update");
         };
         args
     };
     let digest = "a".repeat(64);
-    let error = update_guard(&parse(&["extension", "update", "example/greet"]), "1.0.0")
+    let options = Options {
+        hash: Some(&digest),
+        allow_http: false,
+    };
+    let error = review_options(&parse(&["plugin", "update", "./greet.zip"]), options)
         .unwrap_err()
         .to_string();
     assert!(error.contains("--trust"), "{error}");
     let args = parse(&[
-        "extension",
+        "plugin",
         "update",
-        "example/greet",
+        "./greet.zip",
         "--trust",
         "--sha256",
         &digest,
     ]);
-    update_guard(&args, "1.0.0").unwrap();
     let options = Options {
         hash: args.value(Name::Sha256),
         allow_http: false,
     };
-    review_options(&args, options, true).unwrap();
+    review_options(&args, options).unwrap();
 }
 
 #[test]
@@ -316,7 +320,7 @@ fn native_archive_detection_checks_its_declaration() {
 }
 
 #[test]
-fn a_catalog_id_installs_only_the_release_extension_center_approved() {
+fn only_an_explicit_native_release_selects_a_release_archive() {
     let target = Target::host().unwrap();
     let zip = archive("");
     let stage = Stage::new(&std::env::temp_dir()).unwrap();
@@ -355,30 +359,19 @@ fn a_catalog_id_installs_only_the_release_extension_center_approved() {
         assert_eq!(kind.packages && kind.protocol, is_index, "{json}");
         assert_eq!(kind.implementations.native, is_native, "{json}");
     }
-    let approved = |version: &str| ApprovedRelease {
-        name: "greet".into(),
-        version: version.into(),
-        tag: "v1.0.0".into(),
-        label: "github:example/greet@v1.0.0".into(),
-        declaration_url: String::new(),
-        index_url: index.to_str().unwrap().into(),
-    };
+    for source in ["example/greet", "https://github.com/example/greet"] {
+        assert!(candidate(source, None).is_none());
+    }
     let options = Options {
         hash: None,
         allow_http: false,
     };
     let work = Stage::new(&std::env::temp_dir()).unwrap();
-    let (review, _) = prepare_approved(&approved("1.0.0"), options, &work.0, target)
+    let (review, _) = prepare_candidate(index.to_str().unwrap(), options, &work.0, target, true)
         .unwrap()
         .unwrap();
     assert_eq!(
         (review.name.as_str(), review.version.as_str()),
         ("greet", "1.0.0")
-    );
-    let other = Stage::new(&std::env::temp_dir()).unwrap();
-    let error = prepare_approved(&approved("2.0.0"), options, &other.0, target).unwrap_err();
-    assert!(
-        error.to_string().contains("Extension Center approved"),
-        "{error}"
     );
 }

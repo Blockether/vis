@@ -1,7 +1,7 @@
 """Immutable input-form, live-view and view-event records of the HTTP SDK.
 
 `LiveViewRecord` holds the stored state. `blockether.vis.View` is the handle
-that an extension writes to.
+that a plugin writes to.
 
 For reading receipts, see the
 [Sessions API guide](https://vis.blockether.com/sessions-api.html#read-activity-and-view-receipts).

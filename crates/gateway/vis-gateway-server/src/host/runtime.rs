@@ -329,7 +329,7 @@ impl Installed {
                 ApiError::new(
                     503,
                     "extensions-unavailable",
-                    "The extension runtime is not available",
+                    "The plugin runtime is not available",
                 )
             };
             let mut paths = self.configuration.paths.clone();
@@ -517,7 +517,7 @@ impl Installed {
                 return Err(ApiError::new(
                     403,
                     "session/owner-only",
-                    "Only the gateway owner can add extensions to a session.",
+                    "Only the gateway owner can add plugins to a session.",
                 ));
             }
             input.extensions = Some(Vec::new());
@@ -811,7 +811,7 @@ impl Installed {
             let loaded = self.turn_catalog(facts, sources, package.clone()).await;
             loaded
                 .inspect_err(|error| {
-                    glog!(session = facts.session.id; "Cannot load the extensions of a turn: {error}");
+                    glog!(session = facts.session.id; "Cannot load the plugins of a turn: {error}");
                 })
                 .ok()
         } else {
@@ -1603,14 +1603,14 @@ impl LazyWorker {
         let catalog = match next {
             Ok(catalog) => catalog,
             Err(error) => {
-                glog!(session = self.facts.session.id; "Cannot load the extensions after a reload: {error}");
+                glog!(session = self.facts.session.id; "Cannot load the plugins after a reload: {error}");
                 return false;
             }
         };
         let failed = catalog.failed.iter().map(|failure| {
             let file = failure.file.as_ref().map(|file| file.display().to_string());
             let name = failure.extension.clone().or(file);
-            name.unwrap_or_else(|| "an extension".into())
+            name.unwrap_or_else(|| "a plugin".into())
         });
         let failed: Vec<_> = failed.collect();
         let scope = TurnScope::new(catalog);
@@ -1636,7 +1636,7 @@ impl LazyWorker {
                 None => Err(io::Error::other("Missing session peer.")),
             };
             if let Err(error) = bound {
-                glog!(session = self.facts.session.id; "Cannot bind the reloaded extensions: {error}");
+                glog!(session = self.facts.session.id; "Cannot bind the reloaded plugins: {error}");
                 *slot = None;
                 self.live.replace(None);
             }
@@ -1936,9 +1936,9 @@ struct Admitted {
 
 /// How often one block takes new extensions before it gives up.
 const RENEW_LIMIT: usize = 4;
-const GUARD_LOST: &str = "The block did not run. Its extension hooks stopped and Vis could not load them again. Fix the extensions, run /reload, and try again.";
+const GUARD_LOST: &str = "The block did not run. Its plugin hooks stopped and Vis could not load them again. Fix the plugins, run /reload, and try again.";
 const RELOAD_BUSY: &str =
-    "The block did not run, because the extensions reloaded several times. Try again.";
+    "The block did not run, because the plugins reloaded several times. Try again.";
 
 /// Tell the model which tools a reload added or removed, and what did not load.
 fn reload_notice(
@@ -1961,7 +1961,7 @@ fn reload_notice(
             parts.push(format!("{label}: {}.", rows.join(", ")));
         }
     }
-    (!parts.is_empty()).then(|| format!("Note: The extensions reloaded. {}", parts.join(" ")))
+    (!parts.is_empty()).then(|| format!("Note: The plugins reloaded. {}", parts.join(" ")))
 }
 
 fn append_note(result: &mut ToolResult, note: &str) {

@@ -304,7 +304,7 @@ For single choices, arrows move focus. **Space** and **Enter** select.
 
 ### Button
 
-`ui.button(id, label, action="activate")` adds a live view button. Only the extension runs press
+`ui.button(id, label, action="activate")` adds a live view button. Only the plugin runs press
 handlers. Forms supply submit and cancel.
 
 | Option | Effect |
@@ -445,4 +445,4 @@ ui.tabs("views",
 `sort=` orders the copies by a state value. `is_reorderable=True` lets a person move them and
 sends `reorder` to your code.
 
-- [Extension API](extension-api.md#asking-the-human-and-showing-live-work)
+- [Plugin API](plugin-api.md#asking-the-human-and-showing-live-work)

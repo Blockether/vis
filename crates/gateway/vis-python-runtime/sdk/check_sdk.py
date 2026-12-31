@@ -44,7 +44,7 @@ REMOVED_ROOT = REMOVED_MODULES | {
     "StdioEngineClient",
 }
 REMOVED_DOC_NAMES = re.compile(
-    # Skip file names (`sessions.md`, `vis.yml`) and the entry point group `vis.extensions`.
+    # Skip file names (`sessions.md`, `vis.yml`) and the entry point group `vis.plugins`.
     r"(?<![\w./-])(?:(?:vis\.(?:shells|sessions|groups|models|attachments|views|notice|bus|log|ctx)\.|views\.(?:ask|open)\b|ctx\.workspace\.|blockether\.vis\.engine\b|LiveAttachment\.reply\b)|"
     r"(?:ShellFuture|GatewayClient|HttpLocalEngineClient|StdioEngineClient)\b)"
 )

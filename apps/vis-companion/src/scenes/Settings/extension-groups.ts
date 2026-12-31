@@ -5,7 +5,7 @@ export function isSkillGroup(group: SettingGroup): boolean {
   return group.id.startsWith('skills:');
 }
 
-/** Extension sections stand under Extensions. */
+/** Plugin sections stand under Plugins. */
 export function isExtensionGroup(group: SettingGroup): boolean {
   return Boolean(group.extension);
 }

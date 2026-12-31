@@ -95,7 +95,7 @@ async fn finish(gateway: &Weak<vis_gateway_core::Gateway>, lines: &[String]) {
 }
 
 fn log(text: &str) {
-    glog!("extension rebuild: {text}");
+    glog!("plugin rebuild: {text}");
 }
 
 fn failure_notice(lines: &[String]) -> Option<String> {

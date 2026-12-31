@@ -59,7 +59,7 @@ impl Identity {
                 _ => false,
             };
         if !valid {
-            return Err(refuse("Invalid loose extension access request."));
+            return Err(refuse("Invalid loose plugin access request."));
         }
         Ok((kind.into(), name.into()))
     }
@@ -69,7 +69,7 @@ impl Identity {
         let directory = self
             .path
             .parent()
-            .ok_or_else(|| refuse("Use a loose extension directory."))?;
+            .ok_or_else(|| refuse("Use a loose plugin directory."))?;
         let canonical = path.canonical()?;
         if canonical.as_os_str() != path.as_os_str()
             || path.starts_with(home)

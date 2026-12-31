@@ -4,7 +4,7 @@ import { mkdir, readdir, readFile, writeFile } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 import { JSDOM } from 'jsdom';
 import { sdkSource } from './sdk-source.mjs';
-import { metadataHead } from './web/discovery.js';
+import { metadataHead } from './discovery.js';
 
 const repoRoot = fileURLToPath(new URL('../../', import.meta.url));
 // pdoc is pinned by the SDK's `docs` extra, so uv installs the same generator this

@@ -54,7 +54,7 @@ pub(super) fn is_verdict(payload: &Value) -> bool {
 }
 
 fn invalid() -> ApiError {
-    ApiError::new(400, "invalid-request", "Invalid extension input request.")
+    ApiError::new(400, "invalid-request", "Invalid plugin input request.")
 }
 
 fn stopped() -> ApiError {

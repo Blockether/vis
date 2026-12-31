@@ -466,7 +466,7 @@ impl Installed {
             let resources = self
                 .resources
                 .as_deref()
-                .ok_or_else(|| io::Error::other("The extension runtime is not available."))?;
+                .ok_or_else(|| io::Error::other("The plugin runtime is not available."))?;
             let key = Key {
                 session: sid.into(),
                 root: root.map(|root| root.canonicalize().unwrap_or(root)),
@@ -521,7 +521,7 @@ impl Installed {
                     let (workers, declarations, failed) = report.await?;
                     // A session without a tool looks the same as one that never had it.
                     for failure in &failed {
-                        glog!(session = sid; "Cannot load the extension {}: {}", failure.label(), failure.error);
+                        glog!(session = sid; "Cannot load the plugin {}: {}", failure.label(), failure.error);
                     }
                     Ok(Catalog {
                         workers: Arc::new(workers),

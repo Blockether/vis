@@ -3,14 +3,14 @@
 A live view shows work as it runs. Use `View.open(...)` to update logs and controls in place
 without sending chat messages. Watch or stop an inline view in the terminal or Companion.
 
-- [Tool status](extension-api.md#activity-presentation)
+- [Tool status](plugin-api.md#activity-presentation)
 - [Forms that wait for an answer](human-input.md)
 - [List, read, and interrupt views from code](sessions-api.md#watch-live-views)
 
 ## Before you start
 
 Open an inline view from a registered tool or user command with a calling session.
-Use any extension callback, including registration, for a [panel view](#choose-a-placement).
+Use any plugin callback, including registration, for a [panel view](#choose-a-placement).
 External jobs can keep running after you stop a view.
 
 ## In the terminal
@@ -24,7 +24,7 @@ External jobs can keep running after you stop a view.
 
 ## Watch a CI run
 
-Sign in to GitHub CLI in the target repository. Put this example in a trusted extension,
+Sign in to GitHub CLI in the target repository. Put this example in a trusted plugin,
 register `watch_run` with `ext.tool`, and pass a numeric Actions `run_id` to get a receipt.
 
 ```python
@@ -106,7 +106,7 @@ and build ID, return `"running"`, `"succeeded"`, or `"failed"`.
 | IDs | Use fixed IDs. Aliases like `latest` can change. |
 | Deadline | Use a client with bounded operations. Honor the absolute `time.monotonic()` deadline for connections, reads, retries, and pagination. A socket read timeout covers only part of a request. |
 | Cleanup | Stop on the `threading.Event` named `stop`. Close responses, sockets, and per-request clients with `finally` or `with`. |
-| Access | Make read requests only. Keep auth in trusted extension config and omit credentials and raw exception messages from results. |
+| Access | Make read requests only. Keep auth in trusted plugin config and omit credentials and raw exception messages from results. |
 | View updates | Call Vis and update the view only on the tool's calling thread. |
 
 ```python
@@ -223,12 +223,12 @@ def watch_builds(builds, read_once, *, timeout=600.0, interval=5.0):
     return {"outcome": outcome, "observations": last, "view": receipt}
 ```
 
-Put `monitor.py` and the CI client in the extension's [project environment](extension-development.md#prepare-the-project-environment).
+Put `monitor.py` and the CI client in the plugin's [project environment](plugin-development.md#prepare-the-project-environment).
 Register the typed wrapper to supply the reader.
 
 ```python
 # .vis/extensions/ci_monitor.py
-from blockether.vis import Extension, activity
+from blockether.vis import Plugin, activity
 from monitor import Build, watch_builds
 from my_ci import read_build  # your bounded, read-only adapter described above
 
@@ -248,7 +248,7 @@ def present(*, phase, args, kwargs, result, error):
     return activity.ActivityPresentation("Watch builds", summary)
 
 
-ext = Extension("ci-monitor", alias="ci", description="Read only from pinned CI builds.")
+ext = Plugin("ci-monitor", alias="ci", description="Read only from pinned CI builds.")
 ext.tool(watch, name="watch_builds", activity=activity.Activity(label="Watch builds", render=present))
 ```
 
@@ -725,7 +725,7 @@ In the terminal, confirm with **Escape** or **Enter**. **Backspace** on an empty
 
 | API | Behavior |
 |---|---|
-| `view.is_interrupted` | True if the view ended without the extension closing it. At most one host call per batch interval. |
+| `view.is_interrupted` | True if the view ended without the plugin closing it. At most one host call per batch interval. |
 | `view.is_from_human`, `view.note` | True for a human stop. The note is text or `None`. Vis adds the stop and note to the agent step's output and blocks another live view from that step. |
 | `errors.ViewClosed` | Updates after close raise this error with the note, even if you skip the interrupt check. |
 | `view.close(reason="interrupted", summary="Stopped monitoring")` | Stops your view. Threads and remote jobs can keep running. |
@@ -740,7 +740,7 @@ Vis caps state for the model. Clients and artifacts keep nested layouts and the 
 | Option or case | Result |
 |---|---|
 | `model_result` | Sends a string to the model in place of state. Clients and artifacts keep full state. A concurrent human stop takes precedence and returns the interruption result. |
-| `selection_snapshots` | Saves selectable row states in the artifact after the extension exits. Limit 500 snapshots and 1 MiB. |
+| `selection_snapshots` | Saves selectable row states in the artifact after the plugin exits. Limit 500 snapshots and 1 MiB. |
 | Closing twice | Returns the first result. |
 | Context manager exits on exception | Closes with `failed`. |
 
@@ -776,10 +776,10 @@ def open_board(session_id):
 ```
 
 Open a panel view from a tool, command, or registration callback. Set `session=` to pick the
-session. Extension threads can update, read, and close the panel's tool view. Companion hides
+session. Plugin threads can update, read, and close the panel's tool view. Companion hides
 **Interrupt**.
 
-Use a persistent `key`. The same extension opening the same key replaces the panel view.
+Use a persistent `key`. The same plugin opening the same key replaces the panel view.
 After restart Vis marks the saved state stale. Reopen the key on load or Vis closes it.
 
 For `attachment`, use [`View.attach(ui.app(...))`](#apps).
@@ -857,7 +857,7 @@ ui.plaintext("port", label="Port",
 | Companion desktop or tablet | Docks right. Drag the edge to resize. |
 | Companion phone | Tap the panel icon next to **Settings** for a full page. |
 
-Each extension with panel views gets a tab.
+Each plugin with panel views gets a tab.
 
 ## Apps
 
@@ -919,7 +919,7 @@ The terminal puts header nodes at the top.
 | `ui.image(node_id, data_or_path, alt=..., label=None, before=None)` | PNG, JPEG, GIF, or WebP from bytes or a file. Vis detects type and size from bytes. `before` compares old and new. Limit 2 MiB per picture. Drop and add the node to replace it. |
 | `ui.media(node_id, source, alt=..., kind=None, label=None, before=None)` | Plays bytes, a file, or a URL. Audio takes MP3, MP4, AAC, WAV, Ogg, FLAC, or WebM. Video takes MP4, WebM, or Ogg. Vis detects type from bytes. For MP4 bytes and URLs, pass `kind="audio"` or `kind="video"`. `before` plays the old version too. Limit 8 MiB per audio or video and 16 MiB per app. |
 
-`View.attach(...)` opens an app and returns a `View` with `app.id`. If the extension already has
+`View.attach(...)` opens an app and returns a `View` with `app.id`. If the plugin already has
 the same `key` open in that session, it returns the existing app with state intact. Patch it to
 make changes.
 In a session, call [`app.open`](python-sandbox.md#open-an-app).
@@ -1003,7 +1003,7 @@ app = View.attach(ui.app(
 
 | Mode | How to read events |
 |---|---|
-| Extension callback | `View.attach(app_declaration, on_event=callback)` calls `callback(event)` on change, submit, activate, select, shortcut, move, or edit, like `View.open(..., on_event=...)`. It runs in the app's session even after the tool returns. |
+| Plugin callback | `View.attach(app_declaration, on_event=callback)` calls `callback(event)` on change, submit, activate, select, shortcut, move, or edit, like `View.open(..., on_event=...)`. It runs in the app's session even after the tool returns. |
 | `aio.View` | `await app.changed()`, then `await app.events()`. |
 | Sandbox | `wait(app.changed())`, then `app.events()`. |
 | Sync | `app.run(callback)` serves events until close, a `False` return, or Ctrl+C. Returns the event count. |
@@ -1073,7 +1073,7 @@ runs it. The terminal opens the system viewer without `window.vis`.
 
 ### Run an app from your own program
 
-Use the same Python SDK `ui` components and `View` handle as an extension.
+Use the same Python SDK `ui` components and `View` handle as a plugin.
 
 ```python
 from blockether.vis import Client, Session, View, ui
@@ -1093,8 +1093,8 @@ The client name identifies the owner. Only the owner can change the app. Reopen 
 same `key` after restart to keep state. `on_event=callback` runs in the background until close.
 The SDK handles errors internally, writes them to the [app log](#write-to-the-app-log), and keeps the app running.
 
-In an `Agent(extensions=[...])` tool, `View.attach(ui.app(...))` uses the calling session and
-extension name. [Run an app over HTTP](sessions-api.md#run-an-app-from-a-program).
+In an `Agent(plugins=[...])` tool, `View.attach(ui.app(...))` uses the calling session and
+plugin name. [Run an app over HTTP](sessions-api.md#run-an-app-from-a-program).
 
 ### After a gateway restart
 
@@ -1105,13 +1105,13 @@ shortcuts fail with `disconnected` and leave state intact. People can still save
 | Owner | Reconnect |
 |---|---|
 | Any | Reopen the same `key` as the same owner to get waiting Sends and new events. Other past events stay out of the queue. |
-| Extension | Reopen on load. Extensions have no separate start hook. Declare a [session app](extension-api.md#session-apps) to show it before the extension runs. |
-| Extension with [`on_reload`](#after-a-reload-of-your-extension) | Clients hide the disconnected label. Opening the app starts the session's sandbox and calls the hook. |
+| Plugin | Reopen on load. Plugins have no separate start hook. Declare a [session app](plugin-api.md#session-apps) to show it before the plugin runs. |
+| Plugin with [`on_reload`](#after-a-reload-of-your-plugin) | Clients hide the disconnected label. Opening the app starts the session's sandbox and calls the hook. |
 | Program with `on_event` | Waits for the gateway and reopens a keyed app automatically. Without a key, Vis logs an error and stops delivering events. |
 
-### After a reload of your extension
+### After a reload of your plugin
 
-`/reload` restarts the extension worker and leaves its apps open but disconnected.
+`/reload` restarts the plugin worker and leaves its apps open but disconnected.
 Pass `on_reload` to reconnect before anyone opens the app.
 
 ```python
@@ -1134,18 +1134,18 @@ Use `on_reload=reopen if DEV else None` to reconnect only in development.
 
 | Hook rule | Behavior |
 |---|---|
-| Function | Use a module-level function in the extension file or an importable module. A lambda or nested function raises `TypeError`. Vis saves the function name and finds it in the new code after the old worker exits. |
+| Function | Use a module-level function in the plugin file or an importable module. A lambda or nested function raises `TypeError`. Vis saves the function name and finds it in the new code after the old worker exits. |
 | Call | Vis calls the new function once per app disconnected by reload, in its session. The `app` dict has `key`, `view_id`, `session_id`, `session_root`, and `project_root`. |
 | State | Read saved data first. Old globals are gone. Reopen the same `key` and pass `on_reload` again. |
-| Scope | Requires a key and a Vis-loaded extension. SDK programs and `py3` raise `TypeError`. Vis skips closed apps. |
-| Gateway restart | The Python sandbox is stopped. Opening the app starts it and calls the hook. The extension can reopen the app on its next call. |
+| Scope | Requires a key and a Vis-loaded plugin. SDK programs and `py3` raise `TypeError`. Vis skips closed apps. |
+| Gateway restart | The Python sandbox is stopped. Opening the app starts it and calls the hook. The plugin can reopen the app on its next call. |
 | Active turn | Vis skips sandbox startup for the hook. Reopen the key to reconnect. |
 | Hook failure | A missing function or other failure goes to the gateway log. The app stays disconnected. |
 
 ### Keep app data apart from its picture
 
-Vis saves what people see and send. Save app data separately, for example in extension
-[`state`](extension-api.md#durable-state). Write when data changes to avoid storing a picture
+Vis saves what people see and send. Save app data separately, for example in plugin
+[`state`](plugin-api.md#durable-state). Write when data changes to avoid storing a picture
 on every tick. On restart, load data and redraw the reopened app.
 
 Vis replaces large app records with the latest view state and keeps all log lines.
@@ -1158,7 +1158,7 @@ The Asteroids example starts a new game with only the saved best score.
 - In a later `py3` block, pass the same `view_id` to `app.operation`.
 - `app.close()` leaves the app readable and disables comments and Send.
 - `app.archive()` ends it and moves it to the session's archive.
-- Close or archive apps you no longer need. They keep the extension active even while the session is idle.
+- Close or archive apps you no longer need. They keep the plugin active even while the session is idle.
 
 ## Stay inside the limits
 
@@ -1183,7 +1183,7 @@ field, and rule without the value. It shows up to five problems and counts the r
 | `level` of `"3"` or key `is-disabled` | Vis does not convert values. It rejects unknown keys such as a key in kebab case. |
 | `select` | Options must have distinct values. |
 | `password` or `otp` with `default` | Secret inputs cannot have a default. |
-| Node with a `validate` list | Pass `validate=` to the SDK builder instead. The SDK keeps the function and your extension runs it. |
+| Node with a `validate` list | Pass `validate=` to the SDK builder instead. The SDK keeps the function and your plugin runs it. |
 | Container child that is not a map or has no ID | Vis shows the card on the container. |
 
 Vis warns for each card, even outside apps. Apps also get an [`error` log](#write-to-the-app-log).

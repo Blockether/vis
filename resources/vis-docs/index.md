@@ -1,13 +1,13 @@
 Vis is an agent harness that connects a model to tools in your project. Those tools can read files, edit code, and run commands and checks.
 
 **Activities** show each step as a view. A database query shows as formatted SQL, and its result shows as a table.
-[Give your tool a view](extension-design.md#show-a-ci-report-without-hiding-failures).
+[Give your tool a view](plugin-design.md#show-a-ci-report-without-hiding-failures).
 
 Vis reuses helpers in a Python runtime that stays alive for the session.
 [Sandbox state after a restart](python-sandbox.md#sandbox-state-after-a-restart)
 
 Vis gives the model a [CPython interpreter](python-sandbox.md). In each step, the model writes a
-short Python program that calls tools as functions and uses their results. It finds extension
+short Python program that calls tools as functions and uses their results. It finds plugin
 functions with `apropos`.
 The [process jail](jail.md) is off by default. With it on, commands use Seatbelt on macOS
 and either namespaces or Landlock on Linux.
@@ -28,14 +28,14 @@ print(tests.returncode, tests.stdout[-2000:])
 Only printed text goes back to the model. [Full tool results](python-sandbox.md#reading-tool-results)
 stay in Python variables.
 
-[![In each step, the model writes one Python program. The program calls Vis tools and extension functions, and its printed results start the next step. Saved sessions and helpers become an extension, and the model finds its functions with apropos.](assets/diagrams/execution-model.svg)](assets/diagrams/execution-model.svg)
+[![In each step, the model writes one Python program. The program calls Vis tools and plugin functions, and its printed results start the next step. Saved sessions and helpers become a plugin, and the model finds its functions with apropos.](assets/diagrams/execution-model.svg)](assets/diagrams/execution-model.svg)
 
 Vis saves sessions and helpers. The model can read past sessions:
 
 > Read my last three release sessions. Write a helper that runs their checks in the same order.
-> Then make it an extension with tests.
+> Then make it a plugin with tests.
 
-The model calls the [extension](extending.md) as one function. It runs the same steps each time.
+The model calls the [plugin](extending.md) as one function. It runs the same steps each time.
 
 ## Improve Vis for your project
 
@@ -47,7 +47,7 @@ Build tools, run real tasks, measure results, and fix failures. Run the same tas
 - [Live views](live-views.md) show progress, tables, logs, and controls while the agent waits.
   Forms and views share [components](components.md).
 
-- [Extensions call `tools`](extension-api.md#call-other-session-tools) in the calling session.
+- [Plugins call `tools`](plugin-api.md#call-other-session-tools) in the calling session.
 - The [Python SDK](python-sdk.md) runs code via [`post_session_run`](sessions-api.md#operations)
   with all session tools and no model.
 
@@ -68,7 +68,7 @@ Build tools, run real tasks, measure results, and fix failures. Run the same tas
 - [Choose providers, models, and project settings](configuration.md).
 - [Tell Vis how your codebase works](project-instructions.md).
 - [Give Vis reusable instructions for a task](skills.md).
-- [Add an extension or share your own](extension-packages.md).
+- [Install a panel or share a plugin](plugin-packages.md).
 - [Give the web app your own name, logo, and theme](white-label.md).
 
 ## Automate or embed Vis
@@ -76,12 +76,12 @@ Build tools, run real tasks, measure results, and fix failures. Run the same tas
 - [Run a prompt on a schedule or from a webhook](automations.md).
 - [Run Vis from a Python program](python-sdk.md).
 - [Build a client in any language](#build-in-any-language) from the OpenAPI document.
-- [Build a tool that Vis can call](extending.md) in an extension.
+- [Build a tool that Vis can call](extending.md) in a plugin.
 
 ## Build in any language
 
 The [OpenAPI 3.1 document](/openapi.json) lists built-in routes, requests, responses, and errors.
-Use it to generate a typed client or build an extension or engine in any language.
+Use it to generate a typed client or build a plugin or engine in any language.
 
 Each gateway serves a copy for its version at `GET /openapi.json` without a token.
 Vis maintains the [Python SDK](python-sdk.md).
@@ -102,8 +102,8 @@ Based on agent documentation from 20 November 2026.
 | License | Apache-2.0 | Proprietary | Apache-2.0 | MIT | MIT |
 | Models | [Many providers and local models](configuration.md#providers-and-models) | Claude models | OpenAI models, and other providers that you configure | Many providers and local models | Many providers and local models |
 | Apps | Desktop, web, iOS, and Android | Terminal, IDE, desktop, web, iOS, and Android | Terminal, IDE, desktop, web, and phone | Terminal, beta desktop app, web, and phone | Terminal |
-| How the model uses tools | [A Python program in each step](rationale.md#python-connects-the-steps). Extensions add Python functions, which the model finds with `apropos` [when it needs them](context-management.md#discovery-instead-of-catalogs). | Tool calls | Tool calls | Tool calls | Tool calls, and an optional JavaScript `codemode` tool |
-| Extensions | [Python packages](extension-packages.md) | Plugins with skills, hooks, subagents, and MCP servers | Skills and MCP servers | JavaScript and TypeScript plugins | TypeScript extensions and packages |
+| How the model uses tools | [A Python program in each step](rationale.md#python-connects-the-steps). Plugins add Python functions, which the model finds with `apropos` [when it needs them](context-management.md#discovery-instead-of-catalogs). | Tool calls | Tool calls | Tool calls | Tool calls, and an optional JavaScript `codemode` tool |
+| Plugins | [Companion panels, runtime packages and native plugins](plugin-packages.md) | Plugins with skills, hooks, subagents, and MCP servers | Skills and MCP servers | JavaScript and TypeScript plugins | TypeScript extensions and packages |
 | Subagents | [Yes](council.md) | Yes | Yes | Yes | No, a package can add them |
 | Use from your own code | [Python SDK](python-sdk.md) and an [OpenAPI document](#build-in-any-language) | Agent SDK for Python and TypeScript | Codex SDK and app server | JavaScript SDK and HTTP server | TypeScript SDK and RPC |
 

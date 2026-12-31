@@ -8,12 +8,12 @@ from dataclasses import dataclass, field
 from typing import Annotated, Any, Literal, get_args
 
 import pytest
-from blockether.vis import Extension
+from blockether.vis import Plugin
 from blockether.vis.types import Catalog, ToolTag
 
 
 def extension():
-    return Extension("contracts", description="Contract fixtures.", alias="contracts")
+    return Plugin("contracts", description="Contract fixtures.", alias="contracts")
 
 
 def declare(obj, name=None, *, ext=None):

@@ -69,7 +69,7 @@ async fn check_services() {
         r#"from blockether import vis
 from blockether.vis import aio
 
-ext = vis.Extension()
+ext = vis.Plugin()
 
 @ext.tool
 async def save(message: str) -> str:

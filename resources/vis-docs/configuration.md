@@ -99,8 +99,9 @@ is where you start `vis-agent`.
 | Project root | `vis.yml`, `vis.yaml` |
 | `<project>/.vis` | `config.yml`, `config.yaml` |
 
-A gateway-wide `agent_name` in `state.yml` overrides project files. Each `extensions`
-declaration replaces the whole package entry. [Package scopes and `vis-agent extension sync --trust`](extension-packages.md#declare-packages-in-configuration).
+A gateway-wide `agent_name` in `state.yml` overrides project files. Each `plugins`
+declaration replaces the whole package entry. See [package scopes](plugin-packages.md#declare-packages-in-configuration)
+and [global `plugin_artifact_limits`](plugin-packages.md#limit-prepared-files).
 
 Use `snake_case`. Most booleans start with `is_`. Exceptions include `enabled` and `tls_strict`.
 Vis rejects unknown keys. On invalid files, `vis-agent -p` prints each
@@ -133,9 +134,9 @@ environment:
 vis-agent -p "List the available tools" --no-global                 # only the project configuration
 vis-agent -p "List the available tools" --no-project                # only your global configuration
 vis-agent -p "List the available tools" --vanilla                   # neither: plain Vis with your providers
-vis-agent -p "List the available tools" --extensions gh,clj         # only these extensions
-vis-agent -p "List the available tools" --extensions -spel,-uplink  # every extension except these
-vis-agent -p "List the available tools" --extensions none           # no optional extension
+vis-agent -p "List the available tools" --plugins gh,clj         # only these plugins
+vis-agent -p "List the available tools" --plugins -spel,-uplink  # every plugin except these
+vis-agent -p "List the available tools" --plugins none           # no optional plugin
 ```
 
 | Flag | What the session leaves out |
@@ -150,7 +151,7 @@ and fallback models stay available. The flags work with `-p` or `--print` and `-
 
 ```bash
 vis-agent -p --vanilla --json-schema @city.json "Name the capital of Poland"
-vis-agent -p --no-global --extensions -spel --persist "Fix the failing test"
+vis-agent -p --no-global --plugins -spel --persist "Fix the failing test"
 ```
 
 Use manifest names, either names to keep or `-names` to skip. Unknown names fail at startup.
@@ -201,7 +202,7 @@ Omit `api_key` for managed sign-in. Set model limits for context checks and outp
 
 The picker lists configured models in order, then discovered models. It skips image,
 video, speech, and embedding models when listing or saving.
-[Provider extensions](provider-extensions.md).
+[Provider plugins](provider-plugins.md).
 
 ### Set verified limits for a model
 
@@ -349,7 +350,7 @@ providers:
 ```
 
 Use `true` for image-capable local or private models missing from the catalog. Provider-level
-`is_vision_supported: false` overrides all models. Extensions use `ProviderModel(is_vision_supported=...)`.
+`is_vision_supported: false` overrides all models. Plugins use `ProviderModel(is_vision_supported=...)`.
 
 ### GitHub Copilot
 
@@ -416,7 +417,7 @@ for repository rules. [File order](project-instructions.md#system-prompt-files).
 
 ## Environment
 
-Vis loads project `.env` and `.env.local` for Bash, REPLs, test runners, and extensions
+Vis loads project `.env` and `.env.local` for Bash, REPLs, test runners, and plugins
 it starts. It accepts `NAME=value`, `export NAME=value`, quotes, and comments.
 Use `environment:` for other sources and secret references.
 
@@ -613,7 +614,7 @@ candidates it found.
 Run `vis-agent doctor` with the Python runtime selected to see the interpreter. Restart the gateway
 after replacing an interpreter it already found.
 
-If no interpreter is available, new sessions without extensions can use the
+If no interpreter is available, new sessions without plugins can use the
 [bundled runtime](gateway-service.md#runtime-interpreters). Set `runtime_settings.python.fallback`
 to `false` in `~/.vis/config.yml` to disable this fallback.
 
@@ -635,7 +636,7 @@ runtime_settings:
 ```
 
 Only machine settings can select the executable. Run `vis-agent doctor` to check
-the selected path and version. A version change requires new extension approval.
+the selected path and version. A version change requires new plugin approval.
 
 ## Python TLS validation
 
@@ -663,10 +664,10 @@ signature, expiry, and hostname still get checked, including on retries.
 
 | Uses this setting | Uses separate TLS settings |
 | --- | --- |
-| `py3`, trusted extensions, and their Python `ssl` contexts, including `ssl.SSLContext` | `gh`, `curl`, uv, external Python, and other TLS implementations |
+| `py3`, trusted plugins, and their Python `ssl` contexts, including `ssl.SSLContext` | `gh`, `curl`, uv, external Python, and other TLS implementations |
 
 Vis sets `VIS_PYTHON_TLS_STRICT` to `true` or `false` for Python. Run `/reload` to
-rebuild workers. Restart Vis if the gateway has an extension registration worker.
+rebuild workers. Restart Vis if the gateway has a plugin registration worker.
 Existing connections keep their settings.
 
 ## Python package index
@@ -681,7 +682,7 @@ runtime_settings:
     index_url: https://gateway.example.com/simple
 ```
 
-The index applies to automatic extension setup.
+The index applies to automatic plugin setup.
 
 | Installer | Precedence |
 | --- | --- |
@@ -707,9 +708,9 @@ runtime_settings:
 
 Python searches `PYTHONPATH`, configured roots, inferred roots, then environment packages.
 Editable installs add roots with `.pth` or backend hooks and need no layout override.
-Import roots grant no access and install no packages. [Editable installs](extension-development.md).
+Import roots grant no access and install no packages. [Editable installs](plugin-development.md).
 
-## Python extension environment
+## Python plugin environment
 
 The language tools use the virtualenv of the project. It wins over the system Python also when that
 has the same packages. Without a virtualenv they use system `python3` (3.12 or later). The result
@@ -744,7 +745,7 @@ npm `postinstall`. Turn installs off for a project that you do not trust.
 
 Each language has its own global setting, and all are on by default: `sync_dependencies` for
 Python, `sync_javascript_dependencies`, `sync_clojure_dependencies` and `install_rust_toolchains`.
-To turn one off, open **Tools** > **Extensions** and select the language.
+To turn one off, open **Tools** > **Plugins** and select the language.
 With it off, Vis tells you when the environment is out of date, and you install yourself.
 
 If an install fails, Vis uses the old environment and says that it is not updated. Without an old
@@ -755,10 +756,10 @@ containers, Vis makes no virtualenv.
 A live REPL keeps its packages. `await py.repl_start(upgrade=True)` installs newer allowed
 versions. It fails with the setting off or with a live REPL.
 
-### Dependency sync for extensions
+### Dependency sync for plugins
 
-Python extensions can read `runtime_settings.python.dependency_sync` with
-[`python.dependency_sync()`](extension-api.md#python-environment). The default is `auto`.
+Python plugins can read `runtime_settings.python.dependency_sync` with
+[`python.dependency_sync()`](plugin-api.md#python-environment). The default is `auto`.
 
 ```yaml
 # vis.yml
@@ -767,7 +768,7 @@ runtime_settings:
     dependency_sync: never
 ```
 
-Extensions in a session share a worker, interpreter, and modules. Each checks its own
+Plugins in a session share a worker, interpreter, and modules. Each checks its own
 environment first. The first loaded version serves all, so use compatible dependencies.
 
 ## MCP servers
@@ -1048,7 +1049,7 @@ For schedules and webhooks, see [Automations](automations.md).
 | **Engines** | Speech engines, decision models and idle timeouts per model |
 | **Providers** | Accounts, subagent models, and model request options, including fallback |
 | **Permissions** | Files, network, process access, and sandbox tools |
-| **Tools** | MCP servers and extensions |
+| **Tools** | MCP servers and plugins |
 
 Companion alone offers notifications and speech engines.
 
@@ -1112,17 +1113,17 @@ and sends the nearest supported level each turn after a model switch.
 Find it in Companion **Settings** > **Application** or the top of terminal **Settings**.
 New sessions use the provider's [default thinking level](#default-thinking-level).
 
-### Extension activation
+### Plugin activation
 
 | Setting | Effect |
 | --- | --- |
-| **Auto** | Use the extension's applicability check. |
-| **On** | Keep the extension active. |
+| **Auto** | Use the plugin's applicability check. |
+| **On** | Keep the plugin active. |
 | **Off** | Hide its tools and reject new calls, including through saved handles. |
 
 Core, provider, and channel infrastructure stay active. The catalog shows the selected
-scope. If a wider scope sets an extension, its read-only row names and opens that scope.
-Machine settings list project extensions from the current session. Reload them in Project settings.
+scope. If a wider scope sets a plugin, its read-only row names and opens that scope.
+Machine settings list project plugins from the current session. Reload them in Project settings.
 
 ### Scoped MCP servers
 
@@ -1148,20 +1149,20 @@ vis-agent mcp remove docs --scope session --target-id <session-id>
 root for projects. Use a session ID for a session. Auth and lifecycle commands apply
 only to global servers.
 
-### Extension settings
+### Plugin settings
 
-**Tools** > **Extensions** groups settings by extension name. The `project` tag marks
-current project extensions and `global` marks machine extensions. Built-ins have no tag.
-Opening Settings runs no extension code.
+**Tools** > **Plugins** groups settings by plugin name. The `project` tag marks
+current project plugins and `global` marks machine plugins. Built-ins have no tag.
+Opening Settings runs no plugin code.
 
-Reload after adding, changing, or removing files. Use **Reload** in the terminal **Extensions**
+Reload after adding, changing, or removing files. Use **Reload** in the terminal **Plugins**
 header or the round arrows in Companion. Reload reruns files and rereads settings.
 
 | Reload scope or result | Behavior |
 | --- | --- |
-| Global | Machine extensions only. Use Project settings or `/reload` for project extensions. |
-| Project, session | Also reloads that project's extensions. |
-| Report | Lists each scope, directory, and loaded and failed counts, or says no extensions were found. |
+| Global | Machine plugins only. Use Project settings or `/reload` for project plugins. |
+| Project, session | Also reloads that project's plugins. |
+| Report | Lists each scope, directory, and loaded and failed counts, or says no plugins were found. |
 | Failure | The group shows the error and whether Vis kept the last loaded version. Saved settings survive failure, removal, and reload. |
 
 Passwords and tokens show as **Saved** or **Not set**. Use **Set** or **Replace**, enter

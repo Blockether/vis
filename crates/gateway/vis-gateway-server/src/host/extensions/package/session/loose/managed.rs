@@ -304,7 +304,7 @@ impl Managed {
     async fn current(&self) -> Result<Arc<dyn RuntimeWorker>, Fault> {
         let _restart = self.restart.lock().await;
         if self.live.is_closed() {
-            return Err(fault(bad("The extension scope is closed.")));
+            return Err(fault(bad("The plugin scope is closed.")));
         }
         let prior = self.live.wire();
         if prior.is_active() {
@@ -318,7 +318,7 @@ impl Managed {
             .inspect_err(|error| {
                 vis_tools::log::line(
                     Some(&self.launch.session),
-                    format_args!("Could not restart loose extension: {error}"),
+                    format_args!("Could not restart loose plugin: {error}"),
                 );
             })
             .map_err(fault)?;
@@ -328,12 +328,12 @@ impl Managed {
         } else if self.live.replace(&next.wire) {
             None
         } else {
-            Some("The extension scope is closed.")
+            Some("The plugin scope is closed.")
         };
         if let Some(error) = error {
             vis_tools::log::line(
                 Some(&self.launch.session),
-                format_args!("Could not restart loose extension: {error}"),
+                format_args!("Could not restart loose plugin: {error}"),
             );
             return Err(fault(bad(error)));
         }

@@ -15,7 +15,7 @@ from blockether.vis import (
     _MODULES,
     AsyncAgent,
     AsyncClient,
-    Extension,
+    Plugin,
     Session,
     activity,
     aio,
@@ -328,7 +328,7 @@ def test_async_view_callback_is_bound_and_stops_on_close() -> None:
 
 
 def test_async_agent_callbacks_run_in_a_call_binding() -> None:
-    extension = Extension(
+    extension = Plugin(
         "bound-app", description="Read the session of this callback.", alias="bound_app"
     )
     seen = []
@@ -348,7 +348,7 @@ def test_async_agent_callbacks_run_in_a_call_binding() -> None:
     def response(method: str, path: str, body: bytes) -> tuple[Any, ...]:
         if path == "/v1/sessions":
             return 200, {"id": "agent"}
-        if path.endswith("/client-extensions"):
+        if path.endswith("/client-plugins"):
             return 200, {}
         if path == "/v1/sessions/agent/turns":
             return 200, {"turn_id": "turn"}
@@ -372,7 +372,7 @@ def test_async_agent_callbacks_run_in_a_call_binding() -> None:
     async def exercise(url: str) -> None:
         async with (
             AsyncClient.gateway(url) as client,
-            AsyncAgent(project="/demo", client=client, extensions=[extension]) as agent,
+            AsyncAgent(project="/demo", client=client, plugins=[extension]) as agent,
         ):
             assert await agent.run("Read session") == {"status": "completed"}
             assert seen and all(

@@ -1,4 +1,4 @@
-"""Run the nested calls of the host while an extension waits for a host service."""
+"""Run the nested calls of the host while a plugin waits for a host service."""
 
 from __future__ import annotations
 

@@ -1,6 +1,6 @@
 """The context-local binding that every SDK operation reads at call time.
 
-The host sets a binding before it runs an extension module and before each callback.
+The host sets a binding before it runs a plugin module and before each callback.
 A script sets one with ``with Client.local() as client:`` or
 ``async with AsyncClient.local() as client:``. Nothing reads the binding at import time.
 """
@@ -59,7 +59,7 @@ def get(flavor: Literal["sync", "async"]) -> Binding:
     binding = current.get()
     if binding is None:
         raise errors.NotBound(
-            "no Vis binding: run inside an extension, or in "
+            "no Vis binding: run inside a plugin, or in "
             "`with Client.local() as client:` / `async with AsyncClient.local() as client:`"
         )
     if binding.flavor != "host" and binding.flavor != flavor:
@@ -116,7 +116,7 @@ def owner(binding: Binding) -> str:
     """Return the owner name for state, events, notify and View ownership."""
     if binding.owner is None:
         raise errors.NotBound(
-            "no owner name: give `Client.local(name=...)` or run inside an extension"
+            "no owner name: give `Client.local(name=...)` or run inside a plugin"
         )
     return binding.owner
 
@@ -125,6 +125,6 @@ def call(binding: Binding) -> CallRecord:
     """Return the callback call record, or raise ``errors.NoCall``."""
     if binding.call is None:
         raise errors.NoCall(
-            "this operation needs a callback of an extension (tool, slash, hook)"
+            "this operation needs a callback of a plugin (tool, slash, hook)"
         )
     return binding.call

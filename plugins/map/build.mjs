@@ -1,5 +1,5 @@
 import { execFileSync } from 'node:child_process';
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { parseArgs } from 'node:util';
 import { opener } from './open.mjs';
@@ -11,7 +11,9 @@ const src = 'apps/vis-companion/src';
 const pkg = json('package.json');
 const gateway = json('contract/schema/gateway.json');
 const sdk = json('contract/schema/sdk.json')['x-vis-sdk'];
-const manifest = json('plugins/kanban/plugin.json');
+const panel = JSON.parse(read('plugins/PANEL.md').split('### contract.json')[1].split('```json')[1].split('```')[0]);
+const action = panel.$defs.action.oneOf[0];
+const param = action.required.find(name => name !== 'kind');
 const { runtime } = json('contract/engine/resources/META-INF/vis/distribution.json');
 
 // Keep the list of inputs closed. Do not inspect installed plugins or a running gateway.
@@ -70,11 +72,32 @@ function schema(id) {
   if (!spec) throw new Error('Unknown schema: ' + id);
   const fields = Object.entries(spec.properties ?? {}).map(([name, prop]) => ({
     name, required: spec.required?.includes(name) ?? false, values: prop.enum,
-    type: prop.$ref?.split('/').pop() ?? prop.type ?? (prop.enum ? 'enum' : 'JSON'),
+    type: prop.$ref?.split('/').pop() ?? (Array.isArray(prop.type) ? prop.type.join(' | ') : prop.type)
+      ?? (prop.enum ? 'enum' : 'JSON'),
     description: prop.description,
   }));
   schemas[id] = { file, name, fields, description: spec.description };
 }
+
+// CALLS defines the shared argument order. The project declaration supplies
+// actual names, parameter docs and result shapes for the TypeScript example.
+const guide = read('crates/sdk/vis-lang/src/lib.rs');
+const [, count, table] = guide.match(/pub const CALLS: .*?; (\d+)\] = \[([\s\S]*?)\n\];/);
+const project = json('crates/lang/vis-lang-javascript/declaration.json');
+const calls = [...table.matchAll(/\("(\w+)", &(\[[^\]]*\])\)/g)].map(([, name, args]) => {
+  const tool = project.groups[0].methods.find(method => method.id === name);
+  if (!tool) throw new Error('Missing project tool: ' + name);
+  const params = [...JSON.parse(args), 'cwd'].map(arg => {
+    const param = tool.parameters.find(item => item.name === arg);
+    if (!param) throw new Error(`Missing ${name} parameter: ${arg}`);
+    return { name: arg, doc: param.doc, required: param.required,
+      type: Array.isArray(param.type) ? param.type.join(' | ') : param.type };
+  });
+  const result = tool.result.$ref.split('/schema/')[1];
+  schema(result);
+  return { name, params, result, summary: tool.doc.split('\n')[0], tag: tool.tag };
+});
+if (calls.length !== Number(count)) throw new Error('Unrecognized vis_lang::CALLS entry.');
 
 const routes = [];
 for (const { audience, operations, path, path_parameters } of gateway['x-vis-routes']) {
@@ -99,7 +122,10 @@ for (const { audience, operations, path, path_parameters } of gateway['x-vis-rou
   }
 }
 const methods = sdk.operations.map(op => ({
-  ...op, routes: [op.route, ...(op.related_routes ?? [])].filter(Boolean),
+  id: op.id, scope: op.scope, kind: op.kind, params: op.params, stream: op.stream, host_mode: op.host_mode,
+  route: op.route, routes: [op.route, ...(op.related_routes ?? [])].filter(Boolean),
+  mapping: ['path', 'query', 'body', 'body_value', 'derived', 'defaults', 'rename', 'expand', 'keep_null']
+    .filter(key => op[key] && Object.keys(op[key]).length).map(key => [key, op[key]]),
   denied: sdk.host_denied.includes(op.id),
 }));
 const ids = new Set(routes.map(route => route.id));
@@ -112,27 +138,13 @@ const network = gateway.$defs.plugin_network_rule.properties;
 const catalog = {
   protocol: Number(read(src + '/lib/gateway-vocabulary.generated.ts').match(/GATEWAY_PROTOCOL = (\d+)/)[1]),
   runtime, pins, routes, methods, schemas, commands,
+  session: { alias: project.alias, calls },
   network: { methods: network.method.enum, url: network.url.description, bearer: network.bearer.description },
-  tools: manifest.actions.map(action => ({
-    ...action, id: manifest.id + '.' + action.kind, tag: action.kind === 'read' ? 'observation' : 'mutation',
-    rule: manifest.network?.find(rule => rule.action === action.kind)?.method,
-  })),
+  logo: 'data:image/png;base64,' + readFileSync(resolve(root, 'apps/vis-companion/public/vis-logo.png')).toString('base64'),
+  example: { id: panel['x-plugin'].id, kind: action.properties.kind.const, param, maxLength: action.properties[param].maxLength },
   exports: Object.entries(pkg.exports).filter(([, path]) => path)
     .map(([name, path]) => ({ id: pkg.name + name.slice(1), name, path })),
 };
-
-function styles() {
-  const tokens = read(src + '/tokens.css').replaceAll(/--spacing\(([\d.]+)\)/g, (_, n) => n / 4 + 'rem')
-    .replace('@variant mouse', '@media (width >= 40rem) and (pointer: fine)')
-    .replace('@variant pointer-fine', '@media (pointer: fine)');
-  const palettes = read(src + '/lib/themes.generated.css').match(/^[\s\S]*?\[data-theme='blockether-dark'\][\s\S]*?\n\}/)[0];
-  const dir = resolve(root, 'apps/vis-companion/node_modules/@fontsource-variable/jetbrains-mono');
-  const font = resolve(dir, 'files/jetbrains-mono-latin-wght-normal.woff2');
-  const face = existsSync(font) ? `/* ${read(dir + '/LICENSE')} */
-@font-face { font-family: 'JetBrains Mono Variable'; font-weight: 100 800;
-src: url(data:font/woff2;base64,${readFileSync(font).toString('base64')}) format('woff2'); }` : '';
-  return [face, tokens, palettes, read('plugins/map/map.css')].join('\n');
-}
 
 const { values } = parseArgs({ options: {
   out: { type: 'string' }, open: { type: 'boolean' }, stdout: { type: 'boolean' },
@@ -140,10 +152,20 @@ const { values } = parseArgs({ options: {
 if (values.stdout && (values.open || values.out !== undefined)) {
   throw new Error('Use --stdout without --open and --out.');
 }
+// The design server runs in development. Its child must bundle React's production JSX runtime.
+process.env.NODE_ENV = 'production';
+const { pluginView } = await import('../../apps/vis-companion/scripts/plugin-view.mjs');
+const bundle = await pluginView(resolve(root, src, 'design'), "import '@/index.css'; import '@/design/SdkMap';");
+// Update the public terminology only in prose. Keep paths, field names, enums
+// and inline protocol examples exactly as declared.
+function display(key, value) {
+  if (!['description', 'summary'].includes(key) || typeof value !== 'string') return value;
+  return value.replace(/`[^`]*`|\b(?:[Aa]n )?[Ee]xtensions?\b/g, word => word.startsWith('`') ? word
+    : word.replace(/([Aa])n /, '$1 ').replace('Extension', 'Plugin').replace('extension', 'plugin'));
+}
 const page = read('plugins/map/index.html')
-  .replace('/* styles */', styles)
-  .replace('/* catalog */', () => JSON.stringify(catalog).replaceAll('<', '\\u003c'))
-  .replace('/* explorer */', () => read('plugins/map/explorer.js'));
+  .replace('/* catalog */', () => JSON.stringify(catalog, display).replaceAll('<', '\\u003c'))
+  .replace('/* explorer */', () => bundle.replaceAll(/<\/script/gi, '<\\/script'));
 if (values.stdout) {
   process.stdout.write(page);
 } else {

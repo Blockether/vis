@@ -249,10 +249,16 @@ fn a_request_refuses_an_absent_value_that_can_be_null() {
         .find(|(name, _)| name == "extensions_gen.rs")
         .unwrap()
         .1;
-    let rule = "#[serde(deny_unknown_fields)]\npub struct StateValue {\n    \
-                /// The extension keeps this value. It can be any JSON.\n    \
-                #[serde(deserialize_with = \"crate::open::required\")]\n    pub value: ";
-    assert!(extensions.contains(rule), "{extensions}");
+    let fields = extensions
+        .split_once("#[serde(deny_unknown_fields)]\npub struct StateValue {\n")
+        .unwrap()
+        .1
+        .split_once("\n}")
+        .unwrap()
+        .0;
+    let rule = "#[serde(deserialize_with = \"crate::open::required\")]\n    \
+                pub value: Option<crate::open::Any>,";
+    assert!(fields.contains(rule), "{fields}");
 }
 
 #[test]

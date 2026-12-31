@@ -343,7 +343,7 @@ def test_recipes_complete_against_real_engine(recipe, tmp_path, monkeypatch, cap
 def test_capability_recipe_declares_local_function_and_activity(recipe):
     module = recipe("delivery_task")
     weights = []
-    declaration = module.make_delivery_extension(weights)._compile()._spec()
+    declaration = module.make_delivery_plugin(weights)._compile()._spec()
     assert declaration["name"] == "delivery"
     (tool,) = declaration["symbols"]
     assert tool["contract"]["name"] == "delivery_quote"
@@ -389,7 +389,7 @@ except Exception as error:
         with Agent(
             work,
             client=client,
-            extensions=[module.make_delivery_extension(weights)],
+            plugins=[module.make_delivery_plugin(weights)],
         ) as agent:
             result = module.quote_delivery(agent)
             assert result["status"] == "completed"

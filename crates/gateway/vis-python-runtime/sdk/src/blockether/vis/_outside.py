@@ -54,7 +54,7 @@ def check_host(host: object) -> Host:
 
     Returns the host, so a constructor can `return check_host(built)`. An incomplete
     host then fails where it is built, and the error names the missing ops. It does not
-    fail later inside an extension.
+    fail later inside a plugin.
     """
     missing = [
         name for name in _IMPLEMENTATIONS if not callable(getattr(host, name, None))
@@ -79,7 +79,7 @@ class Refused(RuntimeError):
 def request(frame: str) -> Never:
     """Refuse session requests, including child creation, without a Vis host."""
     raise Refused(
-        "Session and Council need a Vis client. Outside an extension, use "
+        "Session and Council need a Vis client. Outside a plugin, use "
         "Client.gateway() or Client.local()."
     )
 
@@ -194,7 +194,7 @@ def _read_state() -> dict[str, JSONValue]:
         with open(path, encoding="utf-8") as fh:
             return json.load(fh)
     except (OSError, ValueError):
-        # A corrupt file is not worth taking an extension down for: the values are
+        # A corrupt file is not worth taking a plugin down for: the values are
         # a convenience out here, and the next put rewrites the whole document.
         return {}
 
@@ -239,7 +239,7 @@ def state_keys() -> list[str]:
 
 
 def log(level: str, message: str) -> None:
-    # stderr, never stdout: an extension's own output is often the thing being
+    # stderr, never stdout: a plugin's own output is often the thing being
     # piped somewhere, and a log line has no business in it.
     print(f"[vis {str(level).lower()}] {message}", file=sys.stderr, flush=True)
     return None
@@ -282,7 +282,7 @@ def forget_secret(handle: str) -> bool:
 
 # -- Attachments ----------------------------------------------------------------
 # Outside Vis, no session stores artifacts. They stay in this process memory, so
-# an extension test can attach an artifact and read it back. A refusal has the
+# a plugin test can attach an artifact and read it back. A refusal has the
 # words of the engine and is a `RuntimeError`: in Vis it is `VisToolError`, a
 # `RuntimeError`. `vis-contract/fixtures/attachment-verbs.json` holds the answers.
 
@@ -468,7 +468,7 @@ _PRIMED: dict[str, JSONValue] = {}
 def answer_with(values: Mapping[str, JSONValue] | None) -> dict[str, JSONValue]:
     """Answer the NEXT asks from `values` instead of prompting.
 
-    A test can drive an extension end to end this way. A person at the terminal still
+    A test can drive a plugin end to end this way. A person at the terminal still
     types any value that the mapping does not name. `answer_with({})` clears the
     mapping.
     """

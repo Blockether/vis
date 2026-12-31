@@ -7,7 +7,7 @@ from functools import wraps
 from typing import Annotated, Literal
 
 import pytest
-from blockether.vis import Extension, activity, testing
+from blockether.vis import Plugin, activity, testing
 from blockether.vis.types import Catalog, HelpDocument, NamespaceSpec, ToolSpec
 
 
@@ -42,7 +42,7 @@ class Store:
 
 @pytest.fixture
 def extension():
-    ext = Extension("catalog-test", description="Catalog test.")
+    ext = Plugin("catalog-test", description="Catalog test.")
     ext.method(tag="mutation")(Items.write)
     ext.method(is_hidden=True)(Items.internal)
     ext.expose(Store(), name="store")
@@ -159,7 +159,7 @@ def test_wrong_lookup_types_fail_before_any_operation(extension, value):
 
 
 def test_empty_hidden_and_duplicate_declarations(extension):
-    empty = Extension("empty", description="No public tools.")
+    empty = Plugin("empty", description="No public tools.")
     assert Catalog(empty).spec() == ()
     empty.tool(Items().internal, is_hidden=True)
     assert Catalog(empty).spec() == ()
@@ -183,7 +183,7 @@ def test_opaque_defaults_and_annotations_are_never_evaluated():
         """Read without inspecting opaque defaults."""
         pytest.fail("operation ran")
 
-    ext = Extension("catalog-test", description="Catalog test.")
+    ext = Plugin("catalog-test", description="Catalog test.")
     ext.tool(read)
     catalog = Catalog(ext)
     assert catalog.spec("read").returns.kind == "unresolved"
@@ -215,7 +215,7 @@ def test_wrapped_methods_keep_annotations_and_actual_registered_invocation():
     class Wrapped:
         write = wrapped
 
-    ext = Extension("catalog-test", description="Catalog test.", alias="wrapped")
+    ext = Plugin("catalog-test", description="Catalog test.", alias="wrapped")
     ext.method(tag="mutation")(wrapped)
     ext.expose(Wrapped(), name="wrapped")
     catalog = Catalog(ext)

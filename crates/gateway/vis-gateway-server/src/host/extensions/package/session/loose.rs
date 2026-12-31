@@ -298,7 +298,7 @@ fn validate(runtime: &str, entry: &str, declaration: Value) -> io::Result<Declar
     if let Some(part) = services::contracts::broken_part(&declaration) {
         return Err(io::Error::new(
             io::ErrorKind::InvalidData,
-            format!("{part} does not follow the extension contract."),
+            format!("{part} does not follow the plugin contract."),
         ));
     }
     let declaration = Declaration::read(declaration)?;
@@ -371,7 +371,7 @@ async fn cold_discovery_config(
                     .get(path.to_string_lossy().as_ref())
                     .and_then(|text| host.parse(text))
                     .map(|_| ())
-                    .ok_or_else(|| bad("An extension configuration file could not be read.")),
+                    .ok_or_else(|| bad("A plugin configuration file could not be read.")),
                 Ok(_) => Ok(()),
                 Err(error)
                     if matches!(error.kind(), ErrorKind::NotFound | ErrorKind::NotADirectory) =>
@@ -430,7 +430,7 @@ pub(super) async fn cached_declares_provider(
     .await
     .map_err(io::Error::other)??;
     if !failed.is_empty() {
-        return Err(bad("The loose extension declaration scan is incomplete."));
+        return Err(bad("The loose plugin declaration scan is incomplete."));
     }
     if sources.is_empty() {
         return Ok(false);
@@ -459,7 +459,7 @@ impl Cache {
         for key in keys {
             let Some((_, declaration, _)) = self.declarations.iter().find(|row| row.0 == *key)
             else {
-                return Err(bad("A loose extension declaration is not cached."));
+                return Err(bad("A loose plugin declaration is not cached."));
             };
             if provider_declarations::declares(declaration, provider) {
                 return Ok(true);
@@ -572,7 +572,7 @@ pub(super) async fn pick(
             failed.push(LoadFailure::new(
                 None,
                 Some(key.file),
-                &"The extension declaration has no name.",
+                &"The plugin declaration has no name.",
             ));
             continue;
         }

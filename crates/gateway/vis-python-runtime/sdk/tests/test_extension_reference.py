@@ -4,11 +4,11 @@ import inspect
 import re
 
 import pytest
-from blockether.vis import activity, extension_package
+from blockether.vis import activity, plugin_package
 from sdk_paths import VIS
 
 
-@pytest.mark.parametrize("module", [activity, extension_package])
+@pytest.mark.parametrize("module", [activity, plugin_package])
 def test_module_introductions_link_to_pages_of_the_manual(module):
     source = inspect.getdoc(module)
     manual = VIS / "resources/vis-docs"

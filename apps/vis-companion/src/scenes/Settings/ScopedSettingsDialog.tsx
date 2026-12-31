@@ -159,7 +159,7 @@ function ScopedSettingsContent({ client, target, onClose }: ScopedSettingsProps)
             `${toggle.label} ${toggle.description ?? ''}`.toLowerCase().includes(needle),
           ),
     }))
-    // A failed extension keeps its section, with its error, even without settings.
+    // A failed plugin keeps its section, with its error, even without settings.
     .filter((group) =>
       group.toggles.length || (hasExtensionNotice(group) && group.title.toLowerCase().includes(needle)),
     );

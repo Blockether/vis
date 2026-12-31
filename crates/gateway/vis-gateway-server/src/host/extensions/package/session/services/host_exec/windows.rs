@@ -31,7 +31,7 @@ fn check_refusal(background: bool) {
         let error = approval::review_executables(&declaration).unwrap_err();
         assert_eq!(
             error.to_string(),
-            "Extension host programs are not supported on this platform."
+            "Plugin host programs are not supported on this platform."
         );
 
         // A pre-existing pin must not enable execution if review was skipped.

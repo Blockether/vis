@@ -52,7 +52,7 @@ fn merges_four_tiers_and_ignores_routing_in_the_committed_project() {
     let (host, paths) = setup(&[
         (
             "/home/.vis/config.yml",
-            "default_provider: mine\ntoggles: {aimode: true, sounds: true}\nextensions: {demo: {repo: test, ref: old}}\n",
+            "default_provider: mine\ntoggles: {aimode: true, sounds: true}\nplugins: {demo: {repo: test, ref: old}}\n",
         ),
         ("/home/.vis/vis.yaml", "default_provider: ignored\n"),
         ("/home/.vis/state.yml", "toggles: {aimode: false}\n"),
@@ -62,7 +62,7 @@ fn merges_four_tiers_and_ignores_routing_in_the_committed_project() {
         ),
         (
             "/repo/.vis/config.yaml",
-            "default_model: other\ntoggles: {bash: false}\nextensions: {demo: {ref: new}}\n",
+            "default_model: other\ntoggles: {bash: false}\nplugins: {demo: {ref: new}}\n",
         ),
     ]);
     let config = now(Config::read(
@@ -77,9 +77,9 @@ fn merges_four_tiers_and_ignores_routing_in_the_committed_project() {
         config.raw()["toggles"],
         json!({"aimode":false,"sounds":false,"bash":false})
     );
-    assert_eq!(config.raw()["extensions"]["demo"], json!({"ref":"new"}));
+    assert_eq!(config.raw()["plugins"]["demo"], json!({"ref":"new"}));
     assert_eq!(config.provenance(&["toggles", "aimode"]), Some(Tier::State));
-    assert_eq!(config.provenance(&["extensions", "demo", "repo"]), None);
+    assert_eq!(config.provenance(&["plugins", "demo", "repo"]), None);
     let config = now(Config::read(
         host,
         paths,

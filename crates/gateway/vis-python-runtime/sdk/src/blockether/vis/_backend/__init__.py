@@ -1,7 +1,7 @@
 """The one operation protocol behind every public SDK call.
 
 A backend runs an operation id from ``sdk.json`` with its arguments. ``HostBackend``
-runs in the engine door of an extension, ``GatewayBackend`` over HTTP and
+runs in the engine door of a plugin, ``GatewayBackend`` over HTTP and
 ``testing.LocalBackend`` in memory. Each one implements
 the sync and the async methods.
 """

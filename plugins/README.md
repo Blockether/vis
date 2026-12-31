@@ -1,6 +1,6 @@
 # Vis TypeScript SDK and panel plugins
 
-A plugin is a single JSON file with the extension `.visplugin`. It contains a
+A panel plugin ships as one `.visplugin` file. It contains a
 manifest, a server, an optional session worker and a React view.
 The SDK builds the file independently. Install Deno on the gateway host
 (`~/.deno/bin` or an absolute directory on its PATH). CI uses Deno 2.9.10.
@@ -19,7 +19,7 @@ Select a route to see its input, result and client methods.
 
 Run `npm run sdk:map -- --open` at the repository root for an offline copy.
 Use `npm run sdk:map -- --out /tmp/vis-sdk.html` to choose a file.
-The map uses the public example and repository files only.
+The map reads repository files only. It never opens your installed plugins.
 
 ## What to import
 
@@ -64,12 +64,26 @@ const session = await vis.request('GET /v1/sessions/:sid', { params: { sid } });
 
 The Python SDK uses the same endpoints through `client.routes.get_plugins()`
 and `client.routes.post_plugins_run(body=command)`. The plugin author declares
-each action once. The active session gets a standard client extension.
+each action once. The session receives the plugin tools when the owner enables agent access.
 For example, use `await notice.set(text="Ready")` or
 `@(notice/set "Ready")` in the corresponding session language. All declared parameters are strings, including ids.
 A plugin runs its logic on the gateway regardless of the session language.
 
 ## Install a plugin
+
+Review the package. Run these commands as the gateway owner.
+
+```sh
+vis-agent plugin install ./notice.visplugin --trust
+vis-agent plugin list --panel
+```
+
+Use `vis-agent plugin update ./notice.visplugin --trust` to replace it. The CLI
+checks the installed digest before updating. Use `vis-agent plugin remove notice --panel`
+to remove the package and keep its state. For a tool package or native release,
+see [Install a plugin](../resources/vis-docs/plugin-packages.md).
+
+You can also install the same package in Companion.
 
 1. Save a package such as [kanban.visplugin](kanban/kanban.visplugin) on a phone or desktop.
 2. As the gateway owner, choose **Settings → Plugins → Install from file**
@@ -88,8 +102,7 @@ Manage plugins…**. Updating a disabled plugin leaves it disabled.
 Agent access starts disabled. Open the panel in an active, idle session
 and press **Agent**. In the built-in runtime try `print(await kanban.read())`
 or `await kanban.add(title="Review the release")`. Keep the session visible.
-Press **Agent** again to revoke access. Browser control shares the client
-extension slot. Without a session on the selected machine, **Open** in
+Press **Agent** again to revoke access. Browser control shares that session slot. Without a session on the selected machine, **Open** in
 Settings opens the view alone.
 
 ## Build and test

@@ -14,8 +14,7 @@
       "additionalProperties": false,
       "required": [
         "title",
-        "repo",
-        "extension-center"
+        "repo"
       ],
       "properties": {
         "title": {
@@ -27,19 +26,11 @@
           "minLength": 1,
           "format": "uri"
         },
-        "extension-center": {
+        "quickstart-links": {
           "type": "object",
           "additionalProperties": false,
-          "required": [
-            "title",
-            "section"
-          ],
-          "properties": {
-            "title": {
-              "type": "string",
-              "minLength": 1
-            },
-            "section": {
+          "patternProperties": {
+            "^[a-z0-9]+(-[a-z0-9]+)*$": {
               "type": "string",
               "minLength": 1
             }

@@ -1,15 +1,15 @@
-"""Activity is host-owned execution evidence, not an extension-authored View."""
+"""Activity is host-owned execution evidence, not a plugin-authored View."""
 
 import json
 from dataclasses import FrozenInstanceError
 
 import pytest
-from blockether.vis import Extension, _contracts, testing
+from blockether.vis import Plugin, _contracts, testing
 from blockether.vis import activity as vis
 
 
 def tool_spec(fn, *, activity):
-    extension = Extension("checks", description="Check one component.")
+    extension = Plugin("checks", description="Check one component.")
     extension.tool(fn, activity=activity)
     return extension._compile()._spec()["symbols"][0]
 
@@ -66,7 +66,7 @@ def test_activity_presentation_reports_a_check_verdict():
 
 
 def test_method_activity_is_explicit_and_does_not_inherit_a_fake_state():
-    extension = Extension("checks", description="Check one component.")
+    extension = Plugin("checks", description="Check one component.")
 
     class Checks:
         @extension.method(activity=vis.Activity(presenter="tests"))

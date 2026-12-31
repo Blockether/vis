@@ -1,4 +1,4 @@
-//! Resolve and approve a native extension release; never run it at install time.
+//! Resolve and approve a native plugin release; never run it at install time.
 mod review;
 #[cfg(test)]
 mod tests;
@@ -17,8 +17,8 @@ use std::{
 };
 use vis_contract::{extension::ProtocolRange, foreign, package::Target};
 use vis_gateway_server::{
-    native_extension::{self, ApprovedRelease, ArchiveReview, Review},
-    vis_cli::{self, Command, Extension, LocalCommand, Name},
+    native_extension::{self, ArchiveReview, Change, Review},
+    vis_cli::{self, Command, LocalCommand, Name, Plugin},
 };
 
 const ASSET: &str = "vis-extension-release.json";
@@ -28,27 +28,6 @@ enum Candidate {
     Directory(std::path::PathBuf),
     Release,
     Archive,
-    /// An Extension Center ID whose approved release ships native builds.
-    Catalog(Box<ApprovedRelease>),
-}
-
-/// The approved release of a catalog ID, when its approved commit declares a native
-/// package. Any failure leaves the install to the runtime path, which reports it.
-fn catalog(args: &vis_cli::Arguments, link: &str, home: &Path) -> Option<ApprovedRelease> {
-    if args.value(Name::Revision).is_some() {
-        return None;
-    }
-    let approved = native_extension::approved_release(
-        link,
-        args.value(Name::Subdirectory),
-        args.value(Name::Version),
-    )
-    .ok()??;
-    let stage = Stage::new(home).ok()?;
-    let path = stage.0.join(DECLARATION);
-    let location = package_fetch::Location::resolve(&approved.declaration_url).ok()?;
-    package_fetch::fetch(location, &path, false, MANIFEST_BYTES, false).ok()?;
-    declares_native(&path).then_some(approved)
 }
 
 /// What tells a release index and a package declaration apart.
@@ -135,59 +114,49 @@ fn candidate(link: &str, home: Option<&Path>) -> Option<Candidate> {
 pub(crate) fn command(ctx: &Ctx, args: &[String]) -> Option<io::Result<()>> {
     let (
         globals,
-        Command::Local(
-            LocalCommand::Extension(op @ (Extension::Install | Extension::Update)),
-            args,
-        ),
+        Command::Local(LocalCommand::Plugin(op @ (Plugin::Install | Plugin::Update)), args),
     ) = vis_cli::parse(args.iter().cloned())
     else {
         return None;
     };
-    let update = op == Extension::Update;
+    let change = if op == Plugin::Update {
+        Change::Update
+    } else {
+        Change::Install
+    };
+    // A Git commit always belongs to the runtime installer, even for a name ending in .zip.
+    if args.flag(Name::Panel) || args.flag(Name::Revision) {
+        return None;
+    }
     let link = args.value(Name::Source)?;
     let home = globals.user_home.as_ref().map(std::path::PathBuf::from);
     let home = home.or_else(|| user_home(&ctx.env));
-    let candidate = match candidate(link, home.as_deref()) {
-        Some(_) if update => return None,
-        Some(candidate) => candidate,
-        None => Candidate::Catalog(Box::new(catalog(&args, link, &ctx.layout.home)?)),
-    };
-    if let Candidate::Catalog(approved) = &candidate
-        && update
-    {
-        // A runtime package of the same source keeps the runtime update path.
-        let installed =
-            native_extension::installed_release(&globals, args.flag(Name::Project), &approved.name)
-                .ok()??;
-        if let Err(error) = update_guard(&args, &installed) {
-            return Some(Err(error));
-        }
-    }
+    let candidate = candidate(link, home.as_deref())?;
     let expanded = link
         .strip_prefix("~/")
         .and_then(|tail| home.as_ref().map(|home| home.join(tail)));
     let link = expanded.as_deref().and_then(Path::to_str).unwrap_or(link);
-    let is_catalog = matches!(candidate, Candidate::Catalog(_));
     let run = || -> io::Result<Option<()>> {
         let options = Options {
             hash: args.value(Name::Sha256),
             allow_http: args.flag(Name::AllowHttp),
         };
+        review_options(&args, options)?;
         let target =
-            Target::host().ok_or_else(|| invalid("Unsupported native extension platform."))?;
+            Target::host().ok_or_else(|| invalid("Unsupported native plugin platform."))?;
         let stage = Stage::new(&ctx.layout.home)?;
         let Some((package, insecure)) = stage_package(candidate, link, options, &stage.0, target)?
         else {
             return Ok(None);
         };
-        review_options(&args, options, is_catalog)?;
-        if !args.flag(Name::Trust) || package.executables.iter().any(|row| !row.jail) {
+        if insecure || package.executables.iter().any(|row| !row.jail) {
             review::summary(io::stderr(), &package, insecure)?;
         }
         ctx.say(&native_extension::publish(
             &globals,
             args.flag(Name::Project),
             &package,
+            change,
         )?);
         Ok(Some(()))
     };
@@ -213,64 +182,18 @@ fn stage_package(
         }
         Candidate::Release => prepare_candidate(link, options, stage, target, true),
         Candidate::Archive => prepare_candidate(link, options, stage, target, false),
-        Candidate::Catalog(approved) => prepare_approved(&approved, options, stage, target),
     }
 }
 
-/// Fetch the release that Extension Center approved and check that it is that release.
-/// An update re-reviews the approved release, so it also approves a changed host program.
-fn update_guard(args: &vis_cli::Arguments, installed: &str) -> io::Result<()> {
+fn review_options(args: &vis_cli::Arguments, options: Options<'_>) -> io::Result<()> {
     if !args.flag(Name::Trust) {
-        return Err(invalid(&format!(
-            "Review the source and pass --trust to change the installation ({installed})."
-        )));
-    }
-    Ok(())
-}
-
-fn prepare_approved(
-    approved: &ApprovedRelease,
-    options: Options<'_>,
-    stage: &Path,
-    target: Target,
-) -> io::Result<Option<(Review, bool)>> {
-    let source = Source {
-        location: package_fetch::Location::resolve(&approved.index_url)?,
-        label: approved.label.clone(),
-        redacted: false,
-        release: Some(approved.tag.clone()),
-    };
-    let prepared = prepare_source(source, options, stage, target, true)?;
-    if prepared.as_ref().is_some_and(|(review, _)| {
-        (review.name.as_str(), review.version.as_str())
-            != (approved.name.as_str(), approved.version.as_str())
-    }) {
         return Err(invalid(
-            "The native release does not match the release Extension Center approved.",
+            "Review the plugin source and pass --trust to install or update it.",
         ));
     }
-    Ok(prepared)
-}
-
-fn review_options(
-    args: &vis_cli::Arguments,
-    options: Options<'_>,
-    catalog: bool,
-) -> io::Result<()> {
-    // A catalog ID selects its approved release with --subdirectory and --version.
-    let refused: &[Name] = if catalog {
-        &[Name::Save, Name::Revision]
-    } else {
-        &[
-            Name::Save,
-            Name::Subdirectory,
-            Name::Revision,
-            Name::Version,
-        ]
-    };
-    if refused.iter().any(|name| args.flag(*name)) {
+    if args.flag(Name::Save) || args.value(Name::Subdirectory).is_some() {
         return Err(invalid(
-            "Native install takes a release link, a pinned archive or an Extension Center ID, without --save or --revision; --subdirectory and --version only select an Extension Center release.",
+            "Use a native plugin directory, release link or pinned archive without --save or --subdirectory.",
         ));
     }
     if args.flag(Name::Project) && args.flag(Name::Global) {
@@ -306,11 +229,11 @@ struct Manifest {
 impl Manifest {
     fn select(&self, options: Options<'_>, target: Target) -> io::Result<&Asset> {
         if !native_extension::release_identity(&self.id, &self.version) {
-            return Err(invalid("Invalid native extension ID or version."));
+            return Err(invalid("Invalid native plugin ID or version."));
         }
         if !native_extension::is_supported(&self.protocol) {
             return Err(invalid(
-                "The native extension worker protocol is outside the release range.",
+                "The native plugin worker protocol is outside the release range.",
             ));
         }
         package_fetch::select_asset(&self.packages, target, options.hash)
@@ -336,16 +259,6 @@ fn prepare_candidate(
     is_release: bool,
 ) -> io::Result<Option<(Review, bool)>> {
     let source = Source::resolve(link, options.allow_http, ASSET)?;
-    prepare_source(source, options, stage, target, is_release)
-}
-
-fn prepare_source(
-    source: Source,
-    options: Options<'_>,
-    stage: &Path,
-    target: Target,
-    is_release: bool,
-) -> io::Result<Option<(Review, bool)>> {
     let path = stage.join("source");
     let cap = if source.release.is_some() {
         MANIFEST_BYTES

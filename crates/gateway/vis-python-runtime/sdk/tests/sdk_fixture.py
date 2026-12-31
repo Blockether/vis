@@ -17,8 +17,8 @@ import pytest
 from blockether.vis import Client, errors
 from local_http import LocalHTTPServer
 
-EXTENSION = """from blockether.vis import Extension, View, activity, hitl, state, ui
-ext = Extension("sdk-fixture", description="SDK integration fixture", alias="sdk")
+EXTENSION = """from blockether.vis import Plugin, View, activity, hitl, state, ui
+ext = Plugin("sdk-fixture", description="SDK integration fixture", alias="sdk")
 def sdk_activity(phase, **_):
     return activity.ActivityPresentation("SDK flow", phase, (activity.ActivityText("SDK stage: " + phase),))
 
@@ -51,10 +51,10 @@ def sdk_native_wait():
 """
 
 
-PROVIDER_EXTENSION = """from blockether.vis import Extension
+PROVIDER_EXTENSION = """from blockether.vis import Plugin
 from blockether.vis.providers import ProviderCredential, ProviderModel, ProviderPreset, ProviderStatus
 
-ext = Extension("sdk-provider", description="Typed provider integration")
+ext = Plugin("sdk-provider", description="Typed provider integration")
 
 
 def enrich(provider, router_opts):
@@ -331,7 +331,7 @@ def sdk_fixture(
 
 
 def both(exchange):
-    """The two ways of an extension call to ask its host, with one host behind them."""
+    """The two ways of a plugin call to ask its host, with one host behind them."""
 
     async def wait(*asked):
         return exchange(*asked)

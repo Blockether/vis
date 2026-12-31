@@ -1,11 +1,11 @@
-"""TUI key bindings that an extension declares (live apps C3)."""
+"""TUI key bindings that a plugin declares (live apps C3)."""
 
 import pytest
-from blockether.vis import Extension
+from blockether.vis import Plugin
 
 
 def test_command_binding_spec_keeps_only_given_fields():
-    ext = Extension("keys", description="Key bindings.")
+    ext = Plugin("keys", description="Key bindings.")
     ext.keybinding("t", command="/test --fast", label="Run tests")
     assert ext._compile()._spec()["keybindings"][0] == {
         "marker": "keybinding",
@@ -16,7 +16,7 @@ def test_command_binding_spec_keeps_only_given_fields():
 
 
 def test_action_binding_moves_a_tui_verb():
-    ext = Extension("keys", description="Key bindings.")
+    ext = Plugin("keys", description="Key bindings.")
     ext.keybinding("N", action="new-session", group="Session")
     spec = ext._compile()._spec()["keybindings"][0]
     assert spec == {
@@ -31,7 +31,7 @@ def test_run_binding_hands_its_function_to_the_host():
     def deploy(ctx):
         return None
 
-    ext = Extension("keys", description="Key bindings.")
+    ext = Plugin("keys", description="Key bindings.")
     ext.keybinding("d", label="Deploy", group="Release")(deploy)
     spec = ext._compile()._spec()["keybindings"][0]
     assert spec == {
@@ -66,7 +66,7 @@ def test_run_binding_hands_its_function_to_the_host():
     ],
 )
 def test_binding_refuses_a_broken_field(args, kwargs, message):
-    ext = Extension("keys", description="Key bindings.")
+    ext = Plugin("keys", description="Key bindings.")
     fields = kwargs.copy()
     run = fields.pop("run", None)
     with pytest.raises((TypeError, ValueError), match=message):
@@ -80,6 +80,6 @@ def test_binding_refuses_a_broken_field(args, kwargs, message):
 
 def test_extension_refuses_a_value_that_is_no_binding():
     with pytest.raises(TypeError, match="Keybinding declarations"):
-        Extension(
+        Plugin(
             name="keys", description="Key bindings.", keybindings=["t"]
         )._compile()._spec()

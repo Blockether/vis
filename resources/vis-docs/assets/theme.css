@@ -141,13 +141,11 @@ a:hover {
 }
 @media (max-width: 380px) {
   .top .brand .logo { max-width: 17vw; object-fit: contain; }
-  .top:has(.theme-switch):has(.center-link) { gap: 0.2rem; }
 }
 .top .cut {
   color: var(--primary);
 }
 .top .theme-switch,
-.top .center-link,
 .top .gh {
   display: inline-flex;
   align-items: center;
@@ -158,9 +156,6 @@ a:hover {
   color: var(--fg-soft);
   text-decoration: none;
 }
-.top .center-link {
-  order: 1;
-}
 .top .gh {
   order: 3;
 }
@@ -169,17 +164,9 @@ a:hover {
   background: var(--primary);
   border-radius: 50%;
 }
-.top .center-link[aria-current] {
-  color: var(--link);
-  box-shadow: inset 0 -2px var(--primary);
-}
 .top .gh:hover svg {
   background: #ffce50;
 }
-.top .center-link:hover {
-  color: var(--link-hover);
-}
-.top .center-link:focus-visible,
 .top .gh:focus-visible {
   outline: 2px solid var(--link);
   outline-offset: 2px;
@@ -187,7 +174,6 @@ a:hover {
 .top .spacer {
   flex: 1;
 }
-.top .center-link svg,
 .top .theme-switch svg,
 .top .gh svg {
   display: block;
@@ -398,7 +384,7 @@ details[open] > summary::after {
 .code-example {
   position: relative;
 }
-.code-example pre {
+.content .code-example pre {
   padding-top: 2.5rem;
 }
 .code-example button {
@@ -499,7 +485,7 @@ button:disabled {
   cursor: progress;
   opacity: 0.6;
 }
-/* Shared custom choices for the manual and Extension Center. */
+/* Custom choices in the manual. */
 .vis-select {
   display: inline-flex;
   min-width: 0;
@@ -988,7 +974,6 @@ button.primary:hover {
   }
   .top .gh,
   .top .theme-switch,
-  .top .center-link,
   .search-open {
     min-width: 2.75rem;
     min-height: 2.75rem;
@@ -1004,12 +989,8 @@ button.primary:hover {
     right: calc(max(0px, (100% - var(--maxw)) / 2) + var(--rail));
   }
   /* Taking the box out of the row leaves the free space to the header icons. */
-  .top .center-link,
   .top .gh {
     margin-left: auto;
-  }
-  .top .center-link ~ .gh {
-    margin-left: 0;
   }
 }
 /* tablet: drop the right rail */
@@ -1037,9 +1018,6 @@ button.primary:hover {
   }
   .hamburger {
     display: flex;
-  }
-  .top:has(.center-link) {
-    gap: 0.5rem;
   }
   .top {
     height: calc(4rem + env(safe-area-inset-top));

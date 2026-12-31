@@ -1,7 +1,7 @@
 # Reporting a bug
 
 Report bugs at <https://github.com/Blockether/vis/issues>.
-For extensions that fail to load, start with [Extension troubleshooting](extension-troubleshooting.md).
+For plugins that fail to load, start with [Plugin troubleshooting](plugin-troubleshooting.md).
 
 ## Security issues
 
@@ -45,7 +45,7 @@ or crop them to the bug.
 ```markdown
 **Version:** <vis-agent version, OS version, architecture>
 
-**What I did:** ran `/reload` after adding a Python extension.
+**What I did:** ran `/reload` after adding a Python plugin.
 **What happened:** the tool disappeared from the session.
 **Expected:** the tool is registered again.
 

@@ -33,7 +33,7 @@ pub(super) fn denied() -> ApiError {
     ApiError::new(
         403,
         "permission-denied",
-        "The extension may only publish signals or upload to its session through this service.",
+        "The plugin may only publish signals or upload to its session through this service.",
     )
 }
 
@@ -119,7 +119,7 @@ impl GatewayCall {
     pub(crate) fn shell(self, sid: &str) -> Result<ShellCall, ApiError> {
         let (session, tail) = self.in_session().ok_or_else(invalid)?;
         if session != sid || sid.is_empty() {
-            let message = "Use the extension's bound session.";
+            let message = "Use the plugin's bound session.";
             return Err(ApiError::new(403, "forbidden-session", message).public(message));
         }
         let (method, tail) = (self.0.method.clone(), tail.to_owned());

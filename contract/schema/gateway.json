@@ -363,9 +363,9 @@
           "tag": "mutation",
           "response_schema": "sdk_view_status",
           "request_schema": "sdk_view_close",
-          "summary": "Close a global app with a result",
-          "description": "Close a global app and set its final result from the request body. Closing an open view publishes `view.close`. If the view is already closed, the call returns its final state without closing it again.",
-          "section": "Apps",
+          "summary": "Close a global view with a result",
+          "description": "Close a global view and set its final result from the request body. Closing an open view publishes `view.close`. If the view is already closed, the call returns its final state without closing it again.",
+          "section": "Views",
           "statuses": {
             "200": {
               "description": "The closed view ID and its final result when available."
@@ -373,7 +373,7 @@
           }
         }
       },
-      "path": "/v1/apps/:view-id/close"
+      "path": "/v1/views/live/:view-id/close"
     },
     {
       "audience": "sdk",
@@ -385,9 +385,9 @@
           "sdk_owner": true,
           "tag": "observation",
           "response_schema": "sdk_view_state",
-          "summary": "Read the state of a global app",
-          "description": "Read the current state of a global app that belongs to the caller. An open view returns its contents; a closed view can return its final result.",
-          "section": "Apps",
+          "summary": "Read the state of a global view",
+          "description": "Read the current state of a global view that belongs to the caller. An open view returns its contents; a closed view can return its final result.",
+          "section": "Views",
           "statuses": {
             "200": {
               "description": "The view ID and open state, with the current view or a final result when available."
@@ -395,7 +395,7 @@
           }
         }
       },
-      "path": "/v1/apps/:view-id/state"
+      "path": "/v1/views/live/:view-id/state"
     },
     {
       "audience": "sdk",
@@ -408,9 +408,9 @@
           "tag": "mutation",
           "response_schema": "sdk_view_reply_answer",
           "request_schema": "sdk_view_reply",
-          "summary": "Reply in a global app thread",
-          "description": "Post a reply in a thread on an open global app. A reply with a diff anchor can start a thread instead. A reply that names a submission can move it to `answered`. The update publishes `view.patch`.",
-          "section": "Apps",
+          "summary": "Reply in a global view thread",
+          "description": "Post a reply in a thread on an open global view. A reply with a diff anchor can start a thread instead. A reply that names a submission can move it to `answered`. The update publishes `view.patch`.",
+          "section": "Views",
           "statuses": {
             "200": {
               "description": "The thread ID, message ID, update sequence number, and submission state when applicable."
@@ -418,7 +418,7 @@
           }
         }
       },
-      "path": "/v1/apps/:view-id/reply"
+      "path": "/v1/views/live/:view-id/reply"
     },
     {
       "audience": "sdk",
@@ -431,9 +431,9 @@
           "tag": "mutation",
           "response_schema": "sdk_view_submission_answer",
           "request_schema": "sdk_view_submission",
-          "summary": "Update a global app submission",
-          "description": "Set the status of a submission on an open global app and give it an optional note. A status change updates the view and publishes `view.patch`.",
-          "section": "Apps",
+          "summary": "Update a global view submission",
+          "description": "Set the status of a submission on an open global view and give it an optional note. A status change updates the view and publishes `view.patch`.",
+          "section": "Views",
           "statuses": {
             "200": {
               "description": "The submission update and the view ID and open state."
@@ -441,7 +441,7 @@
           }
         }
       },
-      "path": "/v1/apps/:view-id/submission"
+      "path": "/v1/views/live/:view-id/submission"
     },
     {
       "audience": "sdk",
@@ -453,9 +453,9 @@
           "sdk_owner": true,
           "tag": "mutation",
           "response_schema": "sdk_view_archived",
-          "summary": "Archive a global app",
-          "description": "Archive a global app and close it if it is open. Closing it publishes `view.close`; the archive moves the view out of the default list and prevents further operator actions.",
-          "section": "Apps",
+          "summary": "Archive a global view",
+          "description": "Archive a global view and close it if it is open. Closing it publishes `view.close`; the archive moves the view out of the default list and prevents further operator actions.",
+          "section": "Views",
           "statuses": {
             "200": {
               "description": "The view ID with closed and archived status."
@@ -463,7 +463,7 @@
           }
         }
       },
-      "path": "/v1/apps/:view-id/archive"
+      "path": "/v1/views/live/:view-id/archive"
     },
     {
       "audience": "sdk",
@@ -524,12 +524,12 @@
           },
           "tag": "observation",
           "response_schema": "sdk_view_events",
-          "summary": "Read global app events",
-          "description": "Read events for a global app that belongs to the caller. Send `Accept: text/event-stream` for a stream of `view.event` frames that ends when the view closes; otherwise the call returns a JSON result with a cursor. Reading a submission event can mark the submission as delivered.",
-          "section": "Apps"
+          "summary": "Read global view events",
+          "description": "Read events for a global view that belongs to the caller. Send `Accept: text/event-stream` for a stream of `view.event` frames that ends when the view closes; otherwise the call returns a JSON result with a cursor. Reading a submission event can mark the submission as delivered.",
+          "section": "Views"
         }
       },
-      "path": "/v1/apps/:view-id/events"
+      "path": "/v1/views/live/:view-id/events"
     },
     {
       "audience": "sdk",
@@ -542,9 +542,9 @@
           "tag": "observation",
           "response_schema": "sdk_view_watch_reply",
           "request_schema": "sdk_view_watch",
-          "summary": "Watch a global app for changes",
-          "description": "Check whether a global app has changed, has new events, or has closed. If it is not ready, register a watch. The watch lease expires after two minutes without a result request.",
-          "section": "Apps",
+          "summary": "Watch a global view for changes",
+          "description": "Check whether a global view has changed, has new events, or has closed. If it is not ready, register a watch. The watch lease expires after two minutes without a result request.",
+          "section": "Views",
           "statuses": {
             "200": {
               "description": "A watch ID, or the readiness and any final result if the view is already ready."
@@ -552,7 +552,7 @@
           }
         }
       },
-      "path": "/v1/apps/:view-id/watch"
+      "path": "/v1/views/live/:view-id/watch"
     },
     {
       "audience": "sdk",
@@ -576,9 +576,9 @@
           ],
           "tag": "observation",
           "response_schema": "sdk_view_watch_reply",
-          "summary": "Read a global app watch result",
-          "description": "Read the readiness of a watch on a global app. The call can wait up to 30 seconds; it returns an empty object if the watch stays pending. A readiness result consumes the watch.",
-          "section": "Apps",
+          "summary": "Read a global view watch result",
+          "description": "Read the readiness of a watch on a global view. The call can wait up to 30 seconds; it returns an empty object if the watch stays pending. A readiness result consumes the watch.",
+          "section": "Views",
           "statuses": {
             "200": {
               "description": "The readiness and any final result, or an empty object while the watch is pending."
@@ -592,9 +592,9 @@
           "sdk_owner": true,
           "tag": "observation",
           "response_schema": "sdk_view_watch_reply",
-          "summary": "Cancel a global app watch",
-          "description": "Cancel a watch on a global app without closing the view. A missing watch gives a `closed` readiness result.",
-          "section": "Apps",
+          "summary": "Cancel a global view watch",
+          "description": "Cancel a watch on a global view without closing the view. A missing watch gives a `closed` readiness result.",
+          "section": "Views",
           "statuses": {
             "200": {
               "description": "The `cancelled` readiness, or `closed` if the watch does not exist for this view."
@@ -602,7 +602,7 @@
           }
         }
       },
-      "path": "/v1/apps/:view-id/watch/:watch-id"
+      "path": "/v1/views/live/:view-id/watch/:watch-id"
     },
     {
       "audience": "sdk",
@@ -615,9 +615,9 @@
           "tag": "mutation",
           "request_schema": "sdk_view_validation",
           "response_schema": "sdk_view_validated",
-          "summary": "Answer a global app validation request",
-          "description": "Send the owner’s validation result to a waiting submission on a global app. The reply can give an error message for each input in the request, up to 500 characters per message. A late or repeated reply does not change the result.",
-          "section": "Apps",
+          "summary": "Answer a global view validation request",
+          "description": "Send the owner’s validation result to a waiting submission on a global view. The reply can give an error message for each input in the request, up to 500 characters per message. A late or repeated reply does not change the result.",
+          "section": "Views",
           "statuses": {
             "200": {
               "description": "The view status and whether a waiting submission accepted the validation result."
@@ -625,7 +625,7 @@
           }
         }
       },
-      "path": "/v1/apps/:view-id/validated"
+      "path": "/v1/views/live/:view-id/validated"
     },
     {
       "audience": "sdk",
@@ -1318,7 +1318,7 @@
           },
           "tag": "observation",
           "summary": "List state keys",
-          "description": "Returns every state key of the owner, sorted by key, with its value. An extension reads and writes its own store; a named SDK client reads the store of `sdk:<name>`. A call that names another owner is refused with 403.",
+          "description": "Returns every state key of the owner, sorted by key, with its value. A plugin reads and writes its own store; a named SDK client reads the store of `sdk:<name>`. A call that names another owner is refused with 403.",
           "section": "State"
         }
       },
@@ -1685,9 +1685,9 @@
             }
           ],
           "tag": "mutation",
-          "summary": "Register client extensions",
-          "description": "Install a live client’s extension declarations in the session. The call waits up to five seconds for the session lock and returns 409 if it cannot acquire the lock. A live client lease is required.",
-          "section": "Extensions",
+          "summary": "Register client plugins",
+          "description": "Install a live client’s plugin declarations in the session. The call waits up to five seconds for the session lock and returns 409 if it cannot acquire the lock. A live client lease is required.",
+          "section": "Plugins",
           "statuses": {
             "200": {
               "description": "An empty object after registration."
@@ -1710,9 +1710,9 @@
             }
           ],
           "tag": "mutation",
-          "summary": "Detach client extensions",
-          "description": "Remove the extension declarations that the live client owns in this session. Repeating the call after removal has no effect. A different client cannot remove the declarations.",
-          "section": "Extensions",
+          "summary": "Detach client plugins",
+          "description": "Remove the plugin declarations that the live client owns in this session. Repeating the call after removal has no effect. A different client cannot remove the declarations.",
+          "section": "Plugins",
           "statuses": {
             "200": {
               "description": "An empty object after detachment."
@@ -1720,7 +1720,7 @@
           }
         }
       },
-      "path": "/v1/sessions/:sid/client-extensions"
+      "path": "/v1/sessions/:sid/client-plugins"
     },
     {
       "audience": "sdk",
@@ -1737,13 +1737,13 @@
               "schema": {
                 "type": "string"
               },
-              "description": "The ID of the live client lease that owns the client extension."
+              "description": "The ID of the live client lease that owns the client plugin."
             }
           ],
           "tag": "observation",
           "summary": "List pending client calls",
-          "description": "List the pending calls for the client that owns the session’s client extensions. Reading the list does not consume any calls.",
-          "section": "Extensions",
+          "description": "List the pending calls for the client that owns the session’s client plugins. Reading the list does not consume any calls.",
+          "section": "Plugins",
           "statuses": {
             "200": {
               "description": "The pending calls."
@@ -1790,13 +1790,13 @@
               "schema": {
                 "type": "string"
               },
-              "description": "The ID of the live client lease that owns the client extension."
+              "description": "The ID of the live client lease that owns the client plugin."
             }
           ],
           "tag": "mutation",
           "summary": "Complete a client call",
           "description": "Deliver the result to the waiting session. An identical retry is safe; a different result returns 409. A call that is gone returns 410. The result can be at most 1 MiB.",
-          "section": "Extensions"
+          "section": "Plugins"
         }
       },
       "path": "/v1/sessions/:sid/client-calls/:call_id/result"
@@ -1817,13 +1817,13 @@
               "schema": {
                 "type": "string"
               },
-              "description": "The ID of the live client lease that owns the client extension."
+              "description": "The ID of the live client lease that owns the client plugin."
             }
           ],
           "tag": "mutation",
           "summary": "Update client call activity",
           "description": "Set the Activity presentation for a pending client call. A call that has finished or is gone returns 410.",
-          "section": "Extensions",
+          "section": "Plugins",
           "statuses": {
             "200": {
               "description": "The gateway accepted the Activity presentation. The body is an empty object."
@@ -1901,7 +1901,7 @@
           "tag": "observation",
           "protocol_exempt": true,
           "summary": "Check that the gateway runs",
-          "description": "Read the gateway status and protocol handshake. The probe can succeed before extensions finish loading. This route does not require the gateway token. When the gateway asks for a token, a request without it gets only the fields of `public_health`: the process, the address, the database and the counters stay private.",
+          "description": "Read the gateway status and protocol handshake. The probe can succeed before plugins finish loading. This route does not require the gateway token. When the gateway asks for a token, a request without it gets only the fields of `public_health`: the process, the address, the database and the counters stay private.",
           "section": "Health",
           "statuses": {
             "200": {
@@ -2030,11 +2030,11 @@
           "response_schema": "gateway_status",
           "tag": "observation",
           "summary": "Read the gateway status",
-          "description": "Returns the runtime status of this gateway: instance id, pid, host, port, protocol, running turns, client leases, speech models and the state of every extension at startup. Clients that decide whether this daemon is idle send this call.",
+          "description": "Returns the runtime status of this gateway: instance id, pid, host, port, protocol, running turns, client leases, speech models and the state of every plugin at startup. Clients that decide whether this daemon is idle send this call.",
           "section": "Administration",
           "statuses": {
             "200": {
-              "description": "The status of the gateway process and its extensions."
+              "description": "The status of the gateway process and its plugins."
             }
           }
         }
@@ -2114,12 +2114,12 @@
           ],
           "tag": "observation",
           "extension": "background",
-          "summary": "List global apps",
-          "description": "List global apps in order of creation, oldest first. Closed apps stay in the list. The response is empty when global apps are disabled.",
-          "section": "Apps",
+          "summary": "List global views",
+          "description": "List global views in order of creation, oldest first. Closed views stay in the list. The response is empty when global views are disabled.",
+          "section": "Views",
           "statuses": {
             "200": {
-              "description": "The list of global apps or app summaries."
+              "description": "The list of global views or view summaries."
             },
             "400": {
               "schema": "error_response",
@@ -2157,12 +2157,12 @@
             }
           },
           "tag": "mutation",
-          "summary": "Open or operate a global app",
-          "description": "Open a global app or run an app operation in the caller’s global app scope. A direct view request opens an attachment app and returns 201; a request with an `envelope` returns 200 with the result of that operation. Opening a view publishes `view.open`.",
-          "section": "Apps"
+          "summary": "Open or operate a global view",
+          "description": "Open a global view or run a view operation in the caller’s global view scope. A direct view request opens an attachment view and returns 201; a request with an `envelope` returns 200 with the result of that operation. Opening a view publishes `view.open`.",
+          "section": "Views"
         }
       },
-      "path": "/v1/apps"
+      "path": "/v1/views/live"
     },
     {
       "audience": "sdk",
@@ -2174,7 +2174,7 @@
           "tag": "observation",
           "summary": "List installed panel plugins",
           "description": "List installed panel plugins for the gateway owner.",
-          "section": "Apps",
+          "section": "Plugins",
           "statuses": {
             "200": {
               "description": "List installed panel plugins."
@@ -2194,7 +2194,7 @@
           "tag": "observation",
           "summary": "Read an installed panel package",
           "description": "Read an installed panel package for the gateway owner.",
-          "section": "Apps",
+          "section": "Plugins",
           "statuses": {
             "200": {
               "description": "Read an installed panel package."
@@ -2218,7 +2218,7 @@
           "tag": "mutation",
           "summary": "Manage a panel plugin",
           "description": "Install a plugin package or operate an installed plugin on this gateway. Uninstall retains its data.",
-          "section": "Apps",
+          "section": "Plugins",
           "statuses": {
             "200": {"description": "Installation status and the current state when installed."},
             "403": {"schema": "error_response", "description": "Only the owner can use gateway apps."},
@@ -2247,9 +2247,9 @@
           ],
           "tag": "observation",
           "extension": "background",
-          "summary": "Read a global app",
-          "description": "Read the full global app view, including its closed state. If retained patches cover the requested `since` sequence number, the response returns those patches instead. The call returns 404 if the global app is not available.",
-          "section": "Apps",
+          "summary": "Read a global view",
+          "description": "Read the full global view, including its closed state. If retained patches cover the requested `since` sequence number, the response returns those patches instead. The call returns 404 if the global view is not available.",
+          "section": "Views",
           "statuses": {
             "200": {
               "description": "The full app view or the retained patches after the requested sequence."
@@ -2281,9 +2281,9 @@
             }
           },
           "tag": "mutation",
-          "summary": "Update a global app",
-          "description": "Apply patch operations or replace the nodes in a global app. An accepted change publishes `view.patch` and gives the new sequence number. If the view is closed, the call returns its final state without changing the nodes.",
-          "section": "Apps"
+          "summary": "Update a global view",
+          "description": "Apply patch operations or replace the nodes in a global view. An accepted change publishes `view.patch` and gives the new sequence number. If the view is closed, the call returns its final state without changing the nodes.",
+          "section": "Views"
         },
         "delete": {
           "request": "none",
@@ -2309,12 +2309,12 @@
             }
           },
           "tag": "mutation",
-          "summary": "Close a global app",
-          "description": "Close a global app without a custom result. Closing an open view publishes `view.close`. If the view is already closed, the call returns its final state without closing it again.",
-          "section": "Apps"
+          "summary": "Close a global view",
+          "description": "Close a global view without a custom result. Closing an open view publishes `view.close`. If the view is already closed, the call returns its final state without closing it again.",
+          "section": "Views"
         }
       },
-      "path": "/v1/apps/:view-id"
+      "path": "/v1/views/live/:view-id"
     },
     {
       "audience": "sdk",
@@ -2326,9 +2326,9 @@
           "request_schema": "view.json#/$defs/operator_action",
           "tag": "mutation",
           "extension": "callback",
-          "summary": "Apply an operator action to a global app",
-          "description": "Apply an operator action to a global app. The engine returns an acceptance result or a reason for refusal. The call returns 404 if the app is not available and 400 for an invalid action request.",
-          "section": "Apps",
+          "summary": "Apply an operator action to a global view",
+          "description": "Apply an operator action to a global view. The engine returns an acceptance result or a reason for refusal. The call returns 404 if the view is not available and 400 for an invalid action request.",
+          "section": "Views",
           "statuses": {
             "200": {
               "description": "The acceptance result, with a reason if the engine refuses the action."
@@ -2336,7 +2336,7 @@
           }
         }
       },
-      "path": "/v1/apps/:view-id/actions"
+      "path": "/v1/views/live/:view-id/actions"
     },
     {
       "audience": "sdk",
@@ -2395,7 +2395,7 @@
           "section": "Gateway",
           "statuses": {
             "200": {
-              "description": "The new lease id, the status and the extension state."
+              "description": "The new lease id, the status and the plugin state."
             },
             "400": {
               "schema": "error_response",
@@ -3726,7 +3726,7 @@
           "response_schema": "router_fleet",
           "tag": "mutation",
           "summary": "Remove a provider",
-          "description": "Removes one provider and its stored credential, then returns the fleet with `is_removed`. Removing a provider that does not exist succeeds and reports `is_removed` true. A provider that an extension manages is refused with 409 and is left unchanged.",
+          "description": "Removes one provider and its stored credential, then returns the fleet with `is_removed`. Removing a provider that does not exist succeeds and reports `is_removed` true. A provider that a plugin manages is refused with 409 and is left unchanged.",
           "section": "Providers",
           "statuses": {
             "200": {
@@ -3734,7 +3734,7 @@
             },
             "409": {
               "schema": "error_response",
-              "description": "An extension manages this provider."
+              "description": "A plugin manages this provider."
             }
           }
         }
@@ -4653,7 +4653,7 @@
           "extension": "callback",
           "tag": "mutation",
           "summary": "Delete a session",
-          "description": "Delete the session and detach its client extensions. A deleted session emits `session.deleted`. Deleting an unknown session has no effect.",
+          "description": "Delete the session and detach its client plugins. A deleted session emits `session.deleted`. Deleting an unknown session has no effect.",
           "section": "Sessions",
           "statuses": {
             "204": {
@@ -4947,7 +4947,7 @@
                 "$ref": "#/$defs/session_role",
                 "default": "leader"
               },
-              "description": "The role whose extension prompts to render. `subagent` is the prompt of a child that starts without a handoff."
+              "description": "The role whose plugin prompts to render. `subagent` is the prompt of a child that starts without a handoff."
             },
             {
               "name": "interactive",
@@ -5004,7 +5004,7 @@
           "request_schema": "prompt_audit_decision_request",
           "tag": "mutation",
           "summary": "Record a prompt decision",
-          "description": "Record a decision about one part of one variant: keep, rewrite, move or question. The gateway sets `by` to `agent` when a runtime or extension bound to a session makes the call, and to `human` otherwise. An unknown verdict, variant or key answers 400.",
+          "description": "Record a decision about one part of one variant: keep, rewrite, move or question. The gateway sets `by` to `agent` when a runtime or plugin bound to a session makes the call, and to `human` otherwise. An unknown verdict, variant or key answers 400.",
           "section": "Sessions",
           "statuses": {
             "200": {
@@ -6378,9 +6378,9 @@
           "request_schema": "keybinding_run",
           "response_schema": "keybinding_run_result",
           "tag": "mutation",
-          "summary": "Run an extension key binding",
-          "description": "Run the selected TUI key binding in the session’s extension context without adding a turn. A function failure returns an `error` result in the body. The call returns 404 if no run binding matches.",
-          "section": "Extensions",
+          "summary": "Run a plugin key binding",
+          "description": "Run the selected TUI key binding in the session’s plugin context without adding a turn. A function failure returns an `error` result in the body. The call returns 404 if no run binding matches.",
+          "section": "Plugins",
           "statuses": {
             "200": {
               "description": "The binding function’s result or an error result."
@@ -6392,19 +6392,19 @@
     },
     {
       "audience": "sdk",
-      "path": "/v1/sessions/:sid/app-launchers",
+      "path": "/v1/sessions/:sid/views/launchers",
       "operations": {
         "get": {
           "request": "none",
           "response": "json",
           "response_schema": "session_app_launchers",
           "tag": "observation",
-          "summary": "List session app launchers",
-          "description": "List eligible extension apps, including ones that have never been opened.",
+          "summary": "List session view launchers",
+          "description": "List eligible plugin views, including ones that have never been opened.",
           "section": "Views",
           "statuses": {
             "200": {
-              "description": "The session app launchers."
+              "description": "The session view launchers."
             }
           }
         },
@@ -6414,8 +6414,8 @@
           "request_schema": "session_app_launch",
           "response_schema": "session_app_launched",
           "tag": "mutation",
-          "summary": "Open a declared session app",
-          "description": "Open an eligible session app or return its existing open view ID.",
+          "summary": "Open a declared session view",
+          "description": "Open an eligible session view or return its existing open view ID.",
           "section": "Views",
           "statuses": {
             "200": {
@@ -6845,7 +6845,7 @@
           "response_schema": "turn",
           "tag": "observation",
           "summary": "Read a session turn",
-          "description": "Read a live or stored turn. Optionally wait for it to settle. Its steps are a separate read. An unknown turn returns 404. The lease owner can still use `owner_wait_ms` to service client extensions.",
+          "description": "Read a live or stored turn. Optionally wait for it to settle. Its steps are a separate read. An unknown turn returns 404. The lease owner can still use `owner_wait_ms` to service client plugins.",
           "section": "Turns",
           "parameters": [
             {
@@ -6854,7 +6854,7 @@
               "schema": {
                 "$ref": "#/$defs/owner_turn_wait_ms"
               },
-              "description": "Wait at most this long. The request must carry the live client lease that owns the session extensions. Omit for an ordinary read."
+              "description": "Wait at most this long. The request must carry the live client lease that owns the session plugins. Omit for an ordinary read."
             },
             {
               "name": "wait_ms",
@@ -6883,7 +6883,7 @@
             },
             "403": {
               "schema": "error_response",
-              "description": "The request does not carry the live client lease that owns the session extensions."
+              "description": "The request does not carry the live client lease that owns the session plugins."
             },
             "404": {
               "schema": "error_response",
@@ -7395,9 +7395,9 @@
           "response_schema": "app_door_answer",
           "request_schema": "app_door_request",
           "tag": "mutation",
-          "summary": "Run a session app operation",
+          "summary": "Run a session view operation",
           "description": "Open or operate an app for the owner named in the request, within this session. An open operation publishes `view.open`. The answer depends on the operation in the envelope.",
-          "section": "Apps",
+          "section": "Views",
           "statuses": {
             "200": {
               "description": "The result of the operation in the app envelope."
@@ -7405,7 +7405,7 @@
           }
         }
       },
-      "path": "/v1/sessions/:sid/apps"
+      "path": "/v1/sessions/:sid/views/launch"
     },
     {
       "audience": "sdk",
@@ -7981,12 +7981,12 @@
           "request_schema": "settings_target",
           "response_schema": "extension_reload",
           "tag": "mutation",
-          "summary": "Reload extensions",
-          "description": "Loads the extension files of the target in the body again and returns what loaded, what failed and where each one ran. The call runs extension code, while reading the settings catalog never does. A global target reloads the global extensions alone and answers with a `reload_id` that every client receives in its `extensions.reloaded` event.",
-          "section": "Extensions",
+          "summary": "Reload plugins",
+          "description": "Loads the plugin files of the target in the body again and returns what loaded, what failed and where each one ran. The call runs plugin code, while reading the settings catalog never does. A global target reloads the global plugins alone and answers with a `reload_id` that every client receives in its `extensions.reloaded` event.",
+          "section": "Plugins",
           "statuses": {
             "200": {
-              "description": "The loaded and failed extensions of each scope, with the reload id."
+              "description": "The loaded and failed plugins of each scope, with the reload id."
             },
             "400": {
               "schema": "error_response",
@@ -7995,7 +7995,7 @@
           }
         }
       },
-      "path": "/v1/extensions/reload"
+      "path": "/v1/plugins/reload"
     },
     {
       "audience": "sdk",
@@ -8987,7 +8987,7 @@
           "request_schema": "automations_patch",
           "tag": "mutation",
           "summary": "Edit an automation",
-          "description": "Replaces the top-level fields the body names and validates the result as a whole. Answers 400 when the body is empty or does not match the schema, 400 when the automation belongs to an extension and the body changes more than `enabled`, and 404 for an id no automation uses.",
+          "description": "Replaces the top-level fields the body names and validates the result as a whole. Answers 400 when the body is empty or does not match the schema, 400 when the automation belongs to a plugin and the body changes more than `enabled`, and 404 for an id no automation uses.",
           "section": "Automations",
           "statuses": {
             "200": {
@@ -9351,15 +9351,11 @@
     },
     {
       "name": "Views",
-      "description": "Live views and input requests of a session."
+      "description": "Live views in a session or across the gateway. Input requests belong to a session."
     },
     {
-      "name": "Apps",
-      "description": "Global apps that an SDK program opens."
-    },
-    {
-      "name": "Extensions",
-      "description": "Client extensions, client calls, slash commands, key bindings and extension reload."
+      "name": "Plugins",
+      "description": "Installed plugins, actions, client calls, key bindings and reloads."
     },
     {
       "name": "Models",
@@ -9407,7 +9403,7 @@
     },
     {
       "name": "State",
-      "description": "Key-value state that an extension owns."
+      "description": "Key-value state that a plugin owns."
     },
     {
       "name": "Secrets",
@@ -10194,11 +10190,11 @@
           "$ref": "common.json#/$defs/non_blank_string"
         },
         "scope": {
-          "description": "The route decides it: a view of a session, or a global app.",
+          "description": "The route decides it: a view of a session, or a global view.",
           "$ref": "view.json#/$defs/app_scope"
         },
         "is_persistent": {
-          "description": "Whether a global app comes back after a gateway restart. Absent means true.",
+          "description": "Whether a global view comes back after a gateway restart. Absent means true.",
           "type": "boolean"
         },
         "agent_note": {
@@ -10680,7 +10676,7 @@
             "type": "string",
             "minLength": 1
           },
-          "description": "Absolute paths inside session scratch or the extension's declared writable grants. Only a jailed extension call can set these paths."
+          "description": "Absolute paths inside session scratch or the plugin's declared writable grants. Only a jailed plugin call can set these paths."
         },
         "timeout": {
           "description": "Stop the process after this many seconds. Null sets no deadline.",
@@ -11070,7 +11066,7 @@
       "type": "object",
       "properties": {
         "value": {
-          "description": "The extension chooses the keys and the values of its state.",
+          "description": "The author chooses the keys and the values of its state.",
           "type": "object",
           "additionalProperties": true
         }
@@ -11248,7 +11244,7 @@
         "grants": {"type": "array", "items": {"type": "string", "minLength": 1, "maxLength": 48}, "maxItems": 64, "description": "Full replacement of approved network actions for the permissions operation."},
         "sid": {"type": "string", "minLength": 1, "maxLength": 128},
         "revision": {"type": "integer", "minimum": 0},
-        "action": {"description": "The extension defines the fields of its action.", "type": "object"}
+        "action": {"description": "The author defines the fields of its action.", "type": "object"}
       }
     },
     "plugin_snapshot": {
@@ -11257,8 +11253,8 @@
       "required": ["installed", "state"],
       "properties": {
         "installed": {"type": "boolean"},
-        "result": {"description": "The extension defines its tool reply. It can be any JSON."},
-        "state": {"description": "The extension defines its state. It can be any JSON."}
+        "result": {"description": "The author defines its tool reply. It can be any JSON."},
+        "state": {"description": "The author defines its state. It can be any JSON."}
       }
     },
     "plugin_invocation": {
@@ -11268,8 +11264,8 @@
       "properties": {
         "id": {"type": "string"},
         "sid": {"type": "string", "minLength": 1, "maxLength": 128},
-        "state": {"description": "The extension defines its state. It can be any JSON."},
-        "request": {"description": "The extension defines the fields of its request.", "type": "object"}
+        "state": {"description": "The author defines its state. It can be any JSON."},
+        "request": {"description": "The author defines the fields of its request.", "type": "object"}
       }
     },
     "plugin_worker_reply": {
@@ -11278,14 +11274,14 @@
       "required": ["kind"],
       "properties": {
         "kind": {"enum": ["dispatch", "reply"]},
-        "action": {"description": "The extension defines the fields of its action.", "type": "object"},
-        "result": {"description": "The extension defines its tool reply. It can be any JSON."}
+        "action": {"description": "The author defines the fields of its action.", "type": "object"},
+        "result": {"description": "The author defines its tool reply. It can be any JSON."}
       }
     },
     "sdk_value": {
       "type": "object",
       "properties": {
-        "value": {"description": "The extension keeps this value. It can be any JSON."}
+        "value": {"description": "The author chooses this value. It can be any JSON."}
       },
       "required": [
         "value"
@@ -11296,7 +11292,7 @@
       "type": "object",
       "properties": {
         "values": {
-          "description": "The extension chooses the keys and the values of its state.",
+          "description": "The author chooses the keys and the values of its state.",
           "type": "object"
         }
       },
@@ -11312,7 +11308,7 @@
           "type": "string",
           "minLength": 1
         },
-        "default": {"description": "The extension chooses the answer for a key without a value."}
+        "default": {"description": "The author chooses the answer for a key without a value."}
       },
       "required": [
         "key"
@@ -11368,7 +11364,7 @@
         "topic": {
           "$ref": "#/$defs/bus_topic"
         },
-        "data": {"description": "The extension chooses the data of the signal."},
+        "data": {"description": "The author chooses the data of the signal."},
         "scope": {
           "$ref": "#/$defs/bus_scope"
         },
@@ -12339,10 +12335,10 @@
         "on_event": {
           "type": "string",
           "minLength": 1,
-          "description": "The callback of an extension that gets the events of the view."
+          "description": "The callback of a plugin that gets the events of the view."
         },
         "hooks": {
-          "description": "The callbacks of an extension that Vis calls without an event.",
+          "description": "The callbacks of a plugin that Vis calls without an event.",
           "type": "object",
           "properties": {
             "reload": {
@@ -14712,7 +14708,7 @@
     },
     "keybinding": {
       "type": "object",
-      "description": "One TUI key binding that an extension declares: the key after C-x runs a slash command, a built-in TUI verb or an extension function.",
+      "description": "One TUI key binding that a plugin declares: the key after C-x runs a slash command, a built-in TUI verb or a plugin function.",
       "properties": {
         "key": {
           "type": "string",
@@ -14735,7 +14731,7 @@
         "run": {
           "type": "boolean",
           "const": true,
-          "description": "The key runs a function of the extension in the gateway. Run it with POST /v1/sessions/:sid/keybindings/run."
+          "description": "The key runs a function of the plugin in the gateway. Run it with POST /v1/sessions/:sid/keybindings/run."
         },
         "label": {
           "type": "string",
@@ -14747,12 +14743,12 @@
           "type": "string",
           "minLength": 1,
           "maxLength": 24,
-          "description": "The hydra heading. A command or run binding uses Extensions when it gives none."
+          "description": "The hydra heading. A command or run binding uses Plugins when it gives none."
         },
         "extension": {
           "type": "string",
           "minLength": 1,
-          "description": "The name of the extension that declares the binding."
+          "description": "The name of the plugin that declares the binding."
         }
       },
       "required": [
@@ -14823,7 +14819,7 @@
     },
     "keybinding_run": {
       "type": "object",
-      "description": "The run binding that the person pressed: its extension, its declared group and its key.",
+      "description": "The run binding that the person pressed: its plugin, its declared group and its key.",
       "properties": {
         "extension": {
           "type": "string",
@@ -14869,7 +14865,7 @@
     },
     "notification_event": {
       "type": "object",
-      "description": "A short notice that clients show as a toast. Extensions send it with vis.notify. A global notice goes live to every open session. A session notice waits in the gateway until a client opens its session, and then goes to that client once. A client keeps one toast for each notice_id: a later notice with the same id replaces it. The gateway never replays it.",
+      "description": "A short notice that clients show as a toast. Plugins send it with vis.notify. A global notice goes live to every open session. A session notice waits in the gateway until a client opens its session, and then goes to that client once. A client keeps one toast for each notice_id: a later notice with the same id replaces it. The gateway never replays it.",
       "properties": {
         "schema": {
           "type": "integer",
@@ -14906,7 +14902,7 @@
     },
     "keybinding_list": {
       "type": "object",
-      "description": "The TUI key bindings of the extensions of one session, in extension order, then declaration order.",
+      "description": "The TUI key bindings of the plugins of one session, in plugin order, then declaration order.",
       "properties": {
         "keybindings": {
           "type": "array",
@@ -15019,17 +15015,17 @@
         },
         "extension_scopes": {
           "type": "integer",
-          "description": "Kept extension scopes: one per session or project that loaded extensions.",
+          "description": "Kept plugin scopes: one per session or project that loaded plugins.",
           "minimum": 0
         },
         "extension_workers": {
           "type": "integer",
-          "description": "Live extension workers in the kept scopes. Each lane of a shared process counts as one.",
+          "description": "Live plugin workers in the kept scopes. Each lane of a shared process counts as one.",
           "minimum": 0
         },
         "extension_processes": {
           "type": "integer",
-          "description": "Live extension worker processes in the kept scopes. A shared process counts once.",
+          "description": "Live plugin worker processes in the kept scopes. A shared process counts once.",
           "minimum": 0
         },
         "gateway_client_leases": {
@@ -15329,7 +15325,7 @@
       }
     },
     "manifest_field": {
-      "description": "A known client extension declaration field that failed validation. Unknown field names and values are not included.",
+      "description": "A known client plugin declaration field that failed validation. Unknown field names and values are not included.",
       "enum": [
         "activation",
         "activity",
@@ -16035,7 +16031,7 @@
         },
         "project_extensions": {
           "type": "object",
-          "description": "Project extensions of the context session. Only Machine settings show them.",
+          "description": "Project plugins of the context session. Only Machine settings show them.",
           "required": [
             "target_id",
             "count",
@@ -18912,7 +18908,7 @@
       "properties": {
         "client_extensions": {
           "$ref": "#/$defs/client_extensions",
-          "description": "Register extensions from the live client lease on creation. A bad declaration does not create a session. Send only when the gateway reports session_create_client_extensions: true. Do not send with idempotency_key."
+          "description": "Register plugins from the live client lease on creation. A bad declaration does not create a session. Send only when the gateway reports session_create_client_extensions: true. Do not send with idempotency_key."
         },
         "runtime_id": {
           "$ref": "runtime.json#/$defs/runtime_id",
@@ -18960,7 +18956,7 @@
         },
         "extensions": {
           "$ref": "#/$defs/session_launch_selection",
-          "description": "List optional extensions to keep, or prefix each name with '-' to turn off those extensions. An empty list turns off all optional extensions. Omit this field or send null to use the default."
+          "description": "List optional plugins to keep, or prefix each name with '-' to turn off those plugins. An empty list turns off all optional plugins. Omit this field or send null to use the default."
         },
         "title": {
           "type": "string"
@@ -18973,7 +18969,7 @@
         },
         "is_child": {
           "type": "boolean",
-          "description": "True creates a child of the session bound to the extension. Only an extension with a bound session can set this to true."
+          "description": "True creates a child of the session bound to the plugin. Only a plugin with a bound session can set this to true."
         },
         "project_id": {
           "type": [
@@ -19015,7 +19011,7 @@
       "additionalProperties": false,
       "properties": {
         "usage": {
-          "description": "Null when the session has no turns and no extension children.",
+          "description": "Null when the session has no turns and no plugin children.",
           "anyOf": [
             {
               "$ref": "#/$defs/session_usage_totals"
@@ -19049,7 +19045,7 @@
         },
         "extensions": {
           "type": "object",
-          "description": "Usage of extension children at all depths.",
+          "description": "Usage of plugin children at all depths.",
           "properties": {
             "cost_usd": {
               "type": "number"
@@ -21610,7 +21606,7 @@
         },
         "session_create_client_extensions": {
           "type": "boolean",
-          "description": "True when the gateway can register client extensions in the session creation request."
+          "description": "True when the gateway can register client plugins in the session creation request."
         },
         "session_runtime_selection": {
           "type": "boolean",
@@ -22986,7 +22982,7 @@
         },
         "is_managed": {
           "type": "boolean",
-          "description": "An extension or another machine owns this provider. A client cannot remove it."
+          "description": "A plugin or another machine owns this provider. A client cannot remove it."
         },
         "auth_kind": {
           "anyOf": [
@@ -25305,7 +25301,7 @@
     "context_extensions": {
       "type": "object",
       "additionalProperties": false,
-      "description": "The extensions of the session.",
+      "description": "The plugins of the session.",
       "properties": {
         "active_count": {
           "type": "integer",
@@ -27227,7 +27223,7 @@
     },
     "bus_topic": {
       "type": "string",
-      "description": "The topic of a signal: words of a-z, 0-9, '_' and '-', joined with '.'. Each extension has its own topics. The first word 'vis' is for the signals of Vis: only the gateway publishes them.",
+      "description": "The topic of a signal: words of a-z, 0-9, '_' and '-', joined with '.'. Each plugin has its own topics. The first word 'vis' is for the signals of Vis: only the gateway publishes them.",
       "minLength": 1,
       "maxLength": 200,
       "pattern": "^[a-z0-9][a-z0-9_-]*(\\.[a-z0-9][a-z0-9_-]*)*$"
@@ -27240,7 +27236,7 @@
       "pattern": "^(#|(\\*|[a-z0-9][a-z0-9_-]*)(\\.(\\*|[a-z0-9][a-z0-9_-]*))*(\\.#)?)$"
     },
     "bus_scope": {
-      "description": "The subscribers that get a signal. 'global': each subscriber of the extension, in all sessions and in the global app. 'session': only the subscribers in the session of the publisher.",
+      "description": "The subscribers that get a signal. 'global': each subscriber of the plugin, in all sessions and in the global view. 'session': only the subscribers in the session of the publisher.",
       "$ref": "#/$defs/reach"
     },
     "reach": {
@@ -27278,7 +27274,7 @@
         "topic": {
           "$ref": "#/$defs/bus_topic"
         },
-        "data": {"description": "The extension chooses the data of the signal."},
+        "data": {"description": "The author chooses the data of the signal."},
         "scope": {
           "$ref": "#/$defs/bus_scope"
         },
@@ -27495,7 +27491,7 @@
         {
           "type": "object",
           "additionalProperties": false,
-          "description": "The program that created the session. session_id is the session bound to the extension, absent for a global extension.",
+          "description": "The program that created the session. session_id is the session bound to the plugin, absent for a global plugin.",
           "properties": {
             "kind": {
               "const": "extension"
@@ -28425,7 +28421,7 @@
         "found": {
           "type": "boolean"
         },
-        "value": {"description": "The extension keeps this value. It can be any JSON. Null when the key has none."}
+        "value": {"description": "The author chooses this value. It can be any JSON. Null when the key has none."}
       },
       "required": [
         "found",
@@ -28789,7 +28785,7 @@
         "config",
         "extension"
       ],
-      "description": "Where a secret came from: `user` stored it through this API or pasted it, `detected` was found in text on its way to the model, `config` comes from `environment` in configuration, `extension` was stored by an extension."
+      "description": "Where a secret came from: `user` stored it through this API or pasted it, `detected` was found in text on its way to the model, `config` comes from `environment` in configuration, `extension` was stored by a plugin."
     },
     "secret_info": {
       "type": "object",

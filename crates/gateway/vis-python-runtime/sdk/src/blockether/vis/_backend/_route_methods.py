@@ -226,14 +226,14 @@ class Routes:
         self._client = client
 
     @_sync_route
-    def put_session_client_extensions(
+    def put_session_client_plugins(
         self, session_id: str, *, body: JSONValue, timeout: float | None = None
     ) -> _Exchange[_types.EmptyObject]:
-        """PUT /v1/sessions/:sid/client-extensions — bind client-owned declarations."""
+        """PUT /v1/sessions/:sid/client-plugins — bind client-owned declarations."""
         return (
             yield _request(
                 "PUT",
-                "/v1/sessions/:sid/client-extensions",
+                "/v1/sessions/:sid/client-plugins",
                 path={"sid": session_id},
                 body=body,
                 timeout=timeout,
@@ -241,14 +241,14 @@ class Routes:
         ).json()
 
     @_sync_route
-    def delete_session_client_extensions(
+    def delete_session_client_plugins(
         self, session_id: str, *, timeout: float | None = None
     ) -> _Exchange[_types.EmptyObject]:
-        """DELETE /v1/sessions/:sid/client-extensions — detach owned callbacks."""
+        """DELETE /v1/sessions/:sid/client-plugins — detach owned callbacks."""
         return (
             yield _request(
                 "DELETE",
-                "/v1/sessions/:sid/client-extensions",
+                "/v1/sessions/:sid/client-plugins",
                 path={"sid": session_id},
                 timeout=timeout,
             )
@@ -2294,7 +2294,7 @@ class Routes:
         return response.json()
 
     @_sync_route
-    def post_session_apps(
+    def post_session_view_launch(
         self,
         session_id: str,
         *,
@@ -2302,10 +2302,10 @@ class Routes:
         timeout: float | None = None,
         body: JSONValue = None,
     ) -> _Exchange[_types.AppDoorAnswer]:
-        """POST /v1/sessions/:sid/apps — json response."""
+        """POST /v1/sessions/:sid/views/launch — json response."""
         response = yield _request(
             "POST",
-            "/v1/sessions/:sid/apps",
+            "/v1/sessions/:sid/views/launch",
             path={"sid": session_id},
             query=query,
             timeout=timeout,
@@ -2314,37 +2314,37 @@ class Routes:
         return response.json()
 
     @_sync_route
-    def get_apps(
+    def get_live_views(
         self, *, query: Query = _EMPTY_QUERY, timeout: float | None = None
     ) -> _Exchange[_types.AppList]:
-        """GET /v1/apps — json response."""
+        """GET /v1/views/live — json response."""
         response = yield _request(
-            "GET", "/v1/apps", path={}, query=query, timeout=timeout
+            "GET", "/v1/views/live", path={}, query=query, timeout=timeout
         )
         return response.json()
 
     @_sync_route
-    def post_apps(
+    def post_live_views(
         self,
         *,
         query: Query = _EMPTY_QUERY,
         timeout: float | None = None,
         body: JSONValue = None,
     ) -> _Exchange[_types.AppDoorAnswer | _types.SdkViewResult]:
-        """POST /v1/apps — answer an envelope or open a producer view."""
+        """POST /v1/views/live — answer an envelope or open a producer view."""
         response = yield _request(
-            "POST", "/v1/apps", path={}, query=query, timeout=timeout, body=body
+            "POST", "/v1/views/live", path={}, query=query, timeout=timeout, body=body
         )
         return response.json()
 
     @_sync_route
-    def get_app(
+    def get_live_view(
         self, view_id: str, *, query: Query = _EMPTY_QUERY, timeout: float | None = None
     ) -> _Exchange[_types.AppView]:
-        """GET /v1/apps/:view-id — json response."""
+        """GET /v1/views/live/:view-id — json response."""
         response = yield _request(
             "GET",
-            "/v1/apps/:view-id",
+            "/v1/views/live/:view-id",
             path={"view-id": view_id},
             query=query,
             timeout=timeout,
@@ -2352,7 +2352,7 @@ class Routes:
         return response.json()
 
     @_sync_route
-    def post_app_actions(
+    def post_live_view_actions(
         self,
         view_id: str,
         *,
@@ -2360,10 +2360,10 @@ class Routes:
         timeout: float | None = None,
         body: JSONValue = None,
     ) -> _Exchange[_types.ViewOutcome]:
-        """POST /v1/apps/:view-id/actions — json response."""
+        """POST /v1/views/live/:view-id/actions — json response."""
         response = yield _request(
             "POST",
-            "/v1/apps/:view-id/actions",
+            "/v1/views/live/:view-id/actions",
             path={"view-id": view_id},
             query=query,
             timeout=timeout,
@@ -2695,17 +2695,17 @@ class Routes:
         return response.json()
 
     @_sync_route
-    def post_extensions_reload(
+    def post_plugins_reload(
         self,
         *,
         query: Query = _EMPTY_QUERY,
         timeout: float | None = None,
         body: JSONValue = None,
     ) -> _Exchange[_types.ExtensionReload]:
-        """POST /v1/extensions/reload — json response."""
+        """POST /v1/plugins/reload — json response."""
         response = yield _request(
             "POST",
-            "/v1/extensions/reload",
+            "/v1/plugins/reload",
             path={},
             query=query,
             timeout=timeout,

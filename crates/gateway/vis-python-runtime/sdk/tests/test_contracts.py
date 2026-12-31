@@ -48,7 +48,7 @@ def test_gateway_schema_has_no_duplicate_object_keys():
     )
 
 
-def test_extension_package_v2_uses_the_shared_schema():
+def test_plugin_package_v2_uses_the_shared_schema():
     fixtures = CONTRACT / "fixtures"
     valid = json.loads((fixtures / "extension-v2.json").read_text(encoding="utf-8"))
     invalid = json.loads(
@@ -63,7 +63,7 @@ def test_extension_package_v2_uses_the_shared_schema():
         assert _contracts.problems("extension", None, descriptor), label
 
 
-def test_extension_package_definitions():
+def test_plugin_package_definitions():
     path = CONTRACT / "fixtures/extension-definitions.json"
     value = json.loads(path.read_text(encoding="utf-8"))
     assert _contracts.problems("extension", None, value) == []
@@ -81,7 +81,7 @@ def test_extension_package_definitions():
 def test_python_extension_emits_a_json_declaration():
     from blockether import vis
 
-    ext = vis.Extension("greeter", description="Say hello.", prompt="Use greet.")
+    ext = vis.Plugin("greeter", description="Say hello.", prompt="Use greet.")
 
     @ext.tool
     def greet(name: str) -> str:
@@ -112,7 +112,7 @@ def _open_fixture_app(payload):
 def test_python_contributions_use_the_shared_callback_rows():
     from blockether import vis
 
-    ext = vis.Extension("fixture", description="Describe the extension.")
+    ext = vis.Plugin("fixture", description="Describe the extension.")
 
     def callback(*args):
         """Run the fixture callback."""
@@ -254,11 +254,11 @@ def test_payload_free_validation():
 
 def test_extension_declarations_use_the_canonical_config_contract():
     declaration = {
-        "extensions": {
+        "plugins": {
             "vis-tools": {
                 "source": "https://github.com/example/vis-tools",
                 "subdirectory": "extensions/vis-tools",
-                "version": "0.1.0",
+                "revision": "a" * 40,
             }
         }
     }
@@ -270,7 +270,7 @@ def test_extension_declarations_use_the_canonical_config_contract():
         {"source": "./tools", "version": "1.0.0", "revision": "a" * 40},
     ):
         with pytest.raises(ValueError):
-            _contracts.validate("config", "config", {"extensions": {"vis-tools": spec}})
+            _contracts.validate("config", "config", {"plugins": {"vis-tools": spec}})
 
 
 @pytest.mark.parametrize(

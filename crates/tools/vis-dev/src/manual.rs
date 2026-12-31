@@ -6,9 +6,9 @@
 //! `assets/search.json`, and a `SOURCE` file with the manual source ID.
 //! The gateway serves these files under `/docs`.
 //!
-//! With `--public`, the output is the static part of the public docs site
-//! (`apps/vis-docs`): relative links, linked styles and scripts, the Extension
-//! Center links, `index.html` and `openapi.json`. It has no alias files and no
+//! With `--public`, the output is the static docs site
+//! (`apps/vis-docs`): relative links, linked styles and scripts, `index.html`
+//! and `openapi.json`. It has no alias files and no
 //! `SOURCE` file. `--source-json <file>` writes the page list that `build.mjs` reads.
 
 #![cfg_attr(
@@ -78,18 +78,9 @@ struct SiteInfo {
     #[serde(default)]
     title: String,
     repo: Option<String>,
-    /// The Extension Center link of the public site.
-    extension_center: Option<ExtensionCenter>,
     /// The headings of the quickstart that the navigation shows, with their labels.
     #[serde(default)]
     quickstart_links: BTreeMap<String, String>,
-}
-
-#[derive(Debug, Deserialize, Serialize)]
-struct ExtensionCenter {
-    /// The section that the link ends.
-    section: String,
-    title: String,
 }
 
 /// A section of the navigation, with groups or with pages.
@@ -964,17 +955,6 @@ fn nav_html(site: &Site, active: &str, mode: Mode) -> String {
                 out.push_str("</details>");
             }
         }
-        // The catalog exists only on the public site. Its link ends the
-        // section that `extension-center` names.
-        if mode == Mode::Public
-            && let Some(ExtensionCenter {
-                section: center,
-                title,
-            }) = &site.info.extension_center
-            && section == Some(center)
-        {
-            let _ = write!(out, "<a href=\"/extensions/\">{}</a>", esc(title));
-        }
     }
     if more {
         out.push_str("</details>");
@@ -1010,8 +990,6 @@ struct Chrome {
 const SEARCH_ICON: &str = "<svg width=\"20\" height=\"20\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" \
 stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\" aria-hidden=\"true\">\
 <circle cx=\"11\" cy=\"11\" r=\"8\"/><path d=\"m21 21-4.3-4.3\"/></svg>";
-
-const CENTER_ICON: &str = r#"<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M2 7 12 2l10 5v10l-10 5-10-5ZM2 7l10 5 10-5M12 12v10"/><path class="cut" fill="currentColor" stroke="none" d="m6 5 3-1.5 10 5V14l-3 1.5V10Z"/></svg>"#;
 
 const GITHUB_ICON: &str = "<svg width=\"20\" height=\"20\" viewBox=\"0 0 16 16\" fill=\"currentColor\" aria-hidden=\"true\">\
 <path d=\"M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.013 8.013 0 0 0 16 8c0-4.42-3.58-8-8-8z\"/>\
@@ -1064,15 +1042,6 @@ fn page_html(site: &Site, chrome: &Chrome, page: &Page) -> String {
         asset("logo-dark.png"),
         asset("logo.png")
     );
-    if mode == Mode::Public
-        && let Some(ExtensionCenter { title, .. }) = &site.info.extension_center
-    {
-        let label = esc(title);
-        let _ = write!(
-            out,
-            "<a class=\"center-link\" href=\"/extensions/\" title=\"{label}\" aria-label=\"{label}\">{CENTER_ICON}</a>"
-        );
-    }
     out.push_str("<input type=\"checkbox\" id=\"searchtoggle\" class=\"searchtoggle\" aria-label=\"Toggle search\">");
     out.push_str(
         "<label for=\"searchtoggle\" class=\"search-open\" title=\"Search\" aria-label=\"Search\">",
@@ -1440,12 +1409,9 @@ mod tests {
     }
 
     #[test]
-    fn public_pages_link_assets_and_the_extension_center() {
+    fn public_pages_link_local_assets_and_manual_pages() {
         let site = Site {
-            info: serde_json::from_str(
-                r#"{"extension-center": {"section": "Guides", "title": "Extension Center"}}"#,
-            )
-            .unwrap(),
+            info: SiteInfo::default(),
             pages: vec![page("tasks", "# Tasks\n\nSee [x](tasks.md#a).\n")],
             aliases: BTreeMap::new(),
         };
@@ -1456,18 +1422,13 @@ mod tests {
         };
         let html = page_html(&site, &chrome, &site.pages[0]);
         assert!(html.contains("<link rel=\"stylesheet\" href=\"assets/theme.css\">"));
-        assert!(html.contains("<a class=\"center-link\" href=\"/extensions/\""));
-        assert!(html.contains("<a href=\"tasks.html\" class=\"active\">Tasks</a><a href=\"/extensions/\">Extension Center</a></nav>"));
+        assert!(html.contains("<a href=\"tasks.html\" class=\"active\">Tasks</a></nav>"));
         assert!(html.contains("<a href=\"tasks.html#a\">x</a>"));
         assert!(html.contains("<script src=\"assets/prism.min.js\" defer></script>"));
         assert!(!html.contains("<style>") && !html.contains("<script>"));
         let source: Value =
             serde_json::from_str(&source_json(&site).unwrap()).expect("source JSON");
         let row = &source["pages"][0];
-        assert_eq!(
-            source["site"]["extension-center"]["title"],
-            "Extension Center"
-        );
         assert_eq!(row["slug"], "tasks");
         assert_eq!(row["md"], "# Tasks\n\nSee [x](tasks.md#a).\n");
         assert_eq!(row["intro?"], false);

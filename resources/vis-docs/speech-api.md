@@ -89,7 +89,7 @@ print(transcript.text)
 
 Pass 16-bit PCM WAV. `Transcript` has `text` and `segments`.
 
-## Use speech in an extension
+## Use speech in a plugin
 
 ```python
 from blockether.vis import speech
@@ -101,7 +101,7 @@ class Narrator:
         return str(speech.speak(text, voice="savannah").save(path))
 ```
 
-Use `speech` in scripts and [extensions](extension-api.md). Extensions can add, edit, or remove
+Use `speech` in scripts and [plugins](plugin-api.md). Plugins can add, edit, or remove
 voices only during tool calls. Background work can list voices,
 speak, and transcribe. Speaking, transcribing, preparing models, and editing voices need a bound session.
 

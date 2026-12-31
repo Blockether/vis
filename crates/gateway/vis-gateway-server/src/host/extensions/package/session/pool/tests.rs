@@ -247,8 +247,8 @@ async fn loose(home: &Path, runtime: &Arc<Package>, resources: &Path) -> Snapsho
         directory.join("gamma.py"),
         r#"import os
 import sys
-from blockether.vis import Extension, context
-ext = Extension("gamma", description="Inspect this worker.", prompt="Use proof.")
+from blockether.vis import Plugin, context
+ext = Plugin("gamma", description="Inspect this worker.", prompt="Use proof.")
 
 async def proof() -> list:
     """Inspect this worker."""

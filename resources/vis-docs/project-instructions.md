@@ -76,7 +76,7 @@ End with a verdict: approve or request changes.
 
 `/review error handling` replaces `$ARGUMENTS` with `error handling` and sends the prompt. Without `$ARGUMENTS`, Vis adds your text at the end.
 
-Project templates override `~/.vis/prompts/`. [Extension commands](extension-api.md#slash-commands) override both.
+Project templates override `~/.vis/prompts/`. [Plugin commands](plugin-api.md#slash-commands) override both.
 
 ## Explicit goals: /goal
 

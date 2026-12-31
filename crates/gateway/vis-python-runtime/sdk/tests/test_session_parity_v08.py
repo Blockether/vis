@@ -11,7 +11,7 @@ from blockether.vis import (
     AsyncAgent,
     AsyncClient,
     Client,
-    Extension,
+    Plugin,
     Session,
     _contracts,
     aio,
@@ -152,7 +152,7 @@ def _older_gateway(method, path, body):
 def test_older_gateway_refuses_client_extensions_before_posting_a_session(
     is_async, tmp_path
 ):
-    extension = Extension("application", description="Read the application state.")
+    extension = Plugin("application", description="Read the application state.")
 
     @extension.tool(activity=Activity(label="Read state"))
     def remember():
@@ -163,7 +163,7 @@ def test_older_gateway_refuses_client_extensions_before_posting_a_session(
             with pytest.raises(
                 errors.NotSupported, match="client extensions on session creation"
             ):
-                with Agent(tmp_path, client=client, extensions=[extension]):
+                with Agent(tmp_path, client=client, plugins=[extension]):
                     pytest.fail("The old gateway ignored the manifest")
             with Agent(tmp_path, client=client) as agent:
                 assert agent.session.id == "plain-session"
@@ -173,7 +173,7 @@ def test_older_gateway_refuses_client_extensions_before_posting_a_session(
             with pytest.raises(
                 errors.NotSupported, match="client extensions on session creation"
             ):
-                async with AsyncAgent(tmp_path, client=client, extensions=[extension]):
+                async with AsyncAgent(tmp_path, client=client, plugins=[extension]):
                     pytest.fail("The old gateway ignored the manifest")
             async with AsyncAgent(tmp_path, client=client) as agent:
                 assert (await agent.session).id == "plain-session"
@@ -245,7 +245,7 @@ def _callback_responder(operation):
                     }
                 )
             return 200, {"events": events, "cursor": len(events)}
-        if path == f"{_SESSION_PATH}/one/client-extensions":
+        if path == f"{_SESSION_PATH}/one/client-plugins":
             return 200, {}
         if path == f"{_SESSION_PATH}/one/client-calls":
             calls = [{"id": "call", "name": "remember", "args": [], "kwargs": {}}]
@@ -268,7 +268,7 @@ def _callback_responder(operation):
 def test_session_requests_deliver_agent_callbacks(operation, is_async, tmp_path):
     caller = threading.get_ident()
     calls = []
-    extension = Extension("application", description="Read the application state.")
+    extension = Plugin("application", description="Read the application state.")
 
     @extension.tool(activity=Activity(label="Read state", show_start=False))
     async def remember() -> str:
@@ -278,7 +278,7 @@ def test_session_requests_deliver_agent_callbacks(operation, is_async, tmp_path)
 
     def exercise(client):
         with client:
-            with Agent(tmp_path, client=client, extensions=[extension]) as agent:
+            with Agent(tmp_path, client=client, plugins=[extension]) as agent:
                 stream = agent.session.events(idle_timeout=1)
                 if operation == "events":
                     assert next(stream).type == "turn.completed"
@@ -294,7 +294,7 @@ def test_session_requests_deliver_agent_callbacks(operation, is_async, tmp_path)
     async def aexercise(client):
         async with client:
             async with AsyncAgent(
-                tmp_path, client=client, extensions=[extension]
+                tmp_path, client=client, plugins=[extension]
             ) as agent:
                 session = await agent.session
                 stream = session.events(idle_timeout=1)

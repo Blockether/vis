@@ -42,7 +42,7 @@ if usage:
     print(usage["cache_read_share_percent"], usage["health"]["budget_state"])
 ```
 
-`usage` is `None` until the session has turns or extension children.
+`usage` is `None` until the session has turns or plugin children.
 
 | Fields | Meaning |
 |---|---|

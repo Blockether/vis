@@ -327,7 +327,7 @@ pub(super) fn providers(config: &ProviderConfig, gateway: Option<&dyn Served>) -
                     Level::Error,
                     "providers",
                     format!(
-                        "{role} provider '{pid}' is registered by an extension but has no :provider/detect-fn, so it never enters the picker fleet and cannot be selected"
+                        "{role} provider '{pid}' is registered by a plugin but has no :provider/detect-fn, so it never enters the picker fleet and cannot be selected"
                     ),
                 )
                 .fix(format!(
@@ -358,7 +358,7 @@ pub(super) fn providers(config: &ProviderConfig, gateway: Option<&dyn Served>) -
                         Level::Error,
                         "providers",
                         format!(
-                            "{role} provider '{pid}' is unknown: not in providers:, no preset, no extension registered it"
+                            "{role} provider '{pid}' is unknown: not in providers:, no preset, no plugin registered it"
                         ),
                     )
                     .fix(format!(
@@ -657,7 +657,7 @@ mod tests {
         assert_eq!(rows[1].0, Level::Error);
         assert_eq!(
             rows[1].1,
-            "fallback provider 'nowhere' is unknown: not in providers:, no preset, no extension registered it"
+            "fallback provider 'nowhere' is unknown: not in providers:, no preset, no plugin registered it"
         );
         assert!(rows[1].2.starts_with("Available: ") && rows[1].2.contains("mine, "));
         assert!(rows[1].2.ends_with(". Fix default_provider / fallback_provider in ~/.vis/config.yml — never the committed vis.yml."));

@@ -51,7 +51,7 @@ impl RuntimeWorker for Idle {
         false
     }
     fn request(&self, _op: Frame) -> RuntimeFuture<'_, Value> {
-        Box::pin(async { Err(worker_fault("The extension worker has not started.")) })
+        Box::pin(async { Err(worker_fault("The plugin worker has not started.")) })
     }
 }
 
@@ -199,7 +199,7 @@ impl Installed {
     async fn current(&self) -> Result<Arc<dyn RuntimeWorker>, Fault> {
         let _restart = self.restart.lock().await;
         if self.live.is_closed() {
-            return Err(worker_fault("The extension scope is closed."));
+            return Err(worker_fault("The plugin scope is closed."));
         }
         let prior = self.live.wire();
         if prior.is_active() {
@@ -219,16 +219,13 @@ impl Installed {
             }
             vis_tools::log::line(
                 Some(&self.session),
-                format_args!(
-                    "Could not rebind extension {:?}: {}",
-                    self.name, error.message
-                ),
+                format_args!("Could not rebind plugin {:?}: {}", self.name, error.message),
             );
         })?;
         if is_open {
             Ok(next)
         } else {
-            Err(worker_fault("The extension scope is closed."))
+            Err(worker_fault("The plugin scope is closed."))
         }
     }
 

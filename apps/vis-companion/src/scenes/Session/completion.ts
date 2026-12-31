@@ -21,7 +21,7 @@ const FALLBACK_SLASHES: SlashCommand[] = [
   },
   {
     name: '/reload',
-    doc: 'Reload extensions, skills, prompts, and context files.',
+    doc: 'Reload plugins, skills, prompts, and context files.',
   },
 ];
 

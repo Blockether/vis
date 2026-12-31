@@ -331,7 +331,7 @@ class RouteDispatch:
             path = next(
                 item.split(" ", 1)[1]
                 for item in op.get("related_routes", ())
-                if item.startswith(method + " /v1/apps")
+                if item.startswith(method + " /v1/views/live")
             )
         path_params = {
             key: cast(str, value(source))
@@ -1196,7 +1196,7 @@ class RouteBackend:
             return route
         if args.get("on_reload") is not None:
             raise TypeError(
-                "on_reload is only for an extension that Vis loads with a keyed app declaration"
+                "on_reload is only for a plugin that Vis loads with a keyed app declaration"
             )
         from blockether.vis import _contracts
 
@@ -1232,7 +1232,7 @@ class RouteBackend:
             path=(
                 "/v1/sessions/:sid/views/live"
                 if "sid" in route.path_params
-                else "/v1/apps"
+                else "/v1/views/live"
             ),
             body=body,
         )
@@ -1268,7 +1268,7 @@ class RouteBackend:
         view = args["self"]
         params = {"view-id": view["id"]}
         if view.get("placement") == "global":
-            root = "/v1/apps"
+            root = "/v1/views/live"
         else:
             root = "/v1/sessions/:sid/views/live"
             params["sid"] = cast(str, view["session_id"])
@@ -1303,7 +1303,7 @@ class RouteBackend:
         if _task_reader.get() or route.startswith(
             (
                 "/v1/sessions/:sid/client-calls",
-                "/v1/sessions/:sid/client-extensions",
+                "/v1/sessions/:sid/client-plugins",
             )
         ):
             return ()

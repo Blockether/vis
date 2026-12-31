@@ -3,6 +3,7 @@ import { copyFileSync, existsSync, mkdtempSync, readFileSync, readdirSync, rmSyn
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createHash } from 'node:crypto';
+import Ajv from 'ajv/dist/2020.js';
 import { JSDOM } from 'jsdom';
 import { security } from './headers.js';
 import { createTestHarness } from 'wrangler';
@@ -11,14 +12,22 @@ import { manualRedirects } from './manual-redirects.mjs';
 import { installerPath } from '../vis-companion/scripts/version.mjs';
 
 const htmlFiles = readdirSync('dist').filter((file) => file.endsWith('.html'));
+test('the site schema covers the manual navigation and rejects unknown site settings', () => {
+  const schema = JSON.parse(readFileSync('../../contract/schema/docs-site.json', 'utf8'));
+  const site = JSON.parse(readFileSync('../../resources/vis-docs/site.json', 'utf8'));
+  const validate = new Ajv({ validateFormats: false, strictRequired: false }).compile(schema);
+  expect(validate(site), JSON.stringify(validate.errors)).toBe(true);
+  expect(validate({ ...site, site: { ...site.site, unknown: true } })).toBe(false);
+});
 test('Getting Started links to real steps and keeps advanced guides reachable', () => {
   const home = new JSDOM(readFileSync('dist/index.html', 'utf8'));
   const start = new JSDOM(readFileSync('dist/quickstart.html', 'utf8'));
   try {
     const nav = home.window.document.querySelector('.nav');
     expect([...nav.querySelectorAll(':scope > a')].map((a) => a.textContent)).toEqual([
-      'Overview', 'Installation', 'First session', 'Connect Companion', 'Extensions', 'Extension Center',
+      'Overview', 'Installation', 'First session', 'Connect Companion', 'Plugins',
     ]);
+    expect(nav.querySelector('a[href="plugin-packages.html"]')?.textContent).toBe('Plugins');
     for (const step of nav.querySelectorAll('[data-step]')) {
       const [page, id] = step.getAttribute('href').split('#');
       expect(page).toBe('quickstart.html');
@@ -30,6 +39,30 @@ test('Getting Started links to real steps and keeps advanced guides reachable', 
     home.window.close();
     start.window.close();
   }
+});
+
+test('the plugin guide distinguishes gateway panels and pinned Git sources', () => {
+  const guide = readFileSync('dist/plugin-packages.md', 'utf8');
+  for (const command of [
+    'vis-agent plugin install ./notice.visplugin --trust',
+    'vis-agent plugin update ./notice.visplugin --trust',
+    'vis-agent plugin install https://example.org/notice.visplugin --trust',
+    'vis-agent plugin update https://example.org/notice.visplugin --trust',
+    'vis-agent plugin install https://example.org/plugins/notice --trust',
+    'vis-agent plugin install https://example.org/notice.json --panel --trust',
+    'vis-agent plugin list --panel',
+    'vis-agent plugin remove notice --panel',
+  ]) expect(guide).toContain(command);
+  expect(guide).toMatch(/vis-agent plugin install example\/greeting\s+--revision [0-9a-f]{40} --trust/);
+  expect(guide).toContain('--sha256 DIGEST');
+  expect(guide).not.toContain('--version');
+  expect(guide).not.toContain('version: latest');
+  expect(guide).toContain('\nplugins:\n');
+  expect(guide).toContain('\nplugin_artifact_limits:\n');
+  expect(readFileSync('dist/plugin-api.md', 'utf8')).toContain('`vis.plugins`');
+  const full = readFileSync('dist/llms-full.txt', 'utf8');
+  expect(full).not.toMatch(/vis(?:-agent)? (?:ext|extension) (?:install|list|remove|update|sync|versions)\b/);
+  expect(full).not.toContain('vis.blockether.com/extensions/');
 });
 
 const stage = '../../target/docs-runtime-packages';
@@ -128,16 +161,12 @@ test('the canonical renderer builds documentation, with one exact CSS and no inl
       expect(
         document.querySelector('script[type="module"][src="assets/select-init.js"]'),
       ).not.toBeNull();
-      expect(document.querySelector('.top .center-link').getAttribute('href'), file).toBe(
-        '/extensions/',
-      );
       for (const node of document.querySelectorAll('a[href], link[href], script[src], img[src]')) {
         const url = new URL(
           node.getAttribute('href') || node.getAttribute('src'),
           dom.window.location.href,
         );
-        if (url.origin !== 'https://gateway.example.com' || url.pathname.startsWith('/extensions/'))
-          continue;
+        if (url.origin !== 'https://gateway.example.com') continue;
         expect(
           existsSync('dist' + (url.pathname === '/' ? '/index.html' : url.pathname)),
           file + ': ' + url.pathname,
@@ -210,6 +239,7 @@ test('Documentation diagrams are accessible, self-contained and match their Merm
         const label = dom.window.document.getElementById(image.getAttribute(attribute));
         expect(label?.textContent.length).toBeGreaterThan(20);
       }
+      if (name === 'execution-model') expect(image.textContent.includes('plugin functions')).toBe(true);
       expect(dom.window.document.querySelectorAll('script, foreignObject, image').length).toBe(0);
       expect(svg).toContain(`data:font/woff2;base64,${font}`);
       expect(svg).not.toMatch(/(?:href|src)="https?:/);
@@ -219,50 +249,6 @@ test('Documentation diagrams are accessible, self-contained and match their Merm
   }
 });
 
-test('phone submission sheets fill the dynamic viewport with a safe-area header and scrolling body', () => {
-  const dom = new JSDOM(
-    '<style>' +
-      readFileSync('../../resources/vis-docs/assets/theme.css', 'utf8') +
-      '</style><style>' +
-      readFileSync('web/style.css', 'utf8') +
-      '</style><dialog class="content"></dialog>',
-  );
-  try {
-    const rules = [...dom.window.document.styleSheets[1].cssRules];
-    expect(dom.window.getComputedStyle(dom.window.document.querySelector('dialog')).maxWidth).toBe(
-      'none',
-    );
-    const phone = rules.find((rule) =>
-      rule.conditionText?.includes('(pointer: coarse) and (max-height: 560px)'),
-    );
-    const sheet = [...phone.cssRules].find((rule) => rule.selectorText === 'dialog.content');
-    for (const [name, value] of Object.entries({
-      width: '100%',
-      height: '100dvh',
-      'max-width': 'none',
-      'max-height': 'none',
-      margin: '0px',
-      border: '0px',
-    }))
-      expect(sheet.style.getPropertyValue(name), name).toBe(value);
-    expect(
-      rules.find((rule) => rule.selectorText === 'dialog[open]').style.getPropertyValue('display'),
-    ).toBe('flex');
-    expect(
-      rules
-        .find((rule) => rule.selectorText === '.dialog-body')
-        .style.getPropertyValue('overflow-y'),
-    ).toBe('auto');
-    expect(
-      rules.find((rule) => rule.selectorText === '.dialog-head').style.getPropertyValue('padding'),
-    ).toContain('safe-area-inset-top');
-    expect(
-      rules.find((rule) => rule.selectorText === '.dialog-body').style.getPropertyValue('padding'),
-    ).toContain('safe-area-inset-bottom');
-  } finally {
-    dom.window.close();
-  }
-});
 test('the static upload contains only public output and the same security policy', () => {
   const output = readdirSync('dist', { recursive: true });
   expect(
@@ -273,12 +259,11 @@ test('the static upload contains only public output and the same security policy
     ),
   ).toBe(false);
   const headers = readFileSync('dist/_headers', 'utf8');
+  expect(headers).toContain("script-src 'self';");
+  expect(headers).toContain("connect-src 'self';");
+  expect(headers).toContain("frame-src 'none';");
   for (const [key, value] of Object.entries(security))
     expect(headers).toContain(`${key}: ${value}`);
-  const config = JSON.parse(readFileSync('wrangler.jsonc', 'utf8'));
-  expect(config.assets.run_worker_first).toEqual(['/extensions', '/extensions/*', '/api/*']);
-  expect(config.assets.html_handling).toBe('none');
-  expect(config.d1_databases[0].database_name).toBe('vis-extension-center');
 });
 
 test('desktop badge headings match the mobile font height and top inset', async () => {
@@ -376,7 +361,9 @@ test('Wrangler serves the home page, HTML paths and assets with production routi
     for (const path of [
       '/',
       '/index.html',
-      '/extending.html',
+      '/quickstart.html',
+      '/assets/search.js',
+      '/assets/search.json',
       '/assets/theme.css',
       '/assets/docs.js',
       '/assets/prism.min.js',
@@ -400,7 +387,7 @@ test('Wrangler serves the home page, HTML paths and assets with production routi
         .map((name) => '/python-sdk-api/' + name),
       '/llms.txt',
       '/llms-full.txt',
-      '/extending.md',
+      '/quickstart.md',
       ...runtimePages.flatMap(({ handle }) => [`/${handle}.html`, `/${handle}.md`]),
       '/oauth/mcp-client.json',
       '/openapi.json',
@@ -458,6 +445,9 @@ test('Wrangler serves the home page, HTML paths and assets with production routi
         ['/context-and-prompts.md', '/project-instructions.md'],
         ['/python-sdk-api', sdkIndex],
         ['/python-sdk-api/', sdkIndex],
+        ['/extension-packages.html', '/plugin-packages.html'],
+        ['/extension-api.md', '/plugin-api.md'],
+        ['/provider-extensions', '/provider-plugins.html'],
       ]) {
         const moved = await site.fetch(path, { method, redirect: 'manual' });
         await moved.arrayBuffer();
@@ -471,13 +461,11 @@ test('Wrangler serves the home page, HTML paths and assets with production routi
     const head = await site.fetch('/', { method: 'HEAD' });
     expect(head.status).toBe(200);
     expect(await head.text()).toBe('');
-    const missing = await site.fetch('/missing.html');
-    expect(missing.status).toBe(404);
-    await missing.arrayBuffer();
-    // The isolated harness has no schema: catalog failure must not break static docs.
-    const catalog = await site.fetch('/extensions/');
-    expect(catalog.status).toBe(503);
-    expect(await catalog.text()).toContain('id="catalog-data"');
+    for (const path of ['/missing.html', '/extensions/', '/api/extensions', '/api/submissions']) {
+      const missing = await site.fetch(path);
+      await missing.arrayBuffer();
+      expect(missing.status, path).toBe(404);
+    }
     const home = await site.fetch('/');
     expect(home.status).toBe(200);
     expect(await home.text()).toBe(readFileSync('dist/index.html', 'utf8'));

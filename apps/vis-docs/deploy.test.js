@@ -2,45 +2,24 @@ import { afterEach, expect, test, vi } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { deploymentConfig, verifyDeployment } from './deploy.mjs';
 const base = JSON.parse(readFileSync('wrangler.jsonc', 'utf8'));
-const env = {
-  DOCS_D1_DATABASE_ID: '12345678-1234-1234-1234-123456789abc',
-  DOCS_TURNSTILE_SITE_KEY: 'production-public-site-key',
-  DOCS_RATE_LIMIT_NAMESPACE: '1002',
-  DOCS_HOSTNAME: 'gateway.example.com',
-};
-test('deployment whitelists public bindings, preserves D1 and configures one custom domain', () => {
-  const config = deploymentConfig(base, {
-    ...env,
-    CLOUDFLARE_API_TOKEN: 'private-deploy-canary',
-    TURNSTILE_SECRET_KEY: 'private-turnstile-canary',
-    GITHUB_TOKEN: 'private-github-canary',
+const env = { DOCS_HOSTNAME: 'gateway.example.com' };
+test('deployment needs only a hostname and serves static assets without a worker or storage', () => {
+  const config = deploymentConfig(base, { ...env, CLOUDFLARE_API_TOKEN: 'private-deploy-canary' });
+  expect(config).toEqual({
+    $schema: 'node_modules/wrangler/config-schema.json',
+    name: 'vis-docs',
+    compatibility_date: base.compatibility_date,
+    send_metrics: false,
+    preview_urls: false,
+    workers_dev: false,
+    routes: [{ pattern: 'gateway.example.com', custom_domain: true }],
+    assets: { directory: './dist', html_handling: 'none' },
   });
-  expect(config.name).toBe('vis-docs');
-  expect(config.d1_databases[0]).toMatchObject({
-    database_id: env.DOCS_D1_DATABASE_ID,
-    database_name: 'vis-extension-center',
-  });
-  expect(config.ratelimits[0].namespace_id).toBe('1002');
-  expect(config.preview_urls).toBe(false);
-  expect(config.workers_dev).toBe(false);
-  expect(config.routes).toEqual([{ pattern: 'gateway.example.com', custom_domain: true }]);
-  expect(JSON.stringify(config)).not.toContain('private-');
-  expect(config.vars).toEqual({ TURNSTILE_SITE_KEY: env.DOCS_TURNSTILE_SITE_KEY });
-});
-test('deployment fails closed for missing configuration and testing keys', () => {
-  for (const key of Object.keys(env))
-    expect(() => deploymentConfig(base, { ...env, [key]: '' })).toThrow();
-  expect(() =>
-    deploymentConfig(base, { ...env, DOCS_D1_DATABASE_ID: base.d1_databases[0].database_id }),
-  ).toThrow();
-  expect(() =>
-    deploymentConfig(base, { ...env, DOCS_TURNSTILE_SITE_KEY: '1x00000000000000000000AA' }),
-  ).toThrow();
 });
 const paths = [
   '/',
-  '/extending.html',
-  '/extensions/',
+  '/quickstart.html',
+  '/assets/search.json',
   '/python-sdk-api/blockether/vis.html',
   '/python-sdk-api/search.js',
   '/assets/theme.css',
@@ -49,11 +28,9 @@ const paths = [
   '/sitemap.xml',
   '/sitemap-docs.xml',
   '/sitemap-python-sdk.xml',
-  '/extensions/sitemap.xml',
   '/llms.txt',
   '/llms-full.txt',
-  '/extensions/llms.txt',
-  '/extending.md',
+  '/quickstart.md',
   '/vis.webmanifest',
   '/schema/view.json',
   '/oauth/mcp-client.json',
@@ -66,15 +43,13 @@ const paths = [
   '/vis-icon-192.png',
   '/vis-icon-512.png',
   '/assets/social-preview.png',
-  '/api/extensions',
 ];
 const redirectPaths = [
   '/',
-  '/extensions/',
+  '/quickstart.html',
   '/python-sdk-api/blockether/vis.html',
   '/assets/theme.css',
-  '/api/extensions',
-  '/extensions/a%2Fb?check=1&value=x%2Fy',
+  '/assets/a%2Fb?check=1&value=x%2Fy',
 ];
 function verificationResponse(value) {
   const url = new URL(value);
@@ -85,21 +60,7 @@ function verificationResponse(value) {
   return deployedResponse(url.pathname);
 }
 function deployedResponse(path) {
-  if (path === '/')
-    return new Response(
-      '<link href="assets/theme.css"><a class="center-link" href="/extensions/">Extensions</a>',
-    );
-  if (path === '/extending.html') return new Response('<h1>Extending Vis</h1>');
-  if (path === '/extensions/')
-    return new Response(
-      '<h1>Extension Center</h1><script id="catalog-data" type="application/json">{}</script>',
-    );
-  if (path === '/assets/theme.css') return new Response(':root{--font:monospace}');
-  if (path === '/assets/prism.min.js') return new Response('Prism.highlightAll();');
-  if (path === '/api/extensions') return Response.json({ extensions: [] });
-  if (path === '/extensions/sitemap.xml') return new Response('<urlset></urlset>');
-  if (path === '/extensions/llms.txt') return new Response('# Vis Extension Center');
-  if (paths.includes(path)) return new Response(readFileSync('dist' + path));
+  if (paths.includes(path)) return new Response(readFileSync(path === '/' ? 'dist/index.html' : 'dist' + path));
   throw new Error('Unexpected verification path');
 }
 afterEach(() => {
@@ -107,7 +68,7 @@ afterEach(() => {
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
 });
-test('deployment checks HTTPS content and exact HTTP redirects for docs, catalog, assets and API', async () => {
+test('deployment checks HTTPS content and exact HTTP redirects for manual, SDK and assets', async () => {
   const fetch = vi.fn(async (value, options) => {
     const url = new URL(value);
     expect(url.hostname).toBe('gateway.example.com');

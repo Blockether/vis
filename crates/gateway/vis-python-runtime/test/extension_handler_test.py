@@ -29,11 +29,11 @@ def test_tool_binding(worker, tmp_path, origin, async_tool):
     header = ""
     if origin != "plain":
         header = (
-            "from blockether.vis import Extension\n"
+            "from blockether.vis import Plugin\n"
             + (
-                "ext = Extension()\n"
+                "ext = Plugin()\n"
                 if origin == "package"
-                else "ext = Extension('greeter', description='A test extension.')\n"
+                else "ext = Plugin('greeter', description='A test extension.')\n"
             )
             + "@ext.tool\n"
         )

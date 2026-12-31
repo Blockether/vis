@@ -34,7 +34,7 @@ from blockether.vis import AsyncAgent as Agent
 from blockether.vis import AsyncAgent as AsyncAgent
 from blockether.vis import AsyncClient as AsyncClient
 from blockether.vis import AsyncClient as Client
-from blockether.vis import Extension as Extension
+from blockether.vis import Plugin as Plugin
 from blockether.vis import errors as errors
 from blockether.vis import providers as providers
 from blockether.vis import testing as testing
@@ -48,7 +48,7 @@ __all__ = [
     "Attachment",
     "Client",
     "Council",
-    "Extension",
+    "Plugin",
     "Space",
     "InputRequest",
     "Model",

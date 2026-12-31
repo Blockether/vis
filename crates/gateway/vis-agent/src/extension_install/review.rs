@@ -11,7 +11,7 @@ pub(super) fn summary(mut out: impl Write, review: &Review, insecure: bool) -> i
     };
     writeln!(
         out,
-        "Source: {:?}{transport}\nRelease: {:?}\nExtension: {}@{}\nTarget: {}\n{digest_kind} bytes: {}\n{digest_kind} SHA-256: {}\nTree SHA-256: {}\nExtension files: {}\nExtension environment names: {}",
+        "Source: {:?}{transport}\nRelease: {:?}\nPlugin: {}@{}\nTarget: {}\n{digest_kind} bytes: {}\n{digest_kind} SHA-256: {}\nTree SHA-256: {}\nPlugin files: {}\nPlugin environment names: {}",
         archive.source,
         archive.release.as_deref().unwrap_or("not tagged"),
         review.name,

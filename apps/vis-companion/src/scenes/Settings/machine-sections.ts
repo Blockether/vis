@@ -12,6 +12,6 @@ export function machineSections(groups: readonly SettingGroup[] | null): { id: M
     ...(found?.otherGroups ?? []).map((group) => ({ id: `group:${group.id}` as const, title: group.title })),
     ...(found?.skills.length ? [{ id: 'skills' as const, title: 'Skills' }] : []),
     { id: 'mcp', title: 'MCP servers' },
-    ...(found?.extensions.length ? [{ id: 'extensions' as const, title: 'Extensions' }] : []),
+    ...(found?.extensions.length ? [{ id: 'extensions' as const, title: 'Plugins' }] : []),
   ];
 }

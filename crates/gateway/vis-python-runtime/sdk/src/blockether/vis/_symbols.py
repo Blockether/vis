@@ -46,7 +46,7 @@ else:
 _MethodEntry: TypeAlias = (
     "tuple[Callable[..., object], SymbolTag, bool, Activity | None]"
 )
-"""A method with its metadata from `Extension.method`, by the id of its function."""
+"""A method with its metadata from `Plugin.method`, by the id of its function."""
 _Render: TypeAlias = (
     "Callable[[Callable[..., object], Activity | None], Callable[..., object]]"
 )
@@ -2058,7 +2058,7 @@ def _app_hook_ref(
             f"{name} must be a function at module level: after a reload, Vis "
             "finds it by its name in the new code"
         )
-    # The host gives `__vis_ext_dir__` to the module of an extension file.
+    # The host gives `__vis_ext_dir__` to the module of a plugin file.
     module = "" if "__vis_ext_dir__" in scope else fn.__module__
     return f"{module}:{qualname}"
 

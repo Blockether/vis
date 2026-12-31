@@ -8,7 +8,7 @@ use vis_config::Tier;
 type Declarations = BTreeMap<String, Option<Declared>>;
 
 vis_contract::vocabulary! {
-    /// What `extension sync` did, or would do, with one package.
+    /// What `plugin sync` did, or would do, with one package.
     Status {
         Current => "current",
         Installed => "installed",
@@ -35,7 +35,11 @@ fn add_layers(out: &mut Declarations, config: &Config, layers: &[(Tier, &Path)])
     for (tier, base) in layers {
         for (name, spec) in record::declared(config.layer(*tier)) {
             let mut spec = Declared::read(spec);
-            if let Some(Declared { source, .. }) = &mut spec
+            if let Some(Declared {
+                source,
+                revision: None,
+                ..
+            }) = &mut spec
                 && !source.contains("://")
                 && !source.starts_with('~')
                 && !source.is_empty()
@@ -64,7 +68,6 @@ fn is_glob(spec: Option<&Declared>) -> bool {
 
 struct Sync<'a> {
     host: InstallHost<'a>,
-    rt: &'a tokio::runtime::Runtime,
     dry: bool,
     refresh: bool,
     prune: bool,
@@ -212,48 +215,25 @@ impl Sync<'_> {
             expected: Some(Expectation {
                 name,
                 previous: before,
-                release: None,
             }),
             managed: true,
             ..InstallOptions::default()
         };
-        match spec.source {
-            Origin::Local(root) => self.host.install_with(store, &root, options)?,
-            Origin::Git(repo) => {
-                self.install_git(store, &repo, spec.revision, spec.version, options)?
-            }
+        match spec {
+            Spec::Local(root) => self.host.install_with(store, &root, options)?,
+            Spec::Git {
+                repository,
+                revision,
+            } => self.host.checkout_install(
+                store,
+                GitOrigin {
+                    repository: &repository,
+                    revision,
+                },
+                options,
+            )?,
         };
         Ok((Status::Installed, pointer(&container, "current")?))
-    }
-
-    fn install_git(
-        &self,
-        store: &Path,
-        repo: &center::Repository,
-        revision: Option<&str>,
-        version: Option<&str>,
-        options: InstallOptions<'_>,
-    ) -> io::Result<String> {
-        let approved = if revision.is_none() {
-            Some(cli_wait(
-                self.rt,
-                repo.review(&vis_llm::native::NativeHttp::from_env()?, version),
-            )?)
-        } else {
-            None
-        };
-        let revision = revision
-            .or_else(|| approved.as_ref().map(|row| row.revision.as_str()))
-            .ok_or_else(|| bad("Set a valid Git commit SHA."))?;
-        self.host.checkout_install(
-            store,
-            GitOrigin {
-                repository: repo,
-                revision,
-                approved: approved.as_ref(),
-            },
-            options,
-        )
     }
 }
 
@@ -261,65 +241,46 @@ fn owned(container: &Path, current: &str) -> io::Result<bool> {
     Ok(pointer(container, ".sync-current")?.as_deref() == Some(current))
 }
 
-enum Origin {
+enum Spec<'a> {
     Local(PathBuf),
-    Git(center::Repository),
-}
-struct Spec<'a> {
-    source: Origin,
-    revision: Option<&'a str>,
-    version: Option<&'a str>,
+    Git {
+        repository: git::Repository,
+        revision: &'a str,
+    },
 }
 
 impl<'a> Spec<'a> {
     fn parse(name: &str, raw: Option<&'a Declared>, user: &Path) -> io::Result<Self> {
         let raw = raw
             .filter(|raw| name_ok(name) && !raw.source.trim().is_empty())
-            .ok_or_else(|| bad("Use a valid extension package declaration."))?;
+            .ok_or_else(|| bad("Use a valid plugin declaration."))?;
         let source = raw.source.as_str();
         let folder = raw.subdirectory.as_deref();
-        let revision = raw.revision.as_deref();
-        let version = raw.version.as_deref().filter(|v| *v != "latest");
-        if revision.is_some_and(|s| !center::sha(s))
-            || version.is_some_and(|s| !version_ok(s))
-            || revision.is_some() && raw.version.is_some()
-        {
-            return Err(bad(
-                "Choose a full lowercase Git commit SHA or a release version.",
-            ));
+        match git::Repository::from_source(source, folder)? {
+            Some(repository) => Ok(Self::Git {
+                repository,
+                revision: git::revision(raw.revision.as_deref())?,
+            }),
+            None if raw.revision.is_none() => Ok(Self::Local(local_source(source, folder, user)?)),
+            None => Err(bad("Only GitHub sources can have a revision.")),
         }
-        let source = match center::Repository::from_source(source, folder)? {
-            Some(repo) => Origin::Git(repo),
-            None if revision.is_none() && raw.version.is_none() => {
-                Origin::Local(local_source(source, folder, user)?)
-            }
-            None => return Err(bad("Select a revision or version only for GitHub sources.")),
-        };
-        Ok(Self {
-            source,
-            revision,
-            version,
-        })
     }
 
     fn matches(&self, row: &Receipt, refresh: bool) -> bool {
-        match &self.source {
-            Origin::Local(root) => {
+        match self {
+            Self::Local(root) => {
                 !refresh
                     && row.repository_url.is_none()
                     && row.archive_sha256.is_none()
                     && row.source.as_deref() == root.to_str()
             }
-            Origin::Git(repo) => {
-                row.repository_url.as_ref() == Some(&repo.url)
-                    && row.subdirectory.as_ref() == Some(&repo.folder)
-                    && if self.revision.is_some() {
-                        row.revision.as_deref() == self.revision
-                    } else if let Some(version) = self.version {
-                        row.version == version
-                    } else {
-                        !refresh
-                    }
+            Self::Git {
+                repository,
+                revision,
+            } => {
+                row.repository_url.as_ref() == Some(&repository.url)
+                    && row.subdirectory.as_ref() == Some(&repository.folder)
+                    && row.revision.as_deref() == Some(*revision)
             }
         }
     }
@@ -360,14 +321,12 @@ pub(super) fn run(
     host: InstallHost<'_>,
     cwd: &Path,
     global: &Path,
-    rt: &tokio::runtime::Runtime,
     config: &Config,
     args: &Arguments,
 ) -> io::Result<Output> {
     let started = Instant::now();
     let mut sync = Sync {
         host,
-        rt,
         dry: args.flag(Name::DryRun),
         refresh: args.flag(Name::Refresh),
         prune: args.flag(Name::Prune),
@@ -389,7 +348,7 @@ pub(super) fn run(
     } else {
         (
             "Synced",
-            " Run /reload to use prepared extensions in existing sessions.",
+            " Run /reload to use prepared plugins in existing sessions.",
         )
     };
     let _ = writeln!(
@@ -400,7 +359,7 @@ pub(super) fn run(
         sync.failed
     );
     let mut output = if sync.failed > 0 {
-        Output::user_error("Extension sync did not complete for every package")
+        Output::user_error("Plugin sync did not complete for every package")
     } else {
         Output::default()
     };
@@ -408,4 +367,23 @@ pub(super) fn run(
     output.stderr = sync.warnings;
     output.stdout = sync.out;
     Ok(output)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn sync_needs_a_full_commit_before_it_can_resolve_a_remote_source() {
+        let mut declaration = Declared {
+            source: "https://github.com/owner/tool".into(),
+            ..Declared::default()
+        };
+        let user = Path::new(".");
+        assert!(Spec::parse("tool", Some(&declaration), user).is_err());
+        declaration.revision = Some("main".into());
+        assert!(Spec::parse("tool", Some(&declaration), user).is_err());
+        declaration.revision = Some("a".repeat(40));
+        assert!(Spec::parse("tool", Some(&declaration), user).is_ok());
+    }
 }

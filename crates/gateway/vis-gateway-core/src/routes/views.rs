@@ -1,4 +1,4 @@
-//! Session View routes. Resolve the scope before using any View state.
+//! Global and session view routes. Resolve the scope before using any View state.
 
 use super::{
     common::{Empty, answer, not_found, path_id, valid_uuid},
@@ -28,6 +28,35 @@ use vis_contract::view::{
 };
 
 pub(super) const ROUTES: &[(Method, &str, Handler)] = &[
+    (Method::Get, "/v1/views/live", list),
+    (Method::Post, "/v1/views/live", launch),
+    (Method::Delete, "/v1/views/live/:view-id", close),
+    (Method::Get, "/v1/views/live/:view-id", read),
+    (Method::Patch, "/v1/views/live/:view-id", patch),
+    (Method::Post, "/v1/views/live/:view-id/actions", action),
+    (Method::Post, "/v1/views/live/:view-id/archive", archive),
+    (Method::Post, "/v1/views/live/:view-id/close", end),
+    (Method::Get, "/v1/views/live/:view-id/events", events::view),
+    (Method::Post, "/v1/views/live/:view-id/reply", reply),
+    (Method::Get, "/v1/views/live/:view-id/state", state),
+    (
+        Method::Post,
+        "/v1/views/live/:view-id/submission",
+        submission,
+    ),
+    (Method::Post, "/v1/views/live/:view-id/validated", validated),
+    (Method::Post, "/v1/views/live/:view-id/watch", watch),
+    (
+        Method::Delete,
+        "/v1/views/live/:view-id/watch/:watch-id",
+        unwatch,
+    ),
+    (
+        Method::Get,
+        "/v1/views/live/:view-id/watch/:watch-id",
+        watch_result,
+    ),
+    (Method::Post, "/v1/sessions/:sid/views/launch", launch),
     (
         Method::Post,
         "/v1/sessions/:sid/views/:view-id/actions",
@@ -191,7 +220,7 @@ pub(super) fn list<'a>(
     })
 }
 
-/// The open views of a session, or the global apps.
+/// The open views of a session, or the global views.
 #[derive(Debug, Serialize)]
 pub(super) struct LiveViews {
     views: Vec<Listed>,
@@ -540,11 +569,7 @@ fn is_owner_name(name: &str) -> bool {
         && name.bytes().all(is_part)
 }
 
-pub(super) fn app_door<'a>(
-    gw: &'a Gateway,
-    req: &'a Request,
-    p: Params<'a>,
-) -> ApiFuture<'a, Response> {
+fn launch<'a>(gw: &'a Gateway, req: &'a Request, p: Params<'a>) -> ApiFuture<'a, Response> {
     /// The body of an app that opens or runs a view through the gateway.
     #[derive(Default, serde::Deserialize)]
     #[serde(default)]
@@ -611,7 +636,7 @@ async fn open_app(
         return Err(door_refused(403, "The caller does not own this app."));
     }
     if sid.is_some() && opening.is_global() {
-        let text = "open a global app through POST /v1/apps";
+        let text = "open a global app through POST /v1/views/live";
         return Err(door_refused(400, text));
     }
     if sid.is_none() {

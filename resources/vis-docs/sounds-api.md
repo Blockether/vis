@@ -6,7 +6,7 @@ For HTTP, use the [OpenAPI document](index.md#build-in-any-language).
 ## Before you start
 
 [Connect as `client` with `Client.gateway()`](python-sdk.md#connect-to-a-gateway-and-run-a-task).
-Gateway sound settings are unavailable in extensions.
+Gateway sound settings are unavailable in plugins.
 
 ## Operations
 

@@ -531,9 +531,8 @@ pub struct SessionCreate {
     /// null to use the default.
     #[serde(default, skip_serializing_if = "crate::nullable::Nullable::is_absent")]
     pub sources: crate::nullable::Nullable<Vec<crate::extensions::ExtensionLayer>>,
-    /// List optional extensions to keep, or prefix each name with '-' to turn off those extensions.
-    /// An empty list turns off all optional extensions. Omit this field or send null to use the
-    /// default.
+    /// List optional plugins to keep, or prefix each name with '-' to turn off those plugins. An
+    /// empty list turns off all optional plugins. Omit this field or send null to use the default.
     /// Bounds: a rule in `not`.
     #[serde(default, skip_serializing_if = "crate::nullable::Nullable::is_absent")]
     pub extensions: crate::nullable::Nullable<Vec<String>>,
@@ -543,8 +542,8 @@ pub struct SessionCreate {
     /// Bounds: `minLength` 1, `maxLength` 200.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub idempotency_key: Option<String>,
-    /// True creates a child of the session bound to the extension. Only an extension with a bound
-    /// session can set this to true.
+    /// True creates a child of the session bound to the plugin. Only a plugin with a bound session
+    /// can set this to true.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub is_child: Option<bool>,
     /// The project to assign on creation.
@@ -699,8 +698,8 @@ pub struct SessionModelWrite {
     pub account: crate::nullable::Nullable<String>,
 }
 
-/// The program that created the session. session_id is the session bound to the extension, absent
-/// for a global extension.
+/// The program that created the session. session_id is the session bound to the plugin, absent for
+/// a global plugin.
 /// `gateway.json` `/$defs/session_origin/anyOf/1`.
 #[derive(Clone, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct SessionOrigin {

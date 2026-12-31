@@ -25,7 +25,7 @@ class ArtifactRow(SessionArtifactRow):
 
 
 class HostArtifactRow(ExtensionHostAttachmentDescriptor):
-    """A file that the host of an extension answers, with the id of its session."""
+    """A file that the host of a plugin answers, with the id of its session."""
 
     session_id: str | None
 

@@ -9,7 +9,7 @@ from dataclasses import FrozenInstanceError
 from types import ModuleType
 
 import pytest
-from blockether.vis import Extension, _contracts, extension_package, testing
+from blockether.vis import Plugin, _contracts, plugin_package, testing
 from blockether.vis.types import Catalog
 from sdk_paths import SDK, VIS, call_example
 
@@ -21,9 +21,9 @@ DOCS = REPOSITORY / "resources/vis-docs"
 @pytest.mark.parametrize(
     "page, source, language",
     [
-        ("extension-design.md", "extension.py", "python"),
-        ("extension-design.md", "src/vis_greeter/__init__.py", "python"),
-        ("extension-packages.md", "pyproject.toml", "toml"),
+        ("plugin-design.md", "extension.py", "python"),
+        ("plugin-design.md", "src/vis_greeter/__init__.py", "python"),
+        ("plugin-packages.md", "pyproject.toml", "toml"),
     ],
 )
 def test_example_snippets_match_the_tested_source(page, source, language):
@@ -39,7 +39,7 @@ def test_example_snippets_match_the_tested_source(page, source, language):
 
 def test_example_manifest_registration_and_domain_behavior(monkeypatch):
     monkeypatch.syspath_prepend(str(EXAMPLE / "src"))
-    metadata = extension_package.inspect_source(EXAMPLE)
+    metadata = plugin_package.inspect_source(EXAMPLE)
     assert metadata["name"] == "vis-greeter"
     package = json.loads((EXAMPLE / "vis-extension.json").read_text(encoding="utf-8"))
     assert package["implementations"] == {"python": "extension.py"}
@@ -100,7 +100,7 @@ class Tools:
         modules[name] = module
 
     tools = modules["tools"].Tools()
-    ext = Extension("tools", description="Read test data.")
+    ext = Plugin("tools", description="Read test data.")
     ext.expose(tools, name="tools")
     contract = ext._compile()._spec()["symbols"][0]["methods"][0]["contract"]
     assert _contracts.validate("symbol", "callable", contract) == contract
@@ -120,11 +120,11 @@ class Tools:
         result[0].text = "changed"
 
 
-@pytest.mark.parametrize("page", ["extension-development.md", "extension-packages.md"])
+@pytest.mark.parametrize("page", ["plugin-development.md", "plugin-packages.md"])
 def test_documented_package_entry_owns_its_end_only_activity(monkeypatch, page):
     domain_source = re.search(
         r"```python\n# einmal/src/einmal/__init__\.py\n(.*?)\n```",
-        (DOCS / "extension-development.md").read_text(encoding="utf-8"),
+        (DOCS / "plugin-development.md").read_text(encoding="utf-8"),
         re.S,
     )[1]
     domain = ModuleType("einmal")
@@ -183,7 +183,7 @@ def test_greeter_derives_call_shape_with_a_semantic_only_docstring(monkeypatch):
     from vis_greeter import Greeter
 
     greeter = Greeter()
-    ext = Extension("vis-greeter", description="Greet a person.")
+    ext = Plugin("vis-greeter", description="Greet a person.")
     ext.expose(greeter, name="greet")
     catalog = Catalog(ext)
     contract = ext._compile()._spec()["symbols"][0]["methods"][0]["contract"]
@@ -218,7 +218,7 @@ def test_greeter_derives_call_shape_with_a_semantic_only_docstring(monkeypatch):
 
 
 def test_documented_provider_loads_without_network_or_login(monkeypatch):
-    document = (DOCS / "provider-extensions.md").read_text(encoding="utf-8")
+    document = (DOCS / "provider-plugins.md").read_text(encoding="utf-8")
     source = re.search(r"```python\n(.*?)\n```", document, re.S)[1]
     monkeypatch.delenv("EXAMPLE_API_KEY", raising=False)
     namespace = {}

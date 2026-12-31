@@ -48,9 +48,9 @@ const catalog = (origin: 'global' | 'project', path: string): Settings => ({
   ],
 });
 
-/** The Extensions band, its extension names at `level`, and the scope word of one extension. */
+/** The Plugins band, its extension names at `level`, and the scope word of one extension. */
 function extensionsBand(level: number) {
-  const band = screen.getByRole('heading', { name: 'Extensions' }).closest('section')!;
+  const band = screen.getByRole('heading', { name: 'Plugins' }).closest('section')!;
   const names = within(band).getAllByRole('heading', { level }).map((heading) => heading.textContent);
   const scope = (name: string) =>
     within(within(band).getByRole('region', { name })).queryByText(/^(global|project)$/)?.textContent ?? null;
@@ -70,7 +70,7 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-it('keeps a failed project extension visible and runs its code only on request', async () => {
+it('keeps a failed project plugin visible and runs its code only on request', async () => {
   const user = userEvent.setup();
   const target: SettingLevel = { scope: 'project', target_id: 'p1', label: 'Notes' };
   const client = new GatewayClient({ url: 'http://127.0.0.1:7890' });
@@ -91,7 +91,7 @@ it('keeps a failed project extension visible and runs its code only on request',
   );
   renderOpenBands(<ScopedSettingsDialog client={client} target={target} onClose={() => {}} />);
 
-  expect(await screen.findByText(/Extension failed to load/)).toHaveTextContent('SyntaxError: invalid syntax');
+  expect(await screen.findByText(/Plugin failed to load/)).toHaveTextContent('SyntaxError: invalid syntax');
   const { band, names, scope } = extensionsBand(4);
   expect(names).toEqual(['broken.py', 'language-rust', 'mixer', 'notifier']);
   expect(scope('broken.py')).toBe('project');
@@ -106,7 +106,7 @@ it('keeps a failed project extension visible and runs its code only on request',
   expect(within(notifier).getByRole('switch', { name: 'Desktop alerts: on' })).toBeInTheDocument();
 
   expect(screen.queryByRole('button', { name: 'Refresh list' })).not.toBeInTheDocument();
-  const button = screen.getByRole('button', { name: 'Reload extensions' });
+  const button = screen.getByRole('button', { name: 'Reload plugins' });
   expect(band.querySelector('header')).toContainElement(button);
   expect(reload).not.toHaveBeenCalled();
 
@@ -125,20 +125,20 @@ it('keeps a failed project extension visible and runs its code only on request',
     ],
     reload_id: 'reload-1',
   });
-  const summary = 'No machine extensions. Project extensions: 1 loaded, 1 failed. Each failed extension shows its error.';
+  const summary = 'No machine plugins. Project plugins: 1 loaded, 1 failed. Each failed plugin shows its error.';
   const note = (await within(band).findByText(summary)).closest('[role="status"]') as HTMLElement;
   expect([...note.querySelectorAll('p')].map((line) => line.textContent)).toEqual([summary]);
   expect(note).not.toHaveTextContent('/work/app/.vis/extensions');
   await user.click(within(note).getByRole('button', { name: 'Details' }));
   expect([...note.querySelectorAll('li')].map((line) => line.textContent)).toEqual([
-    'Machine extensions in ~/.vis/extensions: none.',
-    'Project extensions in /work/app/.vis/extensions: notifier.',
+    'Machine plugins in ~/.vis/extensions: none.',
+    'Project plugins in /work/app/.vis/extensions: notifier.',
   ]);
   expect(reload).toHaveBeenCalledWith({ scope: 'project', target_id: 'p1' });
   expect(read.mock.calls.length).toBeGreaterThan(reads);
 });
 
-it('reloads machine extensions from machine settings and shows a refusal', async () => {
+it('reloads machine plugins from machine settings and shows a refusal', async () => {
   const user = userEvent.setup();
   vi.spyOn(GatewayClient.prototype, 'cachedSettings').mockReturnValue(null);
   vi.spyOn(GatewayClient.prototype, 'settings').mockResolvedValue(catalog('global', '~/.vis/extensions'));
@@ -161,32 +161,32 @@ it('reloads machine extensions from machine settings and shows a refusal', async
     />,
   );
 
-  expect(await screen.findByText(/Extension failed to load/)).toBeInTheDocument();
+  expect(await screen.findByText(/Plugin failed to load/)).toBeInTheDocument();
   const { band, names, scope } = extensionsBand(5);
   expect(names).toEqual(['broken.py', 'language-rust', 'mixer', 'notifier']);
   expect(scope('broken.py')).toBe('global');
   expect(scope('notifier')).toBe('global');
   expect(scope('language-rust')).toBeNull();
-  expect(band).not.toHaveTextContent('Machine extension');
+  expect(band).not.toHaveTextContent('Machine plugin');
   expect(band).not.toContainElement(screen.getByRole('heading', { name: 'Agent' }));
-  await user.click(screen.getByRole('button', { name: 'Reload extensions' }));
-  // #348, #373: an empty machine reload says where project extensions reload. #411: where it
+  await user.click(screen.getByRole('button', { name: 'Reload plugins' }));
+  // #348, #373: an empty machine reload says where project plugins reload. #411: where it
   // looked is a detail.
   const note = (
-    await within(band).findByText('No machine extensions. Project extensions reload in Project settings.')
+    await within(band).findByText('No machine plugins. Project plugins reload in Project settings.')
   ).closest('[role="status"]') as HTMLElement;
   await user.click(within(note).getByRole('button', { name: 'Details' }));
-  expect(within(note).getByText('Machine extensions in ~/.vis/extensions: none.')).toBeInTheDocument();
+  expect(within(note).getByText('Machine plugins in ~/.vis/extensions: none.')).toBeInTheDocument();
   expect(reload).toHaveBeenLastCalledWith(undefined);
 
-  await user.click(screen.getByRole('button', { name: 'Reload extensions' }));
+  await user.click(screen.getByRole('button', { name: 'Reload plugins' }));
   expect(
     await within(band).findByText('The reload failed.'),
   ).toBeInTheDocument();
 });
-// #373: a machine reload counts the project extensions of the open session and opens Project settings.
+// #373: a machine reload counts the project plugins of the open session and opens Project settings.
 // #411: the summary stays short; the project inventory is a detail.
-it('counts project extensions after a machine reload and opens Project settings', async () => {
+it('counts project plugins after a machine reload and opens Project settings', async () => {
   const user = userEvent.setup();
   vi.spyOn(GatewayClient.prototype, 'cachedSettings').mockReturnValue(null);
   vi.spyOn(GatewayClient.prototype, 'settings').mockResolvedValue({
@@ -211,10 +211,10 @@ it('counts project extensions after a machine reload and opens Project settings'
     </OpenScopedSettings.Provider>,
   );
 
-  await screen.findByText(/Extension failed to load/);
+  await screen.findByText(/Plugin failed to load/);
   expect(screen.queryByRole('button', { name: 'Open Project settings' })).toBeNull();
-  await user.click(screen.getByRole('button', { name: 'Reload extensions' }));
-  const summary = 'No machine extensions. 1 project extension reloads in Project settings.';
+  await user.click(screen.getByRole('button', { name: 'Reload plugins' }));
+  const summary = 'No machine plugins. 1 project plugin reloads in Project settings.';
   const note = (await screen.findByText(summary)).closest('[role="status"]') as HTMLElement;
   expect([...note.querySelectorAll('p')].map((line) => line.textContent)).toEqual([summary]);
   expect(note).not.toHaveTextContent('notifier');
@@ -223,8 +223,8 @@ it('counts project extensions after a machine reload and opens Project settings'
   await user.click(details);
   expect(details).toHaveAttribute('aria-expanded', 'true');
   expect([...note.querySelectorAll('li')].map((line) => line.textContent)).toEqual([
-    'Machine extensions in ~/.vis/extensions: none.',
-    'Project extensions of Notes: notifier.',
+    'Machine plugins in ~/.vis/extensions: none.',
+    'Project plugins of Notes: notifier.',
   ]);
   await user.click(within(note).getByRole('button', { name: 'Open Project settings' }));
   expect(openScoped).toHaveBeenCalledWith(expect.any(GatewayClient), { scope: 'project', target_id: 'p1', label: 'Notes' });

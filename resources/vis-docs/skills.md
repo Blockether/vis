@@ -5,7 +5,7 @@ Vis puts its name and description in the prompt and reads the full skill when ne
 Claude Code, pi, OpenCode, and [standard agent skills](https://agentskills.io) work as they are.
 
 Use [`AGENTS.md`](project-instructions.md#project-rules-agents-md) for rules Vis needs every
-turn and [extensions](extending.md) for callable tools.
+turn and [plugins](extending.md) for callable tools.
 
 ## Write a skill
 
@@ -49,7 +49,7 @@ The first skill with a given name wins.
 | `~/.pi/agent/skills` | User |
 | `~/.agents/skills` | User |
 | `~/.config/opencode/skills`, then `~/.config/opencode/skill` | User |
-| Registered extension packages | Qualified `package/skill` names |
+| Registered plugin packages | Qualified `package/skill` names |
 
 Vis also searches parent project locations up to the Git root. It skips projects under
 dependency folders such as `.venv`, `venv`, `site-packages`, `node_modules` and `target`.
@@ -59,7 +59,7 @@ few seconds after a new session or a new project folder.
 | Change | Effect |
 |---|---|
 | Local edits | Picked up without a restart. |
-| `/reload` | Updates [bundled skills](extension-packages.md#bundled-skills). On failure, keeps the last working version. |
+| `/reload` | Updates [bundled skills](plugin-packages.md#bundled-skills). On failure, keeps the last working version. |
 | Same qualified name | Local skill wins. Package tools stay available. |
 | Install a package or call `doc(name)` | Leaves the skill idle and grants no permissions. |
 
@@ -81,6 +81,6 @@ it from lists, prompts, and `doc()` and stop its slash command from expanding.
 | Setting | Effect |
 |---|---|
 | **Use inherited value** | Restores the parent setting. Global applies without a more specific [override](configuration.md#project-and-session-settings). |
-| Bundled skill | Follows the extension's Auto, On, or Off setting. Switch off the extension to disable it. |
+| Bundled skill | Follows the plugin's Auto, On, or Off setting. Switch off the plugin to disable it. |
 
 Existing conversation text stays. Use the [process jail](jail.md) to limit file access.

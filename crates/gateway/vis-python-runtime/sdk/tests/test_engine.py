@@ -294,7 +294,7 @@ def test_real_agent_cancellation_reclaims_native_extension_wait(
         _,
     ):
         session = Session.create(root=str(work))
-        turn = session.send("Cancel an extension blocked in C")
+        turn = session.send("Cancel a plugin blocked in C")
         pid = None
         feed = ActivityFeed()
         with session.events(cursor=turn.cursor, reconnects=0) as events:
@@ -330,13 +330,13 @@ def test_real_agent_cancellation_reclaims_native_extension_wait(
 def hook_extension(index):
     """An extension with a fixed prompt and a context hook; the first adds a symbol."""
     declare = "ext.tool(hook_probe)" if index == 0 else ""
-    return f"""from blockether.vis import Extension
+    return f"""from blockether.vis import Plugin
 def hook_ctx(env):
     return "Hook context {index}."
 def hook_probe():
     "Return a marker from the trusted extension worker."
     return "EXT-ALIVE"
-ext = Extension("hook-{index}", description="Hook fixture",
+ext = Plugin("hook-{index}", description="Hook fixture",
     alias="hook_{index}", ctx=hook_ctx, prompt="Hook prompt {index}.")
 {declare}
 """
@@ -1251,14 +1251,14 @@ def test_rejected_client_manifest_does_not_leave_a_session(
     tmp_path, monkeypatch, engines, flavor, failure
 ):
     if failure == "invalid_field":
-        extension = vis.Extension(
+        extension = vis.Plugin(
             "bad-manifest",
             description="An invalid client extension.",
             permissions={"env": ["PRIVATE_SETTING"]},
         )
         message = r"invalid_client_extension\): A client extension cannot declare env\."
     else:
-        extension = vis.Extension("sdk-fixture", description="A conflicting extension.")
+        extension = vis.Plugin("sdk-fixture", description="A conflicting extension.")
         message = "client_extension_conflict"
 
     def read() -> None:
@@ -1283,7 +1283,7 @@ def test_rejected_client_manifest_does_not_leave_a_session(
             before = session_ids()
             with pytest.raises(errors.GatewayError, match=message):
                 if flavor == "sync":
-                    with vis.Agent(work, client=client, extensions=[extension]):
+                    with vis.Agent(work, client=client, plugins=[extension]):
                         pytest.fail("The gateway accepted the manifest")
                 else:
 
@@ -1292,7 +1292,7 @@ def test_rejected_client_manifest_does_not_leave_a_session(
                             client._backend._url, token="sdk-fixture-token"
                         ) as async_client:
                             async with vis.AsyncAgent(
-                                work, client=async_client, extensions=[extension]
+                                work, client=async_client, plugins=[extension]
                             ):
                                 pytest.fail("The gateway accepted the manifest")
 

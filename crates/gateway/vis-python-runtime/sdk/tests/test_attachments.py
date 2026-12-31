@@ -4,7 +4,7 @@ import json
 from urllib.parse import parse_qs, urlsplit
 
 import pytest
-from blockether.vis import Agent, Attachment, Client, Extension, activity, errors
+from blockether.vis import Agent, Attachment, Client, Plugin, activity, errors
 from test_client import compatible, endpoint
 
 PNG = b"\x89PNG\r\n\x1a\n" + b"\0" * 16
@@ -24,9 +24,9 @@ def attachment_gateway():
         match method, route.path:
             case "POST", "/v1/sessions":
                 return 201, {"id": "s"}
-            case "PUT", "/v1/sessions/s/client-extensions":
+            case "PUT", "/v1/sessions/s/client-plugins":
                 return 200, {"is_registered": True}
-            case "DELETE", "/v1/sessions/s/client-extensions":
+            case "DELETE", "/v1/sessions/s/client-plugins":
                 return 200, {"is_removed": True}
             case "GET", "/v1/sessions/s/client-calls":
                 return 200, {"calls": pending}
@@ -82,14 +82,14 @@ def attachment_gateway():
 
 def invoke(gateway, publish):
     client, pending, receipts, _ = gateway
-    ext = Extension("publisher", description="Publish one result.")
+    ext = Plugin("publisher", description="Publish one result.")
 
     @ext.tool(activity=activity.Activity(label="Publish a result"))
     def run() -> None:
         """Publish one result from the current callback."""
         publish()
 
-    with Agent("/work", client=client, extensions=[ext]) as agent:
+    with Agent("/work", client=client, plugins=[ext]) as agent:
         pending.append({"id": "call", "name": "run", "args": [], "kwargs": {}})
         agent.send("Publish the result").wait(timeout=30)
     return receipts[-1]

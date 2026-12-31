@@ -1,4 +1,5 @@
 use super::*;
+use crate::host::extensions::package::Change;
 use std::process::Command;
 
 fn path(name: &str) -> PathBuf {
@@ -253,6 +254,7 @@ fn native_selection_prefers_project_and_refuses_a_changed_tree() {
         &home.0,
         &home.0.join("extensions"),
         &review_tree(&source.0, "1.0.0", target),
+        Change::Install,
     )
     .unwrap();
     let directory = project.0.join(".vis/extensions");
@@ -260,6 +262,7 @@ fn native_selection_prefers_project_and_refuses_a_changed_tree() {
         &home.0,
         &directory,
         &review_tree(&source.0, "1.1.0", target),
+        Change::Install,
     )
     .unwrap();
     let reviewed = pick();
@@ -294,36 +297,39 @@ fn a_linked_vis_home_takes_native_packages() {
     let target = Target::host().unwrap();
     let review = review_tree(&source.0, "1.0.0", target);
     let given = linked.join(".vis");
-    assert!(native::publish_in(&given, &given.join("extensions"), &review).is_err());
+    assert!(
+        native::publish_in(&given, &given.join("extensions"), &review, Change::Install).is_err()
+    );
     let home = crate::host::extensions::package::resolved(&given);
     assert_eq!(home, real.0.join(".vis"));
-    native::publish_in(&home, &home.join("extensions"), &review).unwrap();
+    native::publish_in(&home, &home.join("extensions"), &review, Change::Install).unwrap();
 }
 
 #[test]
 fn the_same_bytes_reinstall_from_another_source() {
-    // Oracle test: vis-spel 0.5.2 installed from its release link, removed, then
-    // installed from its Extension Center ID failed with "already exists with
-    // different bytes or review facts" although the archive was the same.
+    // A direct release link and another explicit source can contain the same archive.
     let home = workspace();
     let source = workspace();
     let target = Target::host().unwrap();
     let directory = home.0.join("extensions");
     let link = review_tree(&source.0, "1.0.0", target);
-    native::publish_in(&home.0, &directory, &link).unwrap();
+    let missing = native::publish_in(&home.0, &directory, &link, Change::Update).unwrap_err();
+    assert!(missing.to_string().contains("No active installation"));
+    native::publish_in(&home.0, &directory, &link, Change::Install).unwrap();
+    native::publish_in(&home.0, &directory, &link, Change::Update).unwrap();
     let base = native::base(&directory, target);
     native::remove(&base, "greet").unwrap();
-    let mut center = review_tree(&source.0, "1.0.0", target);
-    center.archive.source = "github:example/greet@v1.0.0".into();
-    center.archive.release = Some("v1.0.0".into());
-    native::publish_in(&home.0, &directory, &center).unwrap();
+    let mut release = review_tree(&source.0, "1.0.0", target);
+    release.archive.source = "github:example/greet@v1.0.0".into();
+    release.archive.release = Some("v1.0.0".into());
+    native::publish_in(&home.0, &directory, &release, Change::Install).unwrap();
     assert_eq!(
         pointer(&base.join("greet"), "current").unwrap().as_deref(),
         Some("1.0.0")
     );
     let mut changed = review_tree(&source.0, "1.0.0", target);
     changed.archive.archive_sha256 = "2".repeat(64);
-    assert!(native::publish_in(&home.0, &directory, &changed).is_err());
+    assert!(native::publish_in(&home.0, &directory, &changed, Change::Install).is_err());
 }
 
 #[tokio::test]
@@ -331,7 +337,13 @@ async fn identity_extensions_ignore_external_packages_across_jail_changes() {
     let (home, source) = (workspace(), workspace());
     let target = Target::host().unwrap();
     let review = review_tree(&source.0, "1.0.0", target);
-    native::publish_in(&home.0, &home.0.join("extensions"), &review).unwrap();
+    native::publish_in(
+        &home.0,
+        &home.0.join("extensions"),
+        &review,
+        Change::Install,
+    )
+    .unwrap();
     let runtime = Arc::new(session_only(target, &home.0));
     let (store, opened, _worker) = NativeStore::start(":memory:".into(), home.0.clone()).unwrap();
     opened.await.unwrap().unwrap();
@@ -376,7 +388,13 @@ async fn an_extension_does_not_take_a_tool_name_from_a_client() {
     let target = Target::host().unwrap();
     disable_built_ins(&home.0, target);
     let review = review_tree(&source.0, "1.0.0", target);
-    native::publish_in(&home.0, &home.0.join("extensions"), &review).unwrap();
+    native::publish_in(
+        &home.0,
+        &home.0.join("extensions"),
+        &review,
+        Change::Install,
+    )
+    .unwrap();
     let runtime = Arc::new(session_only(target, &home.0));
     let (store, opened, _worker) = NativeStore::start(":memory:".into(), home.0.clone()).unwrap();
     opened.await.unwrap().unwrap();

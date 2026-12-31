@@ -76,7 +76,7 @@ pub(in crate::host) fn run_automation<'a>(
 ) -> vis_gateway_core::ports::BoxFuture<'a, Result<Value, String>> {
     Box::pin(async move {
         if host.store.has_identity() {
-            return Err("Extension automations are unavailable on an identity gateway.".into());
+            return Err("Plugin automations are unavailable on an identity gateway.".into());
         }
         let AutomationCall {
             owner,
@@ -94,7 +94,7 @@ pub(in crate::host) fn run_automation<'a>(
             project: !root_dir.is_empty(),
         };
         let problem = format!(
-            "The extension \"{}\" does not declare the automation \"{}\" in this session.",
+            "The plugin \"{}\" does not declare the automation \"{}\" in this session.",
             owner.extension, owner.key,
         );
         let missing = || problem.clone();
@@ -127,7 +127,7 @@ pub(in crate::host) fn run_automation<'a>(
         )
         .await
         .map_err(|_| format!(
-            "The extension \"{}\" could not start for automation \"{}\". Check its runtime and requested paths.",
+            "The plugin \"{}\" could not start for automation \"{}\". Check its runtime and requested paths.",
             owner.extension, owner.key,
         ))?;
         let scope = Arc::new(Extensions {

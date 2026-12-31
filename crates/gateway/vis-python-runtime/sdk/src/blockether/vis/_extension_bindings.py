@@ -431,7 +431,7 @@ class PackageBindings:
 
     def add_grant(self, grant: _types.ExtensionGrant) -> None:
         if self._finished:
-            raise RuntimeError("Call Extension.grant during package bind")
+            raise RuntimeError("Call Plugin.grant during package bind")
         self.grants.append(grant)
 
     def _normalize(self, data: _types.Extension) -> _types.Extension:

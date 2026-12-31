@@ -31,7 +31,7 @@ for command in commands:
 
 | Field | Meaning |
 |---|---|
-| `channel` | `web` (default) or `tui`. The list includes channel and extension commands and project templates. Use `/skill:<name>` for [skills](skills.md), which are absent from this list. |
+| `channel` | `web` (default) or `tui`. The list includes channel and plugin commands and project templates. Use `/skill:<name>` for [skills](skills.md), which are absent from this list. |
 | `saveable` | True for commands with prompt text, such as `/goal`. Keep these in prompt history. Other commands omit the field. |
 
 ## Run a prompt template or a skill
@@ -43,7 +43,7 @@ print(review.wait(timeout=600)["status"])
 checklist = session.send("/skill:release-checklist Prepare the 2.4.0 release")
 ```
 
-Text after the command name is the [template argument](project-instructions.md#prompt-templates-name) or [skill task](skills.md). Extensions win over matching templates.
+Text after the command name is the [template argument](project-instructions.md#prompt-templates-name) or [skill task](skills.md). Plugins win over matching templates.
 
 ## Set a goal
 
@@ -87,4 +87,4 @@ session.control_goal("clear")
 
 `control_goal()` works at once and returns the goal. A running turn stops before its next model call. A session without a goal, or a pause of an ended goal, raises an error with status 409. Resume starts work, so it is a message and returns a `Turn`.
 
-These calls work from outside Vis. A block or an extension cannot change your goal.
+These calls work from outside Vis. A block or a plugin cannot change your goal.

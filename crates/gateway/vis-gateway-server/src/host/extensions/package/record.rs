@@ -8,7 +8,7 @@ use vis_contract::foreign::given;
 
 /// The packages that a configuration layer declares, by the name that the user gave.
 pub(super) fn declared(layer: &Value) -> impl Iterator<Item = (&String, &Value)> {
-    let rows = document::fields(layer, &[Key::Extensions.into()]);
+    let rows = document::fields(layer, &[Key::Plugins.into()]);
     rows.into_iter().flatten()
 }
 
@@ -29,12 +29,6 @@ pub(super) struct Declared {
         skip_serializing_if = "Option::is_none"
     )]
     pub revision: Option<String>,
-    #[serde(
-        default,
-        deserialize_with = "given",
-        skip_serializing_if = "Option::is_none"
-    )]
-    pub version: Option<String>,
 }
 
 impl Declared {
@@ -114,12 +108,14 @@ mod tests {
 
     #[test]
     fn a_declaration_has_only_text() {
-        let raw = json!({"source":"owner/tool","version":"1.0.0"});
+        let raw: Value =
+            serde_json::from_str(r#"{"source":"owner/tool","revision":"abcdef"}"#).unwrap();
         assert_eq!(json!(Declared::read(&raw).unwrap()), raw);
         for raw in [
             json!({}),
             json!({"source":1}),
             json!({"source":"owner/tool","version":null}),
+            serde_json::from_str(r#"{"source":"owner/tool","version":"latest"}"#).unwrap(),
             json!({"source":"owner/tool","branch":"main"}),
         ] {
             assert_eq!(Declared::read(&raw), None, "{raw}");

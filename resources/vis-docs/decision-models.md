@@ -91,7 +91,7 @@ Use `questions` instead of `task`. You can omit `model`; it defaults to `d3-edge
 
 Test your labels on real examples before relying on the scores. They are estimates, not permission to act.
 
-## Call from a Rust extension
+## Call from a Rust plugin
 
 Use `cx.decision_models().await?` to check which models are installed. Choose a model for each call. The SDK defaults to D3 Edge for text or JSON and D1 Omni for media. It never downloads weights.
 
@@ -117,4 +117,4 @@ The request body limit is 8 MiB. Send up to 65,536 UTF-16 units for `state`, at 
 
 ## Switch from older models
 
-Remove the Decisions training extension from `vis.yml`. Download `d3-edge` and use that ID in place of any previously explicit model, checkpoint or alias. For D3 Edge without a projector, send non-null `state` and omit `images` and `files`. The gateway no longer trains or imports models. Old checkpoints are not converted or deleted.
+Remove the Decisions training plugin from `vis.yml`. Download `d3-edge` and use that ID in place of any previously explicit model, checkpoint or alias. For D3 Edge without a projector, send non-null `state` and omit `images` and `files`. The gateway no longer trains or imports models. Old checkpoints are not converted or deleted.

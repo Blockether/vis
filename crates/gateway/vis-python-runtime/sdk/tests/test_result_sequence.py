@@ -6,7 +6,7 @@ from types import ModuleType
 from typing import Annotated
 
 import pytest
-from blockether.vis import Extension, _contracts
+from blockether.vis import Plugin, _contracts
 from blockether.vis.types import Catalog, Items
 from sdk_paths import VIS, call_example
 
@@ -17,7 +17,7 @@ class Page:
 
 
 def declare(fn):
-    ext = Extension("sequences", description="Sequence tools.", alias="sequences")
+    ext = Plugin("sequences", description="Sequence tools.", alias="sequences")
     ext.tool(fn)
     return ext
 
@@ -141,14 +141,14 @@ def test_generated_docs_distinguish_same_named_records_with_different_behavior()
 
 def test_sequence_guide_example_executes_without_a_host(monkeypatch):
     repository = VIS
-    guide = (repository / "resources/vis-docs/extension-api.md").read_text(
+    guide = (repository / "resources/vis-docs/plugin-api.md").read_text(
         encoding="utf-8"
     )
     section = guide.split("### Field-backed sequences", 1)[1]
     example = section.split("```python\n", 1)[1].split("```", 1)[0]
     module = ModuleType("sequence_guide")
     monkeypatch.setitem(sys.modules, module.__name__, module)
-    module.ext = Extension("stock", description="Stock tools.", alias="stock")
+    module.ext = Plugin("stock", description="Stock tools.", alias="stock")
     exec(
         compile(
             "from __future__ import annotations\n" + example,

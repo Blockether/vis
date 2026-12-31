@@ -1,4 +1,4 @@
-"""Request access that an extension needs for an external program."""
+"""Request access that a plugin needs for an external program."""
 
 from __future__ import annotations
 

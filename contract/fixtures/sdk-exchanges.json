@@ -1,10 +1,10 @@
 {
   "version": 1,
   "exchanges": {
-    "GET /v1/apps": [
+    "GET /v1/views/live": [
       {
         "request": {
-          "path": "/v1/apps",
+          "path": "/v1/views/live",
           "headers": {
             "x-vis-client-id": "fixture",
             "x-vis-min-gateway-protocol": "22",
@@ -24,10 +24,10 @@
         }
       }
     ],
-    "GET /v1/apps/:view-id": [
+    "GET /v1/views/live/:view-id": [
       {
         "request": {
-          "path": "/v1/apps/4cc8de53-8819-49d4-abb1-a1a0b1b349d8",
+          "path": "/v1/views/live/4cc8de53-8819-49d4-abb1-a1a0b1b349d8",
           "headers": {
             "content-type": "application/json",
             "x-vis-client-id": "a",
@@ -729,10 +729,10 @@
         }
       }
     ],
-    "POST /v1/apps/:view-id/actions": [
+    "POST /v1/views/live/:view-id/actions": [
       {
         "request": {
-          "path": "/v1/apps/4cc8de53-8819-49d4-abb1-a1a0b1b349d8/actions",
+          "path": "/v1/views/live/4cc8de53-8819-49d4-abb1-a1a0b1b349d8/actions",
           "headers": {
             "content-type": "application/json",
             "x-vis-client-id": "a",

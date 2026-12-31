@@ -12,7 +12,7 @@ from types import ModuleType
 from typing import Annotated
 
 import pytest
-from blockether.vis import Extension, Shell, _binding, _contracts, errors, hitl, testing
+from blockether.vis import Plugin, Shell, _binding, _contracts, errors, hitl, testing
 from blockether.vis._declare import discover, load_entry_point
 from blockether.vis._ops import mirror_class
 from blockether.vis.types import Answer, Catalog, Items, ShellResult
@@ -29,7 +29,7 @@ def open_app(event):
 
 
 def test_decorators_declare_tools_commands_and_app_callbacks():
-    ext = Extension(
+    ext = Plugin(
         "vis-greeter", description="Small greeting tools for Vis.", alias="greeter"
     )
     assert ext.tool(greet) is greet
@@ -52,7 +52,7 @@ def test_decorators_declare_tools_commands_and_app_callbacks():
 
 def test_alias_defaults_to_the_normalized_name_when_tools_are_declared():
     module = ModuleType("greeter")
-    module.ext = Extension("vis-team-greeter", description="Greet a team.")
+    module.ext = Plugin("vis-team-greeter", description="Greet a team.")
     module.ext.tool(greet)
 
     assert discover(module)._compile()._spec()["alias"] == "team_greeter"
@@ -62,9 +62,7 @@ def test_discover_validates_and_resolves_environment_once(monkeypatch):
     module = ModuleType("greeter")
     name = "VIS_TEST_DECLARE_ENV"
     monkeypatch.delenv(name, raising=False)
-    ext = Extension(
-        "greeter", description="Greet a person.", permissions={"env": [name]}
-    )
+    ext = Plugin("greeter", description="Greet a person.", permissions={"env": [name]})
     module.ext = ext
     module.same_extension = ext
     calls = []
@@ -82,11 +80,11 @@ def test_discover_validates_and_resolves_environment_once(monkeypatch):
 
 def test_discover_rejects_missing_and_ambiguous_declarations():
     module = ModuleType("greeter")
-    with pytest.raises(errors.ExtensionNotFound, match="greeter"):
+    with pytest.raises(errors.PluginNotFound, match="greeter"):
         discover(module)
-    module.first = Extension("first", description="First extension.")
-    module.second = Extension("second", description="Second extension.")
-    with pytest.raises(errors.AmbiguousExtension, match="greeter"):
+    module.first = Plugin("first", description="First extension.")
+    module.second = Plugin("second", description="Second extension.")
+    with pytest.raises(errors.AmbiguousPlugin, match="greeter"):
         discover(module)
 
 
@@ -99,11 +97,11 @@ class SearchResult:
 class Search:
     def search(self) -> SearchResult:
         """Find matching nodes."""
-        return SearchResult(["Extension"], 1)
+        return SearchResult(["Plugin"], 1)
 
 
 def test_catalog_reads_only_public_tool_metadata():
-    ext = Extension(
+    ext = Plugin(
         "vis-graphify",
         description="Search the graph.",
         permissions={"env": ["NO_READ"]},
@@ -129,7 +127,7 @@ def test_catalog_reads_only_public_tool_metadata():
 
 
 def test_items_preserves_graphify_sequence_contract():
-    new = Extension("vis-graphify", description="Search the graph.", alias="graphify")
+    new = Plugin("vis-graphify", description="Search the graph.", alias="graphify")
     new.method(tag="verification")(Search.search)
     new.expose(Search(), name="graph")
     method = new._compile()._spec()["symbols"][0]["methods"][0]
@@ -140,7 +138,7 @@ def test_items_preserves_graphify_sequence_contract():
     assert returns["name"] == "SearchResult"
     assert returns["sequence_field"] == "nodes"
     assert [field["name"] for field in returns["fields"]] == ["nodes", "total"]
-    assert method["fn"]().nodes == ["Extension"]
+    assert method["fn"]().nodes == ["Plugin"]
 
 
 @pytest.mark.parametrize(
@@ -164,7 +162,7 @@ def test_items_rejects_invalid_backing_fields(annotations, message):
         """Find matching nodes."""
 
     search.__annotations__ = {"return": result}
-    ext = Extension("search", description="Search the graph.", alias="graphify")
+    ext = Plugin("search", description="Search the graph.", alias="graphify")
     ext.tool(search)
     with pytest.raises(TypeError, match=message):
         ext._compile()._spec()
@@ -182,7 +180,7 @@ def test_setting_uses_the_same_contract_and_reads_from_the_bound_backend():
             return self.call(op, args, binding)
 
     values = {("greeter", "enabled"): False}
-    ext = Extension("greeter", description="Greet a person.")
+    ext = Plugin("greeter", description="Greet a person.")
     enabled = ext.setting("enabled", label="Enable greetings", default=True)
     assert ext._compile()._spec()["settings"] == [
         {
@@ -203,27 +201,25 @@ def test_setting_uses_the_same_contract_and_reads_from_the_bound_backend():
 
 def test_entry_point_selects_an_extension_in_its_module(monkeypatch):
     module = ModuleType("greeter")
-    module.ext = Extension("greeter", description="Greet a person.")
-    module.other = Extension("other", description="Another extension.")
+    module.ext = Plugin("greeter", description="Greet a person.")
+    module.other = Plugin("other", description="Another extension.")
     monkeypatch.setitem(sys.modules, module.__name__, module)
     entries = metadata.EntryPoints(
         [
-            metadata.EntryPoint("greet", "greeter:ext", "vis.extensions"),
+            metadata.EntryPoint("greet", "greeter:ext", "vis.plugins"),
             metadata.EntryPoint("greet", "greeter:other", "some.other.group"),
         ]
     )
     monkeypatch.setattr(metadata, "entry_points", entries.select)
     assert load_entry_point("greet") is module.ext
-    with pytest.raises(errors.ExtensionNotFound, match="missing"):
+    with pytest.raises(errors.PluginNotFound, match="missing"):
         load_entry_point("missing")
 
 
 def test_env_names_must_match_the_extension_contract():
     from blockether.vis import _contracts
 
-    ext = Extension(
-        "greeter", description="Greet a person.", permissions={"env": ["ÇA"]}
-    )
+    ext = Plugin("greeter", description="Greet a person.", permissions={"env": ["ÇA"]})
     assert any(
         "env.0" in item
         for item in _contracts.problems("extension", "permissions", {"env": ["ÇA"]})
@@ -234,14 +230,14 @@ def test_env_names_must_match_the_extension_contract():
 
 def test_failed_validation_does_not_load_or_resolve_environment():
     module = ModuleType("greeter")
-    module.ext = Extension("", description="Greet a person.")
+    module.ext = Plugin("", description="Greet a person.")
 
     def fail_if_called(names):
         pytest.fail("Invalid declarations must not resolve environment variables")
 
     with pytest.raises(ValueError, match="requires name"):
         discover(module, resolve_env=fail_if_called)
-    module.ext = Extension("greeter", description="Greet a person.")
+    module.ext = Plugin("greeter", description="Greet a person.")
     assert discover(module) is module.ext
 
 
@@ -275,7 +271,7 @@ def test_items_in_a_non_stringized_dataclass_annotation():
         """Return one page of rows."""
 
     search.__annotations__ = {"return": namespace["Page"]}
-    ext = Extension("search", description="Find rows.", alias="find")
+    ext = Plugin("search", description="Find rows.", alias="find")
     ext.tool(search)
     contract = ext._compile()._spec()["symbols"][0]["contract"]
     assert contract["returns"]["sequence_field"] == "rows"
@@ -292,7 +288,7 @@ def test_host_callback_decorators_keep_their_wire_declarations():
         return None
 
     trigger = {"kind": "every", "seconds": 3600}
-    ext = Extension("host", description="Handle host events.")
+    ext = Plugin("host", description="Handle host events.")
     ext.keybinding("h", label="Handle an event")(handle)
     ext.keybinding("n", action="new-session")
     ext.automation("hourly", triggers=[trigger])(handle)
@@ -325,7 +321,7 @@ def test_host_callback_decorators_keep_their_wire_declarations():
 
 
 def test_a_discovered_automation_loads_without_jsonschema(monkeypatch):
-    # The Python of an extension worker may not have it. The host checks the declaration.
+    # The Python of a plugin worker may not have it. The host checks the declaration.
     from blockether.vis._symbols import Automation
 
     def build():

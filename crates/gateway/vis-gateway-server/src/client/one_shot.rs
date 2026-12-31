@@ -213,7 +213,7 @@ fn execute_session(
             root: &root.to_string_lossy(),
             runtime_id: globals.runtime.as_deref(),
             sources: Some(sources),
-            extensions: values(Name::Extensions),
+            extensions: values(Name::Plugins),
         });
         let session: SessionCreated =
             endpoint.request_for(SLOW, Method::POST, "/v1/sessions", Some(body))?;

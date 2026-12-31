@@ -2362,7 +2362,7 @@ export class GatewayClient {
         }
         signal.addEventListener('abort', abandon, { once: true });
         try {
-          await this.requestFull('PUT', path + '/client-extensions', extensions, signal, headers(id));
+          await this.requestFull('PUT', path + '/client-plugins', extensions, signal, headers(id));
           signal.throwIfAborted();
           return id;
         } catch (error) {
@@ -3540,7 +3540,7 @@ export class GatewayClient {
   async reloadExtensions(target?: SettingsTarget): Promise<ExtensionReload> {
     let reloadId: string | undefined;
     try {
-      const reload = await this.request<ExtensionReload>('POST', '/v1/extensions/reload', {
+      const reload = await this.request<ExtensionReload>('POST', '/v1/plugins/reload', {
         scope: target?.scope ?? 'global',
         target_id: target?.target_id,
       });
@@ -7350,13 +7350,13 @@ export class GatewayClient {
     // The gateway starts no app for a guest.
     if (this.isMember) return [];
     const response = await this.request<SessionAppLaunchers>(
-      'GET', `/v1/sessions/${encodeURIComponent(sid)}/app-launchers`, undefined, signal,
+      'GET', `/v1/sessions/${encodeURIComponent(sid)}/views/launchers`, undefined, signal,
     );
     return response.apps;
   }
 
   launchSessionApp(sid: string, extension: string, key: string): Promise<SessionAppLaunched> {
-    return this.request('POST', `/v1/sessions/${encodeURIComponent(sid)}/app-launchers`, { extension, key });
+    return this.request('POST', `/v1/sessions/${encodeURIComponent(sid)}/views/launchers`, { extension, key });
   }
 
   async liveViews(sid: string, signal?: AbortSignal): Promise<LiveView[]> {
@@ -7393,7 +7393,7 @@ export class GatewayClient {
    * The list is empty while the person turns global apps off.
    */
   async globalApps(signal?: AbortSignal): Promise<LiveView[]> {
-    const response = await this.request<AppList>('GET', '/v1/apps?summary=true', undefined, signal);
+    const response = await this.request<AppList>('GET', '/v1/views/live?summary=true', undefined, signal);
     return liveViewsFromWire(response.views).map(appSummary);
   }
 
@@ -7402,12 +7402,12 @@ export class GatewayClient {
    * `held` is the view that the caller has: see `readView`.
    */
   globalApp(viewId: string, signal?: AbortSignal, held?: LiveView | null): Promise<LiveView | null> {
-    return this.readView(`/v1/apps/${encodeURIComponent(viewId)}`, signal, held);
+    return this.readView(`/v1/views/live/${encodeURIComponent(viewId)}`, signal, held);
   }
 
   /** Apply one operator action to a global app. */
   globalAppAction(viewId: string, action: ViewOperatorAction): Promise<ViewOutcome> {
-    return this.request<ViewOutcome>('POST', `/v1/apps/${encodeURIComponent(viewId)}/actions`, action);
+    return this.request<ViewOutcome>('POST', `/v1/views/live/${encodeURIComponent(viewId)}/actions`, action);
   }
 
   /**

@@ -120,7 +120,7 @@ describe('machine settings disclosures', () => {
     expect(within(machines).getByRole('button', { name: 'Models' }).closest('.settings-expanded')).toBeInTheDocument();
     expect(within(machines).getByRole('button', { name: 'Models' })).toHaveClass('session-row-height', 'type-navigation-detail');
     expect(band()).toHaveTextContent('Settings / tower / General');
-    expect(screen.queryByText('Extensions')).toBeNull();
+    expect(within(machines).queryByText('Plugins')).toBeNull();
     fireEvent.click(tower);
     expect(within(machines).queryByText('Models')).toBeNull();
     expect(band()).toHaveTextContent('Settings / tower / General');

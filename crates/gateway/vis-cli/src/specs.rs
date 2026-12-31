@@ -1,14 +1,23 @@
 // CLI help text and command specifications.
 use super::{
-    Arg, AutomationAction, Automations, Extension, GatewayCommand, Kind, LocalCommand, Mcp,
-    McpAction, McpServers, Name, Projects, Providers, Run, Runtime, SessionAction, Sessions, Spec,
+    Arg, AutomationAction, Automations, GatewayCommand, Kind, LocalCommand, Mcp, McpAction,
+    McpServers, Name, Plugin, Projects, Providers, Run, Runtime, SessionAction, Sessions, Spec,
     Speech,
 };
 
-const EXTENSION_NAME_SCOPE: &[Arg] = &[
+const PANEL: Arg = Arg {
+    name: Name::Panel,
+    doc: "Select gateway panels. Use for ambiguous panel URLs such as .json.",
+    kind: Kind::Bool,
+    flag: true,
+    required: false,
+    variadic: false,
+};
+const PLUGIN_NAME_SCOPE: &[Arg] = &[
+    PANEL,
     Arg {
         name: Name::Name,
-        doc: "Installed extension name.",
+        doc: "Installed plugin name.",
         kind: Kind::Text,
         flag: false,
         required: true,
@@ -109,10 +118,10 @@ pub(super) const RUN_HELP: &[&str] = &[
     "  --persist            Save this run in the --db store (default",
     "                       ~/.vis/vis.mdb), so that --session-id can continue",
     "                       it. Without it, nothing is saved.",
-    "  --no-global          Skip ~/.vis config, extensions, AGENTS.md and skills.",
-    "  --no-project         Skip the project config, extensions, AGENTS.md and skills.",
+    "  --no-global          Skip ~/.vis config, plugins, AGENTS.md and skills.",
+    "  --no-project         Skip the project config, plugins, AGENTS.md and skills.",
     "  --vanilla            Both --no-global and --no-project. Providers stay.",
-    "  --extensions LIST    Use only these extensions (gh,py), all but these",
+    "  --plugins LIST    Use only these plugins (gh,py), all but these",
     "                       (-spel,-uplink) or none.",
     "  --debug, --verbose, -v",
     "                       Print debug logs.",
@@ -141,8 +150,8 @@ pub(super) const INSTALLATION: &[(&str, &str)] = &[
     ("uninstall", "Remove Vis from this computer."),
 ];
 
-/// Commands that a Vis extension contributes. Help lists them apart from the host commands.
-pub(super) const CONTRIBUTED: &[&[&str]] = &[&["extension", "bash"]];
+/// Commands that a Vis plugin contributes. Help lists them apart from the host commands.
+pub(super) const CONTRIBUTED: &[&[&str]] = &[&["plugin", "bash"]];
 
 /// Help sections after the description, in the Vis text.
 pub(super) const EXTRA: &[(&[&str], &str)] = &[(
@@ -316,7 +325,7 @@ pub(super) const SPECS: &[Spec] = &[
     },
     Spec {
         path: &["doctor"],
-        doc: "Diagnose config and extensions, and delete stale snapshots and old logs.",
+        doc: "Diagnose config and plugins, and delete stale snapshots and old logs.",
         usage: Some("vis-agent doctor [--purge] [--dry-run] [--days N]"),
         raw: false,
         run: Some(Run::Local(LocalCommand::Doctor)),
@@ -637,9 +646,9 @@ pub(super) const SPECS: &[Spec] = &[
         examples: &[],
     },
     Spec {
-        path: &["extension"],
-        doc: "Install and manage extension packages. Runtimes with discovery load loose files without a manifest.",
-        usage: Some("vis-agent extension <list|install|sync|versions|update|...> [args...]"),
+        path: &["plugin"],
+        doc: "Install and manage plugins.",
+        usage: Some("vis-agent plugin <list|install|remove|sync|update|bash> [args...]"),
         raw: false,
         run: None,
         args: &[],
@@ -2253,26 +2262,27 @@ pub(super) const SPECS: &[Spec] = &[
         examples: &["vis-agent mcp auth-logout linear"],
     },
     Spec {
-        path: &["extension", "list"],
-        doc: "List native packages and packages for the selected runtime.",
-        usage: Some("vis-agent extension list"),
+        path: &["plugin", "list"],
+        doc: "List native and runtime plugins. Use --panel for gateway panels.",
+        usage: Some("vis-agent plugin list [--panel]"),
         raw: false,
-        run: Some(Run::Local(LocalCommand::Extension(Extension::List))),
-        args: &[],
+        run: Some(Run::Local(LocalCommand::Plugin(Plugin::List))),
+        args: &[PANEL],
         examples: &[],
     },
     Spec {
-        path: &["extension", "install"],
-        doc: "Trust and install an extension. Unattended native installs require --sha256.",
+        path: &["plugin", "install"],
+        doc: "Install a panel, runtime or native plugin. Unattended native installs require --sha256.",
         usage: Some(
-            "vis-agent extension install SOURCE [--trust] [--allow-http] [--save] [--subdirectory PATH] [--version VERSION | --revision SHA | --sha256 DIGEST] [--project | --global]",
+            "vis-agent plugin install SOURCE --trust [--panel] [--allow-http] [--save] [--subdirectory PATH] [--revision SHA | --sha256 DIGEST] [--project | --global]",
         ),
         raw: false,
-        run: Some(Run::Local(LocalCommand::Extension(Extension::Install))),
+        run: Some(Run::Local(LocalCommand::Plugin(Plugin::Install))),
         args: &[
+            PANEL,
             Arg {
                 name: Name::Source,
-                doc: "Catalog identifier owner/repository[/folder], HTTPS URL, native release link, vis-extension.json or directory. Start a local relative path with ./",
+                doc: "Local .visplugin or direct HTTPS panel URL, directory, GitHub owner/repository[/folder] with --revision, HTTPS archive or native release link.",
                 kind: Kind::Text,
                 flag: false,
                 required: true,
@@ -2280,7 +2290,7 @@ pub(super) const SPECS: &[Spec] = &[
             },
             Arg {
                 name: Name::Trust,
-                doc: "Skip the native install summary unless a program runs outside the jail.",
+                doc: "Trust this package after reviewing its source.",
                 kind: Kind::Bool,
                 flag: true,
                 required: false,
@@ -2312,15 +2322,7 @@ pub(super) const SPECS: &[Spec] = &[
             },
             Arg {
                 name: Name::Sha256,
-                doc: "Expected SHA-256 digest of the selected archive.",
-                kind: Kind::Text,
-                flag: true,
-                required: false,
-                variadic: false,
-            },
-            Arg {
-                name: Name::Version,
-                doc: "Approved release version; defaults to the latest approved stable release.",
+                doc: "Expected lowercase SHA-256 digest of the panel file or selected archive.",
                 kind: Kind::Text,
                 flag: true,
                 required: false,
@@ -2344,7 +2346,7 @@ pub(super) const SPECS: &[Spec] = &[
             },
             Arg {
                 name: Name::Save,
-                doc: "Save the installed package in configuration for extension sync.",
+                doc: "Save the installed package in configuration for plugin sync.",
                 kind: Kind::Bool,
                 flag: true,
                 required: false,
@@ -2354,22 +2356,22 @@ pub(super) const SPECS: &[Spec] = &[
         examples: &[],
     },
     Spec {
-        path: &["extension", "remove"],
-        doc: "Remove the active native or runtime package in the chosen scope.",
-        usage: Some("vis-agent extension remove NAME [--project | --global]"),
+        path: &["plugin", "remove"],
+        doc: "Remove a plugin. Use --panel for a gateway panel.",
+        usage: Some("vis-agent plugin remove NAME [--project | --global | --panel]"),
         raw: false,
-        run: Some(Run::Local(LocalCommand::Extension(Extension::Remove))),
-        args: EXTENSION_NAME_SCOPE,
+        run: Some(Run::Local(LocalCommand::Plugin(Plugin::Remove))),
+        args: PLUGIN_NAME_SCOPE,
         examples: &[],
     },
     Spec {
-        path: &["extension", "sync"],
+        path: &["plugin", "sync"],
         doc: "Reconcile global and project YAML packages; reuse pinned sources and ready environments.",
         usage: Some(
-            "vis-agent extension sync (--trust | --dry-run) [--project | --global] [--refresh] [--prune]",
+            "vis-agent plugin sync (--trust | --dry-run) [--project | --global] [--refresh] [--prune]",
         ),
         raw: false,
-        run: Some(Run::Local(LocalCommand::Extension(Extension::Sync))),
+        run: Some(Run::Local(LocalCommand::Plugin(Plugin::Sync))),
         args: &[
             Arg {
                 name: Name::Trust,
@@ -2397,7 +2399,7 @@ pub(super) const SPECS: &[Spec] = &[
             },
             Arg {
                 name: Name::Refresh,
-                doc: "Recheck approved releases for unpinned declarations.",
+                doc: "Recheck the configured sources.",
                 kind: Kind::Bool,
                 flag: true,
                 required: false,
@@ -2423,75 +2425,50 @@ pub(super) const SPECS: &[Spec] = &[
         examples: &[],
     },
     Spec {
-        path: &["extension", "versions"],
-        doc: "List approved versions and check whether an installed extension has an update.",
-        usage: Some("vis-agent extension versions SOURCE [--subdirectory PATH] [--project]"),
-        raw: false,
-        run: Some(Run::Local(LocalCommand::Extension(Extension::Versions))),
-        args: &[
-            Arg {
-                name: Name::Source,
-                doc: "Catalog identifier owner/repository[/folder] or HTTPS repository URL.",
-                kind: Kind::Text,
-                flag: false,
-                required: true,
-                variadic: false,
-            },
-            Arg {
-                name: Name::Subdirectory,
-                doc: "Project folder; omitted uses the sole installed project or repository root.",
-                kind: Kind::Text,
-                flag: true,
-                required: false,
-                variadic: false,
-            },
-            Arg {
-                name: Name::Project,
-                doc: "Check the project installation.",
-                kind: Kind::Bool,
-                flag: true,
-                required: false,
-                variadic: false,
-            },
-        ],
-        examples: &[],
-    },
-    Spec {
-        path: &["extension", "update"],
-        doc: "Select the newest approved extension release, or the one --version names. A native update reviews its host programs again. Never updates automatically.",
+        path: &["plugin", "update"],
+        doc: "Replace an installed plugin from a reviewed source. Unattended native installs require --sha256.",
         usage: Some(
-            "vis-agent extension update SOURCE --trust [--subdirectory PATH] [--version VERSION] [--sha256 DIGEST] [--project]",
+            "vis-agent plugin update SOURCE --trust [--panel] [--allow-http] [--subdirectory PATH] [--revision SHA | --sha256 DIGEST] [--project | --global]",
         ),
         raw: false,
-        run: Some(Run::Local(LocalCommand::Extension(Extension::Update))),
+        run: Some(Run::Local(LocalCommand::Plugin(Plugin::Update))),
         args: &[
+            PANEL,
             Arg {
                 name: Name::Source,
-                doc: "Catalog identifier owner/repository[/folder] or HTTPS URL of an installation.",
+                doc: "Local .visplugin or direct HTTPS panel URL, directory, GitHub owner/repository[/folder] with --revision, HTTPS archive or native release link.",
                 kind: Kind::Text,
                 flag: false,
                 required: true,
-                variadic: false,
-            },
-            Arg {
-                name: Name::Subdirectory,
-                doc: "Project folder; required when several extensions from this repository are installed.",
-                kind: Kind::Text,
-                flag: true,
-                required: false,
                 variadic: false,
             },
             Arg {
                 name: Name::Trust,
-                doc: "Allow the reviewed source and build backend to run with your permissions.",
+                doc: "Trust this package after reviewing its source.",
                 kind: Kind::Bool,
                 flag: true,
                 required: false,
                 variadic: false,
             },
             Arg {
-                name: Name::Version,
-                doc: "Select an approved release explicitly.",
+                name: Name::AllowHttp,
+                doc: "Allow HTTP for a native release link. Use only on trusted local networks.",
+                kind: Kind::Bool,
+                flag: true,
+                required: false,
+                variadic: false,
+            },
+            Arg {
+                name: Name::Subdirectory,
+                doc: "Project folder when the source names the repository only; defaults to its root.",
+                kind: Kind::Text,
+                flag: true,
+                required: false,
+                variadic: false,
+            },
+            Arg {
+                name: Name::Revision,
+                doc: "Reviewed full Git commit SHA for a GitHub install.",
                 kind: Kind::Text,
                 flag: true,
                 required: false,
@@ -2499,7 +2476,7 @@ pub(super) const SPECS: &[Spec] = &[
             },
             Arg {
                 name: Name::Sha256,
-                doc: "Expected SHA-256 digest of the native archive; unattended native updates need it.",
+                doc: "Expected lowercase SHA-256 digest of the panel file or selected archive.",
                 kind: Kind::Text,
                 flag: true,
                 required: false,
@@ -2507,7 +2484,15 @@ pub(super) const SPECS: &[Spec] = &[
             },
             Arg {
                 name: Name::Project,
-                doc: "Change the project installation only.",
+                doc: "Install for this project only.",
+                kind: Kind::Bool,
+                flag: true,
+                required: false,
+                variadic: false,
+            },
+            Arg {
+                name: Name::Global,
+                doc: "Install for all projects (the default).",
                 kind: Kind::Bool,
                 flag: true,
                 required: false,
@@ -2517,18 +2502,18 @@ pub(super) const SPECS: &[Spec] = &[
         examples: &[],
     },
     Spec {
-        path: &["extension", "bash"],
+        path: &["plugin", "bash"],
         doc: "Attach a real terminal to a live bash process (bash op \"background\").",
-        usage: Some("vis-agent extension bash attach <id>"),
+        usage: Some("vis-agent plugin bash attach <id>"),
         raw: false,
         run: None,
         args: &[],
         examples: &[],
     },
     Spec {
-        path: &["extension", "bash", "attach"],
+        path: &["plugin", "bash", "attach"],
         doc: "Join a bash process's PTY in your terminal; Ctrl-] detaches (child keeps running).",
-        usage: Some("vis-agent extension bash attach <id> [--socket PATH]"),
+        usage: Some("vis-agent plugin bash attach <id> [--socket PATH]"),
         raw: false,
         run: Some(Run::Local(LocalCommand::ShellAttach)),
         args: &[
@@ -2550,8 +2535,8 @@ pub(super) const SPECS: &[Spec] = &[
             },
         ],
         examples: &[
-            "vis-agent extension bash attach slack-auth",
-            "vis-agent extension bash attach dev-server",
+            "vis-agent plugin bash attach slack-auth",
+            "vis-agent plugin bash attach dev-server",
         ],
     },
 ];

@@ -66,7 +66,7 @@ All six calls go under `/v1/sessions/:sid/prompt-audit`. A release gateway answe
 | `POST /v1/sessions/:sid/prompt-audit/auditor` | `{}` | `session_id` |
 | `POST /v1/sessions/:sid/prompt-audit/send` | `ids`, `note` | `turn_id` |
 
-A runtime or an extension bound to a session reads and writes the audit of its session. The auditor of a session reads and writes that session's audit, and no other, even when two sessions share a root. Anything else answers 403. The gateway sets `by` to `agent` for those calls and to `human` for yours.
+A runtime or a plugin bound to a session reads and writes the audit of its session. The auditor of a session reads and writes that session's audit, and no other, even when two sessions share a root. Anything else answers 403. The gateway sets `by` to `agent` for those calls and to `human` for yours.
 
 An unknown verdict, variant, or key answers 400. The verdicts are `keep`, `rewrite`, `move` and `question`.
 

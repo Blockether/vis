@@ -27,11 +27,11 @@ After edits, run `/reload` in each session that needs the change. Send a message
 | --- | --- |
 | Session shell commands and subprocesses | OS jail and gateway egress policy |
 | `py3` | When enabled, CPython guards for files, processes, and sockets. HTTP uses gateway policy. |
-| Trusted Python extensions and their own subprocesses | Host code outside this jail. Review extensions like build scripts. |
+| Trusted Python plugins and their own subprocesses | Host code outside this jail. Review plugins like build scripts. |
 
-Extensions can start `Shell(command, is_jailed=True)`. Each child gets the merged policy at launch.
-[`ext.grant(...)`](extension-api.md#toolchain-grants) adds fixed paths such as JDKs or caches only
-to that extension's jailed children.
+Plugins can start `Shell(command, is_jailed=True)`. Each child gets the merged policy at launch.
+[`ext.grant(...)`](plugin-api.md#toolchain-grants) adds fixed paths such as JDKs or caches only
+to that plugin's jailed children.
 
 ## Filesystem access
 
@@ -277,7 +277,7 @@ in the jail.
 
 ### Project network filters
 
-Trusted extensions can register [`network_filters`](extension-api.md#registration) for HTTP requests
+Trusted plugins can register [`network_filters`](plugin-api.md#registration) for HTTP requests
 and responses and SOCKS connections. Filter exceptions deny requests. In `py3`, `network_filter(...)` and `network_probe(...)` test
 session filters without changing gateway policy.
 
@@ -301,12 +301,12 @@ can prevent a namespace launch.
 On Linux, filtered proxy policy uses a private network namespace without routes. A proxy failure
 cuts network access.
 
-### Extension host programs
+### Plugin host programs
 
-A host program in an extension's `permissions.executables` runs in its own jail by default, even when
+A host program in a plugin's `permissions.executables` runs in its own jail by default, even when
 the session jail is off. Its profile comes only from that entry: private home and temporary
 directory, its `files`, its `network` and its `display` flag.
-[Run a host program](extension-packages.md#run-a-host-program)
+[Run a host program](plugin-packages.md#run-a-host-program)
 
 | Host | Program jail |
 | --- | --- |

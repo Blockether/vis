@@ -8,7 +8,7 @@ import os
 import threading
 from dataclasses import dataclass
 
-from blockether.vis import Agent, Extension, Session
+from blockether.vis import Agent, Plugin, Session
 from blockether.vis.activity import Activity, ActivityPresentation
 from test_engine import ActivityFeed, activity_rows, sdk_fixture
 
@@ -91,7 +91,7 @@ def test_application_extensions_identity_activity_and_session_lifetime(
             return self._value
 
     counter = Counter()
-    functions = Extension(
+    functions = Plugin(
         name="application-functions",
         alias="application",
         description="Tools backed by this application's live objects.",
@@ -113,7 +113,7 @@ def test_application_extensions_identity_activity_and_session_lifetime(
         fail_callback,
         activity=Activity(label="Fail callback", render=presentation("Fail callback")),
     )
-    methods = Extension(
+    methods = Plugin(
         name="application-counter",
         alias="counter",
         description="An existing mutable application counter.",
@@ -127,7 +127,7 @@ def test_application_extensions_identity_activity_and_session_lifetime(
         work,
         requests,
     ):
-        with Agent(work, client=client, extensions=[functions, methods]) as agent:
+        with Agent(work, client=client, plugins=[functions, methods]) as agent:
             session_id = agent.session.id
             turn = agent.send("Exercise the application callbacks.")
             seen = []
@@ -222,7 +222,7 @@ def test_cancelled_turn_does_not_reexecute_a_late_application_result(
         pending["turn"].cancel()
         return "late result"
 
-    extension = Extension(
+    extension = Plugin(
         name="application-cancel",
         alias="cancel",
         description="Deterministic cancellation from the SDK application.",
@@ -233,7 +233,7 @@ def test_cancelled_turn_does_not_reexecute_a_late_application_result(
         monkeypatch,
         tool_code="print(await cancel_from_application())",
     ) as (client, work, _):
-        with Agent(work, client=client, extensions=[extension]) as agent:
+        with Agent(work, client=client, plugins=[extension]) as agent:
             pending["turn"] = agent.send("Cancel from inside the application callback.")
             result = pending["turn"].wait(timeout=60)
             assert result["status"] == "cancelled", result

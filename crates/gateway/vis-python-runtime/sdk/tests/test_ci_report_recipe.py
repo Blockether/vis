@@ -13,7 +13,7 @@ from sdk_paths import VIS, call_example
 
 @pytest.fixture
 def recipe(monkeypatch):
-    document = VIS / "resources/vis-docs/extension-design.md"
+    document = VIS / "resources/vis-docs/plugin-design.md"
     source = re.search(
         r"```python\n# ci_report.py\n(.*?)\n```",
         document.read_text(encoding="utf-8"),

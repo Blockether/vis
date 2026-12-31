@@ -167,7 +167,9 @@ def _watch_view(
     if not isinstance(ident, str):
         raise errors.ProtocolError("live view has no id")
     path = (
-        "/v1/sessions/:sid/views/live" if "sid" in route.path_params else "/v1/apps"
+        "/v1/sessions/:sid/views/live"
+        if "sid" in route.path_params
+        else "/v1/views/live"
     ) + "/:view-id/events"
     params = {**route.path_params, "view-id": ident}
     declaration = (

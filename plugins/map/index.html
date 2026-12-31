@@ -1,38 +1,13 @@
 <!doctype html>
-<html lang="en" data-theme="blockether-light">
+<html lang="en">
 <head>
   <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; font-src data:">
-  <title>Vis · SDK map</title>
-  <style>/* styles */</style>
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; font-src data:; img-src data:">
+  <title>Vis SDK map</title>
 </head>
 <body>
-  <header>
-    <a class="brand" href="#flows/overview">
-      <svg viewBox="0 0 32 32" width="32" height="32" aria-hidden="true">
-        <path fill="var(--palette-primary)" d="M0 0h32v32H0z"/>
-        <path stroke="var(--palette-primary-fg)" stroke-width="2.5" d="M7 8h5l5 16h-2l6-16h4" fill="none"/>
-      </svg>Vis <span>/</span> SDK map
-    </a>
-    <nav id="modes" aria-label="Catalog"></nav>
-    <span id="protocol"></span>
-    <button id="theme" type="button"></button>
-  </header>
-  <button id="browse" aria-controls="browser" aria-expanded="false"></button>
-  <div id="layout">
-    <aside id="browser">
-      <div class="search">
-        <svg viewBox="0 0 20 20" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><circle cx="8" cy="8" r="5.6"/><path d="m12 12 6 6"/></svg>
-        <input id="filter" type="search" autocomplete="off" spellcheck="false">
-        <kbd>/</kbd>
-      </div>
-      <div id="scope"></div>
-      <div id="matches" aria-live="polite"></div>
-      <nav id="list" aria-label="Items"></nav>
-    </aside>
-    <main id="detail" tabindex="-1"></main>
-  </div>
+  <div id="root"></div>
   <script type="application/json" id="catalog">/* catalog */</script>
   <script>/* explorer */</script>
 </body>

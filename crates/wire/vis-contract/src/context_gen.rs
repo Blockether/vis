@@ -80,7 +80,7 @@ impl Environment {
     }
 }
 
-/// The extensions of the session.
+/// The plugins of the session.
 /// `gateway.json` `/$defs/context_extensions`.
 #[derive(Clone, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct Extensions {

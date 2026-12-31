@@ -699,7 +699,7 @@ function useMachineSections({
   const settingMachine = useMemo(() => ({ client, label: machineTitle }), [client, machineTitle]);
   const { groups, pending, rowErr, save, failure, err, load, projectExtensions } =
     useMachineCatalog(client, contextSessionId, onGroups);
-  // A Vis band and an extension under Extensions draw and save their rows the same way.
+  // A Vis band and an extension under Plugins draw and save their rows the same way.
   const settingRow = (toggle: Setting, head?: SettingHead) =>
     settingTree(
       toggle,
@@ -961,7 +961,7 @@ function useMachineCatalog(client: GatewayClient, contextSessionId?: string, onG
   const [err, setErr] = useState<string | null>(null);
   // A refusal that a row shows at its own editor, such as a presets row.
   const [rowErr, setRowErr] = useState<{ id: string; message: string } | null>(null);
-  // The project extensions of the open session; a machine reload report names them (#373).
+  // The project plugins of the open session; a machine reload report names them (#373).
   const [projectExtensions, setProjectExtensions] = useState<SettingsProjectExtensions | undefined>();
   const writes = useRef(new Map<string, boolean | string | undefined>());
   const [pending, setPending] = useState(() => new Map<string, boolean | string | undefined>());

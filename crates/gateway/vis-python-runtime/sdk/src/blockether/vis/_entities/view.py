@@ -623,7 +623,7 @@ class View(Entity[_Data]):
 
         `state` seeds client logic. Each client gets its own copy.
 
-        In a package worker, bind `on_event` with `Extension.app_action`.
+        In a package worker, bind `on_event` with `Plugin.app_action`.
         A view with validators needs this callback.
         """
         ...
@@ -659,9 +659,9 @@ class View(Entity[_Data]):
     ) -> View:
         """Attach to an app, listen for events, or reopen a keyed app after a Vis reload.
 
-        In a package worker, bind `on_event` with `Extension.app_action`.
+        In a package worker, bind `on_event` with `Plugin.app_action`.
         A view with validators needs this callback. For `on_reload`, use the
-        declared `Extension.app` callback that opens this key.
+        declared `Plugin.app` callback that opens this key.
         """
         ...
 

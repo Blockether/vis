@@ -1,7 +1,7 @@
-"""Automations that an extension declares and that call a function, no model (#456)."""
+"""Automations that a plugin declares and that call a function, no model (#456)."""
 
 import pytest
-from blockether.vis import Agent, Extension
+from blockether.vis import Agent, Plugin
 from test_agent_extension_lifecycle import gateway as gateway
 
 EVERY_HOUR = {"kind": "every", "seconds": 3600}
@@ -18,7 +18,7 @@ def declare(ext, key, *, run=sync, triggers=(EVERY_HOUR,), **options):
 
 
 def test_spec_fills_name_and_doc_and_keeps_the_callback():
-    assert declare(Extension("iceberg", description="Archive."), "iceberg-sync") == {
+    assert declare(Plugin("iceberg", description="Archive."), "iceberg-sync") == {
         "key": "iceberg-sync",
         "name": "iceberg-sync",
         "doc": "Copy the session export to the archive.",
@@ -36,7 +36,7 @@ def test_spec_keeps_given_fields():
         {"kind": "once", "at": 1893456000000},
     ]
     spec = declare(
-        Extension("iceberg", description="Archive."),
+        Plugin("iceberg", description="Archive."),
         "nightly",
         run=lambda ctx: None,
         triggers=triggers,
@@ -84,11 +84,11 @@ def test_spec_keeps_given_fields():
 def test_automation_refuses_a_broken_field(kwargs, message):
     args = {"key": "sync", "run": sync, "triggers": [EVERY_HOUR], **kwargs}
     with pytest.raises(ValueError, match=message):
-        declare(Extension("iceberg", description="Archive."), **args)
+        declare(Plugin("iceberg", description="Archive."), **args)
 
 
 def test_extension_refuses_a_repeated_key():
-    extension = Extension("iceberg", description="Archive.")
+    extension = Plugin("iceberg", description="Archive.")
     declare(extension, "sync")
     with pytest.raises(ValueError, match="repeat the key 'sync'"):
         declare(extension, "sync")
@@ -96,19 +96,19 @@ def test_extension_refuses_a_repeated_key():
 
 def test_extension_refuses_a_value_that_is_no_automation():
     with pytest.raises(TypeError, match="Automation declarations"):
-        Extension(
+        Plugin(
             name="iceberg", description="Archive.", automations=[{"key": "sync"}]
         )._compile()._spec()
 
 
 def test_client_extensions_refuse_automations(gateway):
-    extension = Extension("iceberg", description="Archive.")
+    extension = Plugin("iceberg", description="Archive.")
     extension.tool(sync)
     declare(extension, "sync")
     from blockether.vis.errors import GatewayError
 
     client, state, _ = gateway
     with pytest.raises(GatewayError, match="invalid_client_extension"):
-        with Agent("/work", client=client, extensions=[extension]):
+        with Agent("/work", client=client, plugins=[extension]):
             pytest.fail("The gateway accepted the declaration")
     assert state["manifests"] == {}

@@ -342,7 +342,7 @@ fn one_shot_keeps_resume_options_and_literal_prompt_separate() {
     assert!(args.flag(Name::Persist));
     let error = invoke(&["-p", "--session-id", "s", "--vanilla", "task"]);
     assert_eq!(error.code, 2);
-    assert!(error.stderr.starts_with("vis-agent: --no-global, --no-project, --vanilla and --extensions apply only to a new session; do not use them with --session-id\n"));
+    assert!(error.stderr.starts_with("vis-agent: --no-global, --no-project, --vanilla and --plugins apply only to a new session; do not use them with --session-id\n"));
 }
 
 #[test]
@@ -446,7 +446,7 @@ fn the_launcher_passes_desktop_arguments_to_the_child() {
 #[test]
 fn the_words_of_a_group_pick_its_commands() {
     use vis_cli::{
-        AutomationAction as Row, Automations, Extension, Mcp, McpAction, Projects, Providers,
+        AutomationAction as Row, Automations, Mcp, McpAction, Plugin, Projects, Providers,
         SessionAction, Sessions, Speech,
     };
     let gateway = |line: &str, expected: GatewayCommand| {
@@ -526,13 +526,44 @@ fn the_words_of_a_group_pick_its_commands() {
         local(line, LocalCommand::Projects(command));
     }
     for (line, command) in [
-        ("extension list", Extension::List),
-        ("extension install a", Extension::Install),
-        ("extension remove a", Extension::Remove),
-        ("extension versions a", Extension::Versions),
-        ("extension update a", Extension::Update),
-        ("extension sync", Extension::Sync),
+        ("plugin list", Plugin::List),
+        ("plugin install a", Plugin::Install),
+        ("plugin remove a", Plugin::Remove),
+        ("plugin update a", Plugin::Update),
+        ("plugin sync", Plugin::Sync),
     ] {
-        local(line, LocalCommand::Extension(command));
+        local(line, LocalCommand::Plugin(command));
+    }
+}
+
+#[test]
+fn one_plugin_command_for_gateway_panels_and_reviewed_sources() {
+    for line in [
+        "plugin install ./notice.visplugin --trust",
+        "plugin install https://example.invalid/notice.visplugin?key=a%2Fb --trust",
+        "plugin update https://example.invalid/download --trust --sha256 abc",
+        "plugin install https://example.invalid/notice.json --panel --trust",
+        "plugin update https://example.invalid/notice.json --panel --trust",
+        "plugin list --panel",
+        "plugin remove notice --panel",
+        "plugin install example/repo --revision abc --trust",
+        "plugin update example/repo --revision def --trust",
+    ] {
+        let (_, cmd) = vis_cli::parse(line.split_whitespace().map(str::to_owned));
+        assert!(matches!(cmd, vis_cli::Command::Local(_, _)), "{line}");
+    }
+    for line in [
+        "extension install hello",
+        "ext list",
+        "plugin requests",
+        "plugin approve example/repo",
+        "plugin versions example/repo",
+        "plugin install example/repo --version 1.0.0",
+    ] {
+        let (_, cmd) = vis_cli::parse(line.split_whitespace().map(str::to_owned));
+        assert!(
+            matches!(cmd, vis_cli::Command::Display(ref out) if out.code != 0),
+            "{line}"
+        );
     }
 }

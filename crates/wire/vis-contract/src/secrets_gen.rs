@@ -3,7 +3,7 @@
 crate::vocab::vocabulary! {
     /// Where a secret came from: `user` stored it through this API or pasted it, `detected` was
     /// found in text on its way to the model, `config` comes from `environment` in configuration,
-    /// `extension` was stored by an extension.
+    /// `extension` was stored by a plugin.
     /// `gateway.json` `/$defs/secret_source`.
     SecretSource {
         User => "user",

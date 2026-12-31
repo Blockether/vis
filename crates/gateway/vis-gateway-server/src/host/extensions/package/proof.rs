@@ -49,21 +49,21 @@ fn prepared_artifact_limits_count_each_file_and_directory() {
         })
     );
     assert!(!output("accepted").join(dropped).exists());
-    let global = json!({"extension_artifact_limits":{"max_bytes":0,"max_entries":2}});
+    let global = json!({"plugin_artifact_limits":{"max_bytes":0,"max_entries":2}});
     assert_eq!(artifact_limit(&global).unwrap(), (2, 0));
     assert_eq!(
         artifact_limit(&Value::Null).unwrap(),
         approval::ARTIFACT_LIMIT
     );
     let (entries, bytes) = approval::ARTIFACT_LIMIT;
-    let partial = json!({"extension_artifact_limits":{"max_entries":3}});
+    let partial = json!({"plugin_artifact_limits":{"max_entries":3}});
     assert_eq!(artifact_limit(&partial).unwrap(), (3, bytes));
     for limits in [
         json!([]),
         json!({"max_bytes":null}),
         json!({"max_entries":entries + 1}),
     ] {
-        assert!(artifact_limit(&json!({"extension_artifact_limits":limits})).is_err());
+        assert!(artifact_limit(&json!({"plugin_artifact_limits":limits})).is_err());
     }
 }
 

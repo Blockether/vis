@@ -72,6 +72,7 @@ mod log_retention;
 mod login_env;
 #[cfg(any(not(debug_assertions), test))]
 mod panic_log;
+mod plugin_download;
 #[cfg(test)]
 #[global_allocator]
 static HEAP: vis_testkit::heap::Counting = vis_testkit::heap::Counting;
@@ -633,11 +634,11 @@ pub mod runtime_store {
     ),
     all(windows, any(target_arch = "x86_64", target_arch = "aarch64"))
 ))]
-/// Native extension operations used by the selected `vis-agent` engine.
+/// Native plugin operations used by the selected `vis-agent` engine.
 pub mod native_extension {
+    pub use crate::host::extensions::package::Change;
     pub use crate::host::extensions::package::native::{
-        ApprovedRelease, ArchiveReview, Review, approved_release, inspect, inspect_directory,
-        installed_release, is_supported, publish, release_identity,
+        ArchiveReview, Review, inspect, inspect_directory, is_supported, publish, release_identity,
     };
 }
 pub use vis_cli;
@@ -756,7 +757,8 @@ impl<F: FnMut(&std::path::Path, IdentityMode, KeyStore) -> io::Result<()>> vis_c
             LocalCommand::Sessions(command) => client::sessions_command(globals, command, &args),
             LocalCommand::Projects(command) => client::projects_command(globals, command, &args),
             LocalCommand::ShellAttach => attach_shell(globals, &args),
-            LocalCommand::Extension(command) => extension_command(globals, command, &args),
+            LocalCommand::Plugin(command) => client::plugins::command(globals, command, &args)
+                .unwrap_or_else(|| plugin_command(globals, command, &args)),
             // The launcher runs them before the engine.
             LocalCommand::Runtime(_) => vis_cli::Output::unimplemented(),
         }
@@ -808,9 +810,9 @@ fn attach_shell(_: &vis_cli::Globals, _: &vis_cli::Arguments) -> vis_cli::Output
     ),
     all(windows, any(target_arch = "x86_64", target_arch = "aarch64"))
 ))]
-fn extension_command(
+fn plugin_command(
     globals: &vis_cli::Globals,
-    command: vis_cli::Extension,
+    command: vis_cli::Plugin,
     args: &vis_cli::Arguments,
 ) -> vis_cli::Output {
     match Options::new(globals, args)
@@ -828,9 +830,9 @@ fn extension_command(
     ),
     all(windows, any(target_arch = "x86_64", target_arch = "aarch64"))
 )))]
-fn extension_command(
+fn plugin_command(
     _: &vis_cli::Globals,
-    _: vis_cli::Extension,
+    _: vis_cli::Plugin,
     _: &vis_cli::Arguments,
 ) -> vis_cli::Output {
     vis_cli::Output::unimplemented()

@@ -19,7 +19,7 @@ crate::vocab::vocabulary! {
         Inactive => "inactive",
         Unavailable => "unavailable",
     }
-    /// A known client extension declaration field that failed validation. Unknown field names and
+    /// A known client plugin declaration field that failed validation. Unknown field names and
     /// values are not included.
     /// `gateway.json` `/$defs/manifest_field`.
     ManifestField {
@@ -311,11 +311,11 @@ pub struct GatewayMetrics {
     pub turn_concurrency_limit: u64,
     pub replay_events_retained: u64,
     pub env_cache_size: u64,
-    /// Kept extension scopes: one per session or project that loaded extensions.
+    /// Kept plugin scopes: one per session or project that loaded plugins.
     pub extension_scopes: u64,
-    /// Live extension workers in the kept scopes. Each lane of a shared process counts as one.
+    /// Live plugin workers in the kept scopes. Each lane of a shared process counts as one.
     pub extension_workers: u64,
-    /// Live extension worker processes in the kept scopes. A shared process counts once.
+    /// Live plugin worker processes in the kept scopes. A shared process counts once.
     pub extension_processes: u64,
     pub gateway_client_leases: u64,
     pub gateway_sse_clients: u64,

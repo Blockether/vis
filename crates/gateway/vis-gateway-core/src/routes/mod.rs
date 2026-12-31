@@ -1,6 +1,5 @@
 mod administration;
 mod agents;
-mod apps;
 mod automations;
 pub(crate) mod common;
 mod decisions;
@@ -17,6 +16,7 @@ mod inference_media;
 mod manual;
 mod mcp;
 mod models;
+mod plugins;
 mod projects;
 pub(crate) mod prompt_audit;
 mod providers;
@@ -48,7 +48,7 @@ type Area = &'static [(Method, &'static str, Handler)];
 pub(super) const AREAS: &[Area] = &[
     administration::ROUTES,
     agents::ROUTES,
-    apps::ROUTES,
+    plugins::ROUTES,
     automations::ROUTES,
     decisions::ROUTES,
     generation::ROUTES,

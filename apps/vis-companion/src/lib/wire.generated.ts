@@ -316,9 +316,9 @@ export interface SdkViewOpen {
   surfaces?: ViewAppSurfaces;
   /** The name of the settings of an app. */
   settings_name?: CommonNonBlankString;
-  /** The route decides it: a view of a session, or a global app. */
+  /** The route decides it: a view of a session, or a global view. */
   scope?: ViewAppScope;
-  /** Whether a global app comes back after a gateway restart. */
+  /** Whether a global view comes back after a gateway restart. */
   is_persistent?: boolean;
   /** The app state that the model reads with the next user message. */
   agent_note?: string;
@@ -452,7 +452,7 @@ export interface SdkShellRequest {
   args?: string[];
   /** The name used to attach to this shell process in the same session. */
   id?: string | null;
-  /** Absolute paths inside session scratch or the extension's declared writable grants. */
+  /** Absolute paths inside session scratch or the plugin's declared writable grants. */
   allow_read_write?: string[];
   /** Stop the process after this many seconds. */
   timeout?: number | null;
@@ -565,7 +565,7 @@ export interface SdkFsMetadata {
 }
 
 export interface SdkStateEntries {
-  /** The extension chooses the keys and the values of its state. */
+  /** The author chooses the keys and the values of its state. */
   value: { [key: string]: JsonValue };
 }
 
@@ -637,48 +637,48 @@ export interface PluginCommand {
   grants?: string[];
   sid?: string;
   revision?: number;
-  /** The extension defines the fields of its action. */
+  /** The author defines the fields of its action. */
   action?: { [key: string]: JsonValue };
 }
 
 export interface PluginSnapshot {
   installed: boolean;
-  /** The extension defines its tool reply. */
+  /** The author defines its tool reply. */
   result?: JsonValue;
-  /** The extension defines its state. */
+  /** The author defines its state. */
   state: JsonValue;
 }
 
 export interface PluginInvocation {
   id: string;
   sid?: string;
-  /** The extension defines its state. */
+  /** The author defines its state. */
   state: JsonValue;
-  /** The extension defines the fields of its request. */
+  /** The author defines the fields of its request. */
   request: { [key: string]: JsonValue };
 }
 
 export interface PluginWorkerReply {
   kind: 'dispatch' | 'reply';
-  /** The extension defines the fields of its action. */
+  /** The author defines the fields of its action. */
   action?: { [key: string]: JsonValue };
-  /** The extension defines its tool reply. */
+  /** The author defines its tool reply. */
   result?: JsonValue;
 }
 
 export interface SdkValue {
-  /** The extension keeps this value. */
+  /** The author chooses this value. */
   value: JsonValue;
 }
 
 export interface SdkStateUpdate {
-  /** The extension chooses the keys and the values of its state. */
+  /** The author chooses the keys and the values of its state. */
   values: { [key: string]: JsonValue };
 }
 
 export interface SdkStatePop {
   key: string;
-  /** The extension chooses the answer for a key without a value. */
+  /** The author chooses the answer for a key without a value. */
   default?: JsonValue;
 }
 
@@ -698,7 +698,7 @@ export interface SdkNotificationRequest {
 
 export interface SdkEventRequest {
   topic: BusTopic;
-  /** The extension chooses the data of the signal. */
+  /** The author chooses the data of the signal. */
   data?: JsonValue;
   scope: BusScope;
   session?: string;
@@ -1040,9 +1040,9 @@ export interface AppEnvelope {
   /** The author chooses it, as `view` of view.json. */
   view?: { [key: string]: JsonValue };
   validators?: string[];
-  /** The callback of an extension that gets the events of the view. */
+  /** The callback of a plugin that gets the events of the view. */
   on_event?: string;
-  /** The callbacks of an extension that Vis calls without an event. */
+  /** The callbacks of a plugin that Vis calls without an event. */
   hooks?: {
     reload: string;
   };
@@ -1655,7 +1655,7 @@ export interface ClientCalls {
   }[];
 }
 
-/** One TUI key binding that an extension declares: the key after C-x runs a slash command, a built-in TUI verb or an extension function. */
+/** One TUI key binding that a plugin declares: the key after C-x runs a slash command, a built-in TUI verb or a plugin function. */
 export type Keybinding = {
   /** One printable ASCII character from ! to ~, the key after C-x. */
   key: string;
@@ -1663,13 +1663,13 @@ export type Keybinding = {
   command?: string;
   /** A built-in TUI verb id in kebab case, such as new-session. */
   action?: string;
-  /** The key runs a function of the extension in the gateway. */
+  /** The key runs a function of the plugin in the gateway. */
   run?: true;
   /** The hydra and palette label. */
   label?: string;
   /** The hydra heading. */
   group?: string;
-  /** The name of the extension that declares the binding. */
+  /** The name of the plugin that declares the binding. */
   extension?: string;
 } & (
   | {
@@ -1691,7 +1691,7 @@ export type Keybinding = {
     }
 );
 
-/** The run binding that the person pressed: its extension, its declared group and its key. */
+/** The run binding that the person pressed: its plugin, its declared group and its key. */
 export interface KeybindingRun {
   extension: string;
   key: string;
@@ -1714,7 +1714,7 @@ export type NotificationEvent = {
   type: 'notification';
 } & NotificationPayload;
 
-/** The TUI key bindings of the extensions of one session, in extension order, then declaration order. */
+/** The TUI key bindings of the plugins of one session, in plugin order, then declaration order. */
 export interface KeybindingList {
   keybindings: Keybinding[];
 }
@@ -1743,11 +1743,11 @@ export interface GatewayMetrics {
   turn_concurrency_limit: number;
   replay_events_retained: number;
   env_cache_size: number;
-  /** Kept extension scopes: one per session or project that loaded extensions. */
+  /** Kept plugin scopes: one per session or project that loaded plugins. */
   extension_scopes: number;
-  /** Live extension workers in the kept scopes. */
+  /** Live plugin workers in the kept scopes. */
   extension_workers: number;
-  /** Live extension worker processes in the kept scopes. */
+  /** Live plugin worker processes in the kept scopes. */
   extension_processes: number;
   gateway_client_leases: number;
   gateway_sse_clients: number;
@@ -1846,7 +1846,7 @@ export interface ErrorDetails {
   push?: CapabilityPush;
 }
 
-/** A known client extension declaration field that failed validation. */
+/** A known client plugin declaration field that failed validation. */
 export type ManifestField =
   | 'activation'
   | 'activity'
@@ -2062,7 +2062,7 @@ export interface Settings {
   label?: string;
   revision: string;
   lineage?: SettingLevel[];
-  /** Project extensions of the context session. */
+  /** Project plugins of the context session. */
   project_extensions?: {
     target_id: string;
     label?: string;
@@ -2803,7 +2803,7 @@ export interface RuntimeList {
 export type SessionLaunchSelection = string[] | null;
 
 export type SessionCreateRequest = {
-  /** Register extensions from the live client lease on creation. */
+  /** Register plugins from the live client lease on creation. */
   client_extensions?: ClientExtensions;
   /** Select an installed runtime for the lifetime of the session. */
   runtime_id?: RuntimeRuntimeId;
@@ -2819,12 +2819,12 @@ export type SessionCreateRequest = {
   space_ids?: string[] | null;
   /** Read configuration from these tiers. */
   sources?: ('global' | 'project')[] | null;
-  /** List optional extensions to keep, or prefix each name with '-' to turn off those extensions. */
+  /** List optional plugins to keep, or prefix each name with '-' to turn off those plugins. */
   extensions?: SessionLaunchSelection;
   title?: string;
   /** A retry with the same key returns the same session. */
   idempotency_key?: string;
-  /** True creates a child of the session bound to the extension. */
+  /** True creates a child of the session bound to the plugin. */
   is_child?: boolean;
   /** The project to assign on creation. */
   project_id?: string | null;
@@ -2840,7 +2840,7 @@ export type SessionCreateRequest = {
 );
 
 export interface SessionUsage {
-  /** Null when the session has no turns and no extension children. */
+  /** Null when the session has no turns and no plugin children. */
   usage: SessionUsageTotals | null;
 }
 
@@ -2850,7 +2850,7 @@ export interface SessionUsageTotals {
   cache_read_share_percent?: number;
   cost_usd: number;
   duration_ms: number;
-  /** Usage of extension children at all depths. */
+  /** Usage of plugin children at all depths. */
   extensions?: {
     cost_usd: number;
     input_tokens: number;
@@ -3542,7 +3542,7 @@ export interface Capabilities {
   compatibility: ProtocolCompatibility;
   /** True when the turn read route accepts the optional owner_wait_ms parameter. */
   owner_turn_wait: boolean;
-  /** True when the gateway can register client extensions in the session creation request. */
+  /** True when the gateway can register client plugins in the session creation request. */
   session_create_client_extensions: boolean;
   /** True when the gateway accepts a runtime ID on session creation. */
   session_runtime_selection: boolean;
@@ -3917,7 +3917,7 @@ export interface RouterModel {
 export interface RouterProvider {
   id: string;
   label: string;
-  /** An extension or another machine owns this provider. */
+  /** A plugin or another machine owns this provider. */
   is_managed: boolean;
   /** How this gateway signs the provider in. */
   auth_kind: ProviderAuthKind | 'managed';
@@ -4610,7 +4610,7 @@ export interface ContextProject {
   primary_language?: string;
 }
 
-/** The extensions of the session. */
+/** The plugins of the session. */
 export interface ContextExtensions {
   active_count: number;
   /** The names that code in a block can import. */
@@ -5197,7 +5197,7 @@ export type BusBacklog = number;
 /** One signal that a subscriber gets. */
 export interface BusSignal {
   topic: BusTopic;
-  /** The extension chooses the data of the signal. */
+  /** The author chooses the data of the signal. */
   data: JsonValue;
   scope: BusScope;
   published_at: number;
@@ -5513,7 +5513,7 @@ export interface SpeechInvalidatedPayload {
 
 export interface SdkStateEntry {
   found: boolean;
-  /** The extension keeps this value. */
+  /** The author chooses this value. */
   value: JsonValue;
 }
 
@@ -5622,7 +5622,7 @@ export interface SdkNullValue {
 /** A secret name. */
 export type SecretName = string;
 
-/** Where a secret came from: `user` stored it through this API or pasted it, `detected` was found in text on its way to the model, `config` comes from `environment` in configuration, `extension` was stored by an extension. */
+/** Where a secret came from: `user` stored it through this API or pasted it, `detected` was found in text on its way to the model, `config` comes from `environment` in configuration, `extension` was stored by a plugin. */
 export type SecretSource = 'user' | 'detected' | 'config' | 'extension';
 
 /** A secret without its value. */
@@ -7100,22 +7100,21 @@ export type ConfigEnvironmentSourceNoLiteral = {
 
 export type ConfigEnvironment = { [key: string]: ConfigEnvironmentSourceNoLiteral | ConfigEnvironmentSource };
 
-/** Explicit extension sync declaration. */
-export interface ConfigExtensionPackage {
+/** Review the plugin source and run vis-agent plugin sync --trust. */
+export interface ConfigPluginPackage {
   source: string;
   subdirectory?: string;
   revision?: string;
-  version?: string;
 }
 
-/** Limits for prepared extension artifacts. */
-export interface ConfigExtensionArtifactLimits {
+/** Limits for prepared plugin artifacts. */
+export interface ConfigPluginArtifactLimits {
   max_bytes?: number;
   max_entries?: number;
 }
 
 /** Packages keyed by normalized manifest name. */
-export type ConfigExtensions = { [key: string]: ConfigExtensionPackage };
+export type ConfigPlugins = { [key: string]: ConfigPluginPackage };
 
 export interface ConfigConfig {
   /** Runtime for new sessions. */
@@ -7142,8 +7141,8 @@ export interface ConfigConfig {
   toggles?: { [key: string]: string | boolean | number | { [key: string]: JsonValue } | JsonValue[] | null };
   tui_settings?: ConfigTui;
   mcp?: ConfigMcp;
-  extensions?: ConfigExtensions;
-  extension_artifact_limits?: ConfigExtensionArtifactLimits;
+  plugins?: ConfigPlugins;
+  plugin_artifact_limits?: ConfigPluginArtifactLimits;
   runtime_settings?: ConfigRuntimeSettings;
   titling?: ConfigTitling;
   vision_memory?: ConfigVisionMemory;
@@ -10215,15 +10214,15 @@ export interface GatewayJsonRoutes {
   'POST /v1/sessions/:sid/views/live/:view-id/reply': { body: SdkViewReply; response: SdkViewReplyAnswer };
   'POST /v1/sessions/:sid/views/live/:view-id/submission': { body: SdkViewSubmission; response: SdkViewSubmissionAnswer };
   'POST /v1/sessions/:sid/views/live/:view-id/archive': { response: SdkViewArchived };
-  'POST /v1/apps/:view-id/close': { body: SdkViewClose; response: SdkViewStatus };
-  'GET /v1/apps/:view-id/state': { response: SdkViewState };
-  'POST /v1/apps/:view-id/reply': { body: SdkViewReply; response: SdkViewReplyAnswer };
-  'POST /v1/apps/:view-id/submission': { body: SdkViewSubmission; response: SdkViewSubmissionAnswer };
-  'POST /v1/apps/:view-id/archive': { response: SdkViewArchived };
-  'POST /v1/apps/:view-id/watch': { body: SdkViewWatch; response: SdkViewWatchReply };
-  'DELETE /v1/apps/:view-id/watch/:watch-id': { response: SdkViewWatchReply };
-  'GET /v1/apps/:view-id/watch/:watch-id': { response: SdkViewWatchReply };
-  'POST /v1/apps/:view-id/validated': { body: SdkViewValidation; response: SdkViewValidated };
+  'POST /v1/views/live/:view-id/close': { body: SdkViewClose; response: SdkViewStatus };
+  'GET /v1/views/live/:view-id/state': { response: SdkViewState };
+  'POST /v1/views/live/:view-id/reply': { body: SdkViewReply; response: SdkViewReplyAnswer };
+  'POST /v1/views/live/:view-id/submission': { body: SdkViewSubmission; response: SdkViewSubmissionAnswer };
+  'POST /v1/views/live/:view-id/archive': { response: SdkViewArchived };
+  'POST /v1/views/live/:view-id/watch': { body: SdkViewWatch; response: SdkViewWatchReply };
+  'DELETE /v1/views/live/:view-id/watch/:watch-id': { response: SdkViewWatchReply };
+  'GET /v1/views/live/:view-id/watch/:watch-id': { response: SdkViewWatchReply };
+  'POST /v1/views/live/:view-id/validated': { body: SdkViewValidation; response: SdkViewValidated };
   'GET /v1/sessions/:sid/shell': { response: SdkShellList };
   'POST /v1/sessions/:sid/shell': { body: SdkShellRequest; response: SdkShell };
   'GET /v1/sessions/:sid/shell/:shell-id': { response: SdkShell };
@@ -10253,19 +10252,19 @@ export interface GatewayJsonRoutes {
   'DELETE /v1/sessions/:sid/secrets/:name': { response: SdkFsBoolean };
   'PUT /v1/sessions/:sid/secrets/:name': { body: SecretSetRequest; response: SecretInfo };
   'POST /v1/notifications': { body: SdkNotificationRequest; response: EmptyObject };
-  'DELETE /v1/sessions/:sid/client-extensions': { response: EmptyObject };
-  'PUT /v1/sessions/:sid/client-extensions': { body: ClientExtensions; response: EmptyObject };
+  'DELETE /v1/sessions/:sid/client-plugins': { response: EmptyObject };
+  'PUT /v1/sessions/:sid/client-plugins': { body: ClientExtensions; response: EmptyObject };
   'GET /v1/sessions/:sid/client-calls': { response: ClientCalls };
   'POST /v1/sessions/:sid/client-calls/:call_id/result': { body: ClientCallResult; response: EmptyObject };
   'POST /v1/sessions/:sid/client-calls/:call_id/activity': { body: ActivityPresentation; response: EmptyObject };
-  'GET /v1/apps': { response: AppList };
+  'GET /v1/views/live': { response: AppList };
   'GET /v1/plugins': { response: PluginCatalog };
   'GET /v1/plugins/:name': { response: PluginPackage };
   'POST /v1/plugins/actions/run': { body: PluginCommand; response: PluginSnapshot };
-  'DELETE /v1/apps/:view-id': { response: SdkViewStatus };
-  'GET /v1/apps/:view-id': { response: AppView };
-  'PATCH /v1/apps/:view-id': { body: SdkViewUpdate; response: SdkViewStatus };
-  'POST /v1/apps/:view-id/actions': { body: ViewOperatorAction; response: ViewOutcome };
+  'DELETE /v1/views/live/:view-id': { response: SdkViewStatus };
+  'GET /v1/views/live/:view-id': { response: AppView };
+  'PATCH /v1/views/live/:view-id': { body: SdkViewUpdate; response: SdkViewStatus };
+  'POST /v1/views/live/:view-id/actions': { body: ViewOperatorAction; response: ViewOutcome };
   'GET /v1/capabilities': { response: Capabilities };
   'GET /v1/runtimes': { response: RuntimeList };
   'POST /v1/clients': { body?: ClientLeaseRequest; response: ClientLease };
@@ -10380,8 +10379,8 @@ export interface GatewayJsonRoutes {
   'POST /v1/sessions/:sid/resources/stop': { response: SessionResourceStop };
   'POST /v1/sessions/:sid/resume-queue': { response: TurnQueueStep };
   'POST /v1/sessions/:sid/keybindings/run': { body: KeybindingRun; response: KeybindingRunResult };
-  'GET /v1/sessions/:sid/app-launchers': { response: SessionAppLaunchers };
-  'POST /v1/sessions/:sid/app-launchers': { body: SessionAppLaunch; response: SessionAppLaunched };
+  'GET /v1/sessions/:sid/views/launchers': { response: SessionAppLaunchers };
+  'POST /v1/sessions/:sid/views/launchers': { body: SessionAppLaunch; response: SessionAppLaunched };
   'GET /v1/sessions/:sid/trajectory.json': { response: SessionAtif };
   'GET /v1/sessions/:sid/suggest': { response: SessionSuggestions };
   'GET /v1/sessions/:sid/transcript': { response: Transcript };
@@ -10401,7 +10400,7 @@ export interface GatewayJsonRoutes {
   'GET /v1/sessions/:sid/views/live/:view-id': { response: AppView };
   'PATCH /v1/sessions/:sid/views/live/:view-id': { body: SdkViewUpdate; response: SdkViewStatus };
   'GET /v1/sessions/:sid/views/live/:view-id/log': { response: ViewLog };
-  'POST /v1/sessions/:sid/apps': { body: AppDoorRequest; response: AppDoorAnswer };
+  'POST /v1/sessions/:sid/views/launch': { body: AppDoorRequest; response: AppDoorAnswer };
   'POST /v1/sessions/:sid/mcp-apps/rpc': { body: McpAppRpc; response: McpAppRpcAnswer };
   'POST /v1/sessions/:sid/voice/dictation': { response: DictationStart };
   'POST /v1/sessions/:sid/voice/live': { body: VoiceStart; response: VoiceLiveStart };
@@ -10413,7 +10412,7 @@ export interface GatewayJsonRoutes {
   'PATCH /v1/settings': { body: SettingsBatch; response: Settings };
   'POST /v1/settings': { body: SettingWrite; response: Setting };
   'POST /v1/settings/:id/preview': { body: SettingPreview; response: SettingPreviewResult };
-  'POST /v1/extensions/reload': { body: SettingsTarget; response: ExtensionReload };
+  'POST /v1/plugins/reload': { body: SettingsTarget; response: ExtensionReload };
   'DELETE /v1/speech/jobs/:job-id': { response: Forgotten };
   'GET /v1/speech/jobs/:job-id': { response: VoiceJob };
   'GET /v1/speech/model': { response: VoiceModel };

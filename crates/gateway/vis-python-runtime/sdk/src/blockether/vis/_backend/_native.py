@@ -183,7 +183,7 @@ class NativeBackend(RouteBackend):
         if route.startswith(("/v1/identity", "/v1/clients")) or route == "/v1/proxy":
             raise errors.NotSupported("this route is not available in a native session")
         if route.startswith(
-            ("/v1/sessions/:sid/client-calls", "/v1/sessions/:sid/client-extensions")
+            ("/v1/sessions/:sid/client-calls", "/v1/sessions/:sid/client-plugins")
         ):
             raise errors.NotSupported("client-owned extensions need a lease")
         body, content = options.get("body"), options.get("content")

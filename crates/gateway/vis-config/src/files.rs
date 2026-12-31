@@ -357,7 +357,7 @@ pub(crate) fn deep_merge(left: &mut Value, right: &Value, depth: usize) {
                 deep_merge(
                     before,
                     v,
-                    if depth == 0 && Key::Extensions.is(k) {
+                    if depth == 0 && Key::Plugins.is(k) {
                         1
                     } else {
                         2
@@ -449,7 +449,7 @@ impl Config {
     }
     pub fn provenance<'a>(&self, keys: &[impl Into<Step<'a>> + Copy]) -> Option<Tier> {
         let keys: Vec<&str> = keys.iter().map(|key| (*key).into().text()).collect();
-        let is_extension = keys.first().is_some_and(|key| Key::Extensions.is(key));
+        let is_extension = keys.first().is_some_and(|key| Key::Plugins.is(key));
         // A non-map ancestor replaces the entire previous subtree.
         for tier in [
             Tier::Overlay,
