@@ -2,8 +2,9 @@ import { lazy, Suspense, useState, type RefObject } from 'react';
 import { Alert } from '@/components/Alert/Alert';
 import { Button } from '@/components/Button/Button';
 import { Dialog, DialogContent } from '@/components/Dialog/Dialog';
-import { InfoIcon, PluginIcon, RefreshIcon, TrashIcon, UploadIcon } from '@/components/Icons/Icons';
+import { ChevronIcon, InfoIcon, PluginIcon, RefreshIcon, TrashIcon, UploadIcon } from '@/components/Icons/Icons';
 import { PanelLoading } from '@/components/PanelLoading/PanelLoading';
+import { PluginPermissions } from '@/components/PluginPermissions/PluginPermissions';
 import { PluginInstaller } from '@/components/PluginInstaller/PluginInstaller';
 import { SearchInput } from '@/components/SearchInput/SearchInput';
 import { Select } from '@/components/Select/Select';
@@ -51,7 +52,7 @@ export function PluginSettings({ gateways, initial, session, onClose }: Props) {
   </>;
 }
 
-type Detail = { kind: 'about' | 'open' | 'remove'; manifest: PluginManifest };
+type Detail = { kind: 'about' | 'open' | 'remove' | 'permissions'; manifest: PluginManifest };
 
 function InstalledPlugins({ client, session, onClose }: Pick<Props, 'session' | 'onClose'> & { client: GatewayClient }) {
   const catalog = usePluginCatalog(client, true);
@@ -69,6 +70,9 @@ function InstalledPlugins({ client, session, onClose }: Pick<Props, 'session' | 
   const enabled = installed.filter(item => !item.disabled).length;
   const selected = detail && entries.get(key(detail.manifest.id));
   const current = selected && selected.digest === detail?.manifest.digest ? selected : undefined;
+  // A permissions change rotates the digest. Keep the dialog only for unchanged endpoints.
+  const permissions = detail?.kind === 'permissions' && selected?.version === detail.manifest.version
+    && JSON.stringify(selected.network) === JSON.stringify(detail.manifest.network) ? selected : undefined;
   const dismiss = () => show(undefined);
 
   async function change(manifest: PluginManifest, op: 'enable' | 'disable' | 'uninstall') {
@@ -123,19 +127,24 @@ function InstalledPlugins({ client, session, onClose }: Pick<Props, 'session' | 
                   <Text variant="meta">{item.version}</Text>
                 </div>
                 <Text variant="description" as="p">{item.description}</Text>
+                {item.network && item.network.length > 0 && <Button variant="link" aria-haspopup="dialog"
+                  className="px-0 underline decoration-dotted underline-offset-2"
+                  aria-label={'Network permissions for ' + item.title} onClick={() => show({ kind: 'permissions', manifest: item })}>
+                  Network permissions · {item.grants?.length ?? 0}/{item.network.length} allowed
+                </Button>}
               </div>
             </div>
             <div className="icon-row flex items-center @max-md:order-last @max-md:w-full @max-md:justify-end">
               {!item.disabled && <Button variant="outline" aria-label={'Open ' + item.title}
-                disabled={busy} onClick={() => open(item)}>Open</Button>}
+                disabled={busy || !item.digest} onClick={() => open(item)}>Open</Button>}
               <Button variant="ghost" size="icon" title="About and permissions" aria-label={'About ' + item.title}
                 onClick={() => show({ kind: 'about', manifest: item })}><InfoIcon /></Button>
               <Button variant="ghost" size="icon" title="Update from file" aria-label={'Update ' + item.title + ' from file'}
-                disabled={busy} onClick={() => catalog.choose(item)}><UploadIcon /></Button>
+                disabled={busy || !item.digest} onClick={() => catalog.choose(item)}><UploadIcon /></Button>
               <Button variant="ghost" size="icon" title="Uninstall" aria-label={'Uninstall ' + item.title}
-                disabled={busy} onClick={() => show({ kind: 'remove', manifest: item })}><TrashIcon /></Button>
+                disabled={busy || !item.digest} onClick={() => show({ kind: 'remove', manifest: item })}><TrashIcon /></Button>
             </div>
-            <Switch label={item.title} checked={!item.disabled} disabled={busy} isBusy={saving === item.id}
+            <Switch label={item.title} checked={!item.disabled} disabled={busy || !item.digest} isBusy={saving === item.id}
               onCheckedChange={value => void change(item, value ? 'enable' : 'disable')} />
           </li>
         ))}
@@ -144,6 +153,7 @@ function InstalledPlugins({ client, session, onClose }: Pick<Props, 'session' | 
         Disabling a plugin closes its tabs and stops agent access. Your data stays on this gateway.
       </Text>}
     </SettingsPanel>
+    {permissions?.network && <NetworkDialog manifest={permissions} apply={catalog.permissions} dismiss={dismiss} />}
     {current && detail?.kind === 'about' && <Dialog variant="fit" onOpenChange={dismiss}>
       <DialogContent title={'About ' + current.title} onClose={dismiss} manageFocus>
         <div className="flex flex-col gap-(--layout-md) overflow-auto p-(--layout-gutter) type-ui wrap-anywhere">
@@ -183,4 +193,50 @@ function InstalledPlugins({ client, session, onClose }: Pick<Props, 'session' | 
       </DialogContent>
     </Dialog>}
   </>;
+}
+
+function NetworkDialog({ manifest, apply, dismiss }: {
+  manifest: PluginManifest;
+  apply: ReturnType<typeof usePluginCatalog>['permissions'];
+  dismiss: () => void;
+}) {
+  const [pending, setPending] = useState('');
+  const [error, fail] = useState('');
+  const [setup, showSetup] = useState(false);
+  const tokens = manifest.network?.filter(rule => rule.bearer) ?? [];
+  async function change(action: string, allowed: boolean) {
+    if (pending) return;
+    setPending(action);
+    fail('');
+    try {
+      await apply(manifest, action, allowed);
+    } catch {
+      fail('Could not update permissions. Reload plugins and try again.');
+    }
+    setPending('');
+  }
+  return <Dialog variant="fit" onOpenChange={dismiss}>
+    <DialogContent title={'Network permissions for ' + manifest.title} onClose={dismiss} manageFocus>
+      <div className="flex flex-col gap-(--layout-md) overflow-auto p-(--layout-gutter) type-ui wrap-anywhere">
+        <p>Allow the gateway to send requests for these server actions. The plugin has no direct network access.</p>
+        {manifest.disabled && <p className="emphasis-heading">This plugin is disabled. Your choices apply when you enable it.</p>}
+        {error && <Alert role="alert" variant="destructive">{error}</Alert>}
+        {!pending && !manifest.digest && <Alert role="alert">Permissions saved. Reload plugins to continue.</Alert>}
+        <PluginPermissions rules={manifest.network ?? []} grants={manifest.grants} pending={pending}
+          disabled={!manifest.digest} onChange={(action, allowed) => void change(action, allowed)} />
+        {tokens.length > 0 && <div>
+          <Button variant="link" aria-expanded={setup} trailingIcon={<ChevronIcon className={iconSize.mark} open={setup} />}
+            onClick={() => showSetup(!setup)}>Token setup</Button>
+          {setup && <div className="grid min-w-0 gap-(--layout-sm)">
+            <p>Create this private file for each action on the gateway. On Unix use mode 0600. Replace the token locally and renew it when it expires.</p>
+            {tokens.map(({ action, method, url }) => <div key={action} className="min-w-0 select-text face-code">
+              <p>$VIS_HOME/plugin-tokens/{manifest.id}/{action}.json</p>
+              <pre className="whitespace-pre-wrap wrap-anywhere">{JSON.stringify({ method, url, token: 'REPLACE_LOCALLY' }, null, 2)}</pre>
+            </div>)}
+          </div>}
+        </div>}
+        <Text as="p" variant="description">Changes apply to all devices on this gateway and turn off agent access. Allow the agent again in its session.</Text>
+      </div>
+    </DialogContent>
+  </Dialog>;
 }

@@ -1,4 +1,5 @@
 //! The registry owns executable packages. Per-plugin state survives uninstall.
+mod network;
 mod runtime;
 
 use super::{ApiError, NativeTurns};
@@ -27,6 +28,7 @@ pub(super) struct Registry {
     lanes: Mutex<BTreeMap<String, Weak<Lane>>>,
     packages: Mutex<Option<Packages>>,
     runtime: runtime::Runtime,
+    http: vis_llm::native::NativeHttp,
 }
 
 // Updates serialize with commits. Reading or disabling a plugin never waits for its tools.
@@ -150,7 +152,7 @@ fn validate(id: &str, p: &PluginPackage) -> Result<(), ApiError> {
             return Err(invalid());
         }
     }
-    Ok(())
+    network::validate(p)
 }
 
 fn revision(state: &Value) -> Result<u64, ApiError> {
@@ -314,7 +316,7 @@ async fn manage(
     let id = command.id;
     let was_disabled = active.is_some_and(|p| p.manifest.disabled == Some(true));
     let disabled = match command.operation {
-        Operation::Install => was_disabled,
+        Operation::Install | Operation::Permissions => was_disabled,
         Operation::Disable => true,
         Operation::Enable => false,
         Operation::Uninstall => {
@@ -331,11 +333,14 @@ async fn manage(
     } else {
         active.ok_or_else(changed)?.clone()
     };
+    if let Some(grants) = command.grants {
+        network::replace(&mut package, grants)?;
+    }
     activate(&mut package, disabled)?;
     let runtime = &host.0.plugins.runtime;
     runtime.stop(&id).await;
     // Updating a disabled package must never execute its code.
-    let result = if disabled {
+    let result = if disabled || command.operation == Operation::Permissions {
         PluginSnapshot::new(true, None)
     } else {
         match open(host, &package).await {
@@ -389,6 +394,7 @@ async fn call(
     session: Option<&str>,
     source: &str,
     input: &PluginInvocation,
+    permit: Option<network::Permit>,
 ) -> Result<Value, ApiError> {
     let pending = {
         let _guard = lane.changes.lock().await;
@@ -396,7 +402,7 @@ async fn call(
         host.0
             .plugins
             .runtime
-            .enqueue(&input.id, fingerprint, session, source, input)
+            .enqueue_network(&input.id, fingerprint, session, source, input, permit)
             .await?
     };
     pending.wait().await
@@ -412,6 +418,7 @@ async fn dispatch(
     let fingerprint = digest(p)?;
     let request = command.action.ok_or_else(invalid)?;
     let action = check_action(p, &request)?;
+    let permit = network::permit(host, p, &action.kind)?;
     let sid = if command.operation == Operation::Worker {
         let sid = command
             .sid
@@ -442,7 +449,7 @@ async fn dispatch(
     let mut input = PluginInvocation::new(id.clone(), snapshot.state, request);
     input.sid = sid;
     if let (Some(sid), Some(source)) = (&input.sid, &p.worker) {
-        let response = call(host, lane, fingerprint, Some(sid), source, &input).await?;
+        let response = call(host, lane, fingerprint, Some(sid), source, &input, None).await?;
         current(host, &id, fingerprint).await?;
         let reply: PluginWorkerReply = serde_json::from_value(response).map_err(rejected)?;
         match reply.kind {
@@ -467,7 +474,7 @@ async fn dispatch(
     if observation {
         return Ok(PluginSnapshot::new(true, input.state));
     }
-    let next = call(host, lane, fingerprint, None, &p.backend, &input).await?;
+    let next = call(host, lane, fingerprint, None, &p.backend, &input, permit).await?;
     if revision(&next)? != revision_before.saturating_add(1)
         || revision_before >= 9_007_199_254_740_991
     {
@@ -487,6 +494,7 @@ pub(super) async fn run(
     if !identifier(&command.id)
         || (command.operation != Operation::Install && command.package.is_some())
         || (command.operation != Operation::Worker && command.sid.is_some())
+        || (command.operation == Operation::Permissions) != command.grants.is_some()
     {
         return Err(invalid());
     }
@@ -505,9 +513,11 @@ pub(super) async fn run(
         return Err(changed());
     }
     match command.operation {
-        Operation::Install | Operation::Uninstall | Operation::Enable | Operation::Disable => {
-            manage(host, command, active.as_deref()).await
-        }
+        Operation::Install
+        | Operation::Uninstall
+        | Operation::Enable
+        | Operation::Disable
+        | Operation::Permissions => manage(host, command, active.as_deref()).await,
         Operation::Read | Operation::Dispatch | Operation::Worker => {
             let p = active.ok_or_else(changed)?;
             enabled(&p)?;
@@ -598,6 +608,86 @@ mod tests {
         assert_eq!(run(&h.turns, install).await.unwrap(), saved);
         h.stop().await;
     }
+    #[tokio::test]
+    async fn network_grants_are_local_to_an_activation_and_never_imported() {
+        use vis_contract::extensions::{
+            PluginNetworkRule as Rule, PluginNetworkRuleMethod as Verb,
+        };
+        let home = Home::new();
+        let h = harness(&home).await;
+        let mut p = sample();
+        let mut rule = Rule::new(
+            "increment".into(),
+            Verb::POST,
+            "https://api.example.org/send".into(),
+        );
+        rule.bearer = Some(true);
+        p.manifest.network = Some(vec![rule.clone()]);
+        p.manifest.grants = Some(vec![rule.action.clone()]);
+        assert_eq!(update(&h, p.clone()).await.unwrap_err().status, 400);
+        p.manifest.grants = None;
+        for action in ["read", "unknown"] {
+            let mut bad = rule.clone();
+            bad.action = action.into();
+            p.manifest.network = Some(vec![bad]);
+            assert_eq!(update(&h, p.clone()).await.unwrap_err().status, 400);
+        }
+        p.manifest.network = Some(vec![rule.clone(), rule.clone()]);
+        assert_eq!(update(&h, p.clone()).await.unwrap_err().status, 400);
+        p.manifest.network = Some(vec![rule]);
+        p.backend = "globalThis.invoke=async ({state,request},network)=>{if(request.kind==='read')return state??{revision:0};await network({text:'example'});return {revision:1}}".into();
+        let initial = update(&h, p.clone()).await.unwrap();
+        let mut call = command(&h, Operation::Dispatch).await;
+        call.action = Some(serde_json::from_str(r#"{"kind":"increment"}"#).unwrap());
+        call.revision = Some(0);
+        assert_eq!(run(&h.turns, call.clone()).await.unwrap_err().status, 403);
+        let mut grant = command(&h, Operation::Permissions).await;
+        for invalid in [
+            None,
+            Some(vec!["unknown".into()]),
+            Some(vec!["increment".into(); 2]),
+        ] {
+            grant.grants = invalid;
+            assert_eq!(run(&h.turns, grant.clone()).await.unwrap_err().status, 400);
+        }
+        grant.grants = Some(vec!["increment".into()]);
+        run(&h.turns, grant.clone()).await.unwrap();
+        assert_eq!(run(&h.turns, grant.clone()).await.unwrap_err().status, 409);
+        assert_eq!(run(&h.turns, call.clone()).await.unwrap_err().status, 409);
+        *h.turns.0.plugins.packages.lock().await = None;
+        let saved = package(&h.turns, "counter".into()).await.unwrap();
+        assert_eq!(saved.manifest.grants, grant.grants);
+        call.digest = saved.manifest.digest;
+        // A missing credential never reaches the network or changes the state.
+        assert_eq!(run(&h.turns, call.clone()).await.unwrap_err().status, 403);
+        assert_eq!(
+            run(&h.turns, command(&h, Operation::Read).await)
+                .await
+                .unwrap(),
+            initial
+        );
+        run(&h.turns, command(&h, Operation::Disable).await)
+            .await
+            .unwrap();
+        let mut revoke = command(&h, Operation::Permissions).await;
+        revoke.grants = Some(Vec::new());
+        run(&h.turns, revoke).await.unwrap();
+        let disabled = catalog(&h.turns).await.unwrap().plugins.pop().unwrap();
+        assert_eq!(disabled.disabled, Some(true));
+        assert!(disabled.grants.is_none());
+        run(&h.turns, command(&h, Operation::Enable).await)
+            .await
+            .unwrap();
+        grant.digest = command(&h, Operation::Permissions).await.digest;
+        run(&h.turns, grant).await.unwrap();
+        update(&h, p).await.unwrap();
+        let updated = package(&h.turns, "counter".into()).await.unwrap();
+        assert!(updated.manifest.grants.is_none());
+        call.digest = updated.manifest.digest;
+        assert_eq!(run(&h.turns, call).await.unwrap_err().status, 403);
+        h.stop().await;
+    }
+
     async fn harness(home: &Home) -> Harness {
         Harness::start(
             home,

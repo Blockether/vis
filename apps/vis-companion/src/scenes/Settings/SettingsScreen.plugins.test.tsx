@@ -2,8 +2,11 @@
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
 import { clientFor } from '@/lib/gateway';
+import { PIN, ROLE } from '@/lib/identity-transport';
+import type { PluginManifest } from '@/lib/wire.generated';
 import { mockGateway, reply } from '@/test-gateway';
 import { SessionSidebar } from '@/scenes/SessionSidebar/SessionSidebar';
+import { PluginSettings } from './PluginSettings';
 import { SettingsDialog } from './SettingsScreen';
 
 const conn = { url: 'https://owner.test', label: 'Studio', token: 'test-token' };
@@ -157,4 +160,131 @@ it('closes the selected plugin and removes its group action after a change in an
   expect(await screen.findByRole('menuitem', { name: 'Install plugin…' })).toBeVisible();
   expect(screen.queryByRole('menuitem', { name: 'Notes' })).toBeNull();
   expect(gateway.to('pluginPackage')).toHaveLength(1);
+});
+
+const syncNotes: PluginManifest = {
+  ...notes,
+  actions: [
+    { kind: 'fetch', description: 'Fetch the latest notes.', params: [] },
+    { kind: 'publish', description: 'Send a note.', params: ['title'] },
+  ],
+  network: [
+    { action: 'fetch', method: 'GET', url: 'https://public.example/notes' },
+    { action: 'publish', method: 'POST', url: 'https://api.example/notes', bearer: true },
+  ],
+  grants: ['fetch'],
+};
+
+it('keeps network permissions and the package list unavailable to gateway members', () => {
+  localStorage.setItem(PIN, 'test-gateway');
+  localStorage.setItem(ROLE, 'member');
+  const gateway = mockGateway({ plugins: { plugins: [syncNotes] } });
+  render(<PluginSettings gateways={[{ url: location.origin, label: 'Shared' }]} />);
+  fireEvent.click(screen.getByRole('button', { name: 'Show Plugins' }));
+  expect(screen.getByText(/as its owner/)).toBeVisible();
+  expect(screen.queryByRole('button', { name: /Network permissions/ })).toBeNull();
+  expect(gateway.to('plugins')).toHaveLength(0);
+});
+
+it('shows each requested endpoint and the permission reset before updating, without granting anything', async () => {
+  const gateway = mockGateway({ plugins: { plugins: [syncNotes] } });
+  const page = settings();
+  fireEvent.click(await page.findByRole('button', { name: 'Update Notes from file' }));
+  upload(JSON.stringify({ ...pkg, manifest: { ...syncNotes, grants: undefined, digest: undefined, version: '2' } }));
+  const dialog = within(await screen.findByRole('dialog', { name: 'Install plugin' }));
+  expect(dialog.getByText('GET https://public.example/notes')).toBeVisible();
+  expect(dialog.getByText('POST https://api.example/notes')).toBeVisible();
+  expect(dialog.getByText(/gateway-managed token/i)).toBeVisible();
+  expect(dialog.getByText(/resets.*network permissions/i)).toBeVisible();
+  expect(dialog.queryByRole('switch')).toBeNull();
+  expect(dialog.queryByRole('textbox')).toBeNull();
+  expect(gateway.to('runPlugin')).toHaveLength(0);
+});
+
+it('sends the complete action list on each permission change and releases the active agent', async () => {
+  let manifest = syncNotes;
+  const gateway = mockGateway({
+    plugins: () => ({ plugins: [manifest] }),
+    pluginPackage: () => ({ ...pkg, manifest }),
+    clientLease: { client_id: 'owner' }, clientRelease: { released: true }, clientExtensions: {}, clientCalls: { calls: [] },
+    runPlugin: ({ body }) => {
+      if (body && typeof body === 'object' && 'operation' in body && body.operation === 'permissions') {
+        manifest = manifest.digest === 'abc'
+          ? { ...manifest, grants: ['fetch', 'publish'], digest: 'rotated' }
+          : { ...manifest, grants: ['publish'], digest: 'latest' };
+        return { installed: true, state: null };
+      }
+      return installed;
+    },
+  });
+  const client = clientFor(conn);
+  render(<SessionSidebar client={client} sid="network-example" plugins={client} selected="plugin:notes" onSelect={vi.fn()}
+    onOpen={vi.fn()} onClose={vi.fn()} files={null} review={null} processes={null} live={null} />);
+  fireEvent.click(await screen.findByRole('button', { name: 'Agent' }));
+  await waitFor(() => expect(gateway.to('clientLease')).toHaveLength(1));
+  const page = settings();
+  fireEvent.click(await page.findByRole('button', { name: 'Network permissions for Notes' }));
+  const dialog = within(screen.getByRole('dialog', { name: 'Network permissions for Notes' }));
+  expect(dialog.getByRole('switch', { name: 'Allow fetch: on' })).toBeVisible();
+  expect(dialog.getByText('POST https://api.example/notes')).toBeVisible();
+  expect(dialog.getByText(/gateway-managed token/i)).toBeVisible();
+  fireEvent.click(dialog.getByRole('button', { name: 'Token setup' }));
+  expect(dialog.getByText('$VIS_HOME/plugin-tokens/notes/publish.json')).toBeVisible();
+  expect(dialog.getByText(/"token": "REPLACE_LOCALLY"/)).toBeVisible();
+  expect(dialog.queryByRole('textbox')).toBeNull();
+  fireEvent.click(dialog.getByRole('switch', { name: 'Allow publish: off' }));
+  await waitFor(() => expect(gateway.to('clientRelease')).toHaveLength(1));
+  await waitFor(() => expect(dialog.getByRole('switch', { name: 'Allow publish: on' })).not.toHaveAttribute('aria-disabled', 'true'));
+  fireEvent.click(dialog.getByRole('switch', { name: 'Allow fetch: on' }));
+  await waitFor(() => expect(dialog.getByRole('switch', { name: 'Allow fetch: off' })).not.toHaveAttribute('aria-disabled', 'true'));
+  const commands = gateway.to('runPlugin').map(c => c.body).filter(body =>
+    body && typeof body === 'object' && 'operation' in body && body.operation === 'permissions');
+  expect(commands).toEqual([
+    { operation: 'permissions', id: 'notes', digest: 'abc', grants: ['fetch', 'publish'] },
+    { operation: 'permissions', id: 'notes', digest: 'rotated', grants: ['publish'] },
+  ]);
+  expect(gateway.to('clientLease')).toHaveLength(1);
+});
+
+it('keeps the previous permissions on refusal and can revoke the last grant while disabled', async () => {
+  let manifest = { ...syncNotes, disabled: true };
+  const gateway = mockGateway({ plugins: () => ({ plugins: [manifest] }), runPlugin: reply(409) });
+  const page = settings();
+  fireEvent.click(await page.findByRole('button', { name: 'Network permissions for Notes' }));
+  const dialog = within(screen.getByRole('dialog', { name: 'Network permissions for Notes' }));
+  const revoke = () => fireEvent.click(dialog.getByRole('switch', { name: 'Allow fetch: on' }));
+  revoke();
+  expect(await dialog.findByRole('alert')).toBeVisible();
+  expect(dialog.getByRole('switch', { name: 'Allow fetch: on' })).toBeEnabled();
+  gateway.answer({ runPlugin: () => {
+    manifest = { ...manifest, grants: [], digest: 'rotated' };
+    return { installed: true, state: null };
+  } });
+  revoke();
+  expect(await dialog.findByRole('switch', { name: 'Allow fetch: off' })).toBeVisible();
+  expect(gateway.to('runPlugin').at(-1)?.body).toEqual({ operation: 'permissions', id: 'notes', digest: 'abc', grants: [] });
+  expect(gateway.to('pluginPackage')).toHaveLength(0);
+});
+
+it('blocks stale writes when the permission save succeeds but reloading its fingerprint fails', async () => {
+  const gateway = mockGateway({ plugins: { plugins: [syncNotes] }, runPlugin: { installed: true, state: null } });
+  const page = settings();
+  fireEvent.click(await page.findByRole('button', { name: 'Network permissions for Notes' }));
+  const dialog = within(screen.getByRole('dialog', { name: 'Network permissions for Notes' }));
+  gateway.answer({ plugins: reply(503) });
+  const toggle = dialog.getByRole('switch', { name: 'Allow fetch: on' });
+  toggle.focus();
+  fireEvent.click(toggle);
+  expect(toggle).toHaveAttribute('aria-disabled', 'true');
+  fireEvent.click(toggle);
+  expect(await dialog.findByRole('alert')).toHaveTextContent('Permissions saved');
+  expect(dialog.getByRole('switch', { name: 'Allow fetch: off' })).toHaveFocus();
+  expect(gateway.to('runPlugin')).toHaveLength(1);
+  fireEvent.keyDown(toggle, { key: 'Escape' });
+  expect(page.getByRole('button', { name: 'Open Notes' })).toBeDisabled();
+  expect(page.getByRole('button', { name: 'Uninstall Notes' })).toBeDisabled();
+  expect(page.getByRole('switch', { name: 'Notes: on' })).toBeDisabled();
+  gateway.answer({ plugins: { plugins: [{ ...syncNotes, grants: [], digest: 'rotated' }] } });
+  fireEvent.click(page.getByRole('button', { name: 'Reload plugins' }));
+  await waitFor(() => expect(page.getByRole('switch', { name: 'Notes: on' })).toBeEnabled());
 });

@@ -1,6 +1,9 @@
 {
   "name": "vis-sdk-ts",
   "private": true,
+  "scripts": {
+    "sdk:map": "node plugins/map/build.mjs"
+  },
   "bin": {
     "vis-sdk-ts-build": "plugins/sdk/build.mjs"
   },

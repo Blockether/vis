@@ -1,3 +1,4 @@
+import { validNetwork } from '../../../../plugins/sdk/network';
 import type { GatewayClient } from '../lib/gateway';
 import type { JsonValue, PluginCommand, PluginManifest, PluginPackage } from '../lib/wire.generated';
 import type { PluginCall } from './sdk/symbol';
@@ -20,6 +21,7 @@ export function isPluginPackage(value: unknown): value is PluginPackage {
     !('manifest' in value)) return false;
   const meta = value.manifest;
   return !!meta && typeof meta === 'object' &&
+    !('grants' in meta) &&
     'id' in meta && typeof meta.id === 'string' &&
     'title' in meta && typeof meta.title === 'string' &&
     'description' in meta && typeof meta.description === 'string' &&
@@ -28,7 +30,8 @@ export function isPluginPackage(value: unknown): value is PluginPackage {
     'surfaces' in meta && Array.isArray(meta.surfaces) && meta.surfaces.every(item => typeof item === 'string') &&
     'actions' in meta && Array.isArray(meta.actions) && meta.actions.every(item =>
       item && typeof item === 'object' && typeof item.kind === 'string' && typeof item.description === 'string' &&
-      Array.isArray(item.params) && item.params.every((param: unknown) => typeof param === 'string'));
+      Array.isArray(item.params) && item.params.every((param: unknown) => typeof param === 'string')) &&
+    (!('network' in meta) || validNetwork(meta.network, meta.actions.map(item => item.kind)));
 }
 
 function isState(value: JsonValue): value is PluginState {
@@ -51,6 +54,7 @@ export function pluginClient(client: GatewayClient, manifest: PluginManifest) {
     install: async (pkg: PluginPackage) => { await send({ operation: 'install', package: pkg }); },
     enable: async () => { await send({ operation: 'enable' }); },
     disable: async () => { await send({ operation: 'disable' }); },
+    permissions: async (grants: string[]) => { await send({ operation: 'permissions', grants }); },
     uninstall: async () => { await send({ operation: 'uninstall' }); },
     dispatch: (revision: number, action: PluginAction) => stateFor({ operation: 'dispatch', revision, action }),
     worker: (sid: string, action: PluginAction, signal: AbortSignal) => send({ operation: 'worker', sid, action }, signal),

@@ -1,4 +1,5 @@
 import { FileInput } from '@/components/Input/Input';
+import { PluginPermissions } from '@/components/PluginPermissions/PluginPermissions';
 import { PluginIcon } from '@/components/Icons/Icons';
 import { Alert } from '@/components/Alert/Alert';
 import { Button } from '@/components/Button/Button';
@@ -31,6 +32,12 @@ export function PluginInstaller({ catalog }: { catalog: Installer }) {
             </p>}
             <p>This plugin can access retained data for the ID <strong>{manifest.id}</strong>.</p>
             <p>Only install packages you trust. Enabled plugins run code on your gateway and in a sandboxed view on your devices.</p>
+            {Boolean(previous?.network?.length) && <p className="emphasis-heading">This update resets all network permissions.</p>}
+            {manifest.network && manifest.network.length > 0 && <section>
+              <h3 className="emphasis-heading">Network requests</h3>
+              <p className="text-dialog-hint">Access starts off. Allow individual server actions in Settings → Plugins.</p>
+              <PluginPermissions rules={manifest.network} />
+            </section>}
             <p className="text-dialog-hint">Agent access stays off until you enable it for a session.</p>
           </>}
           <div className="flex flex-wrap justify-end gap-(--layout-sm)">

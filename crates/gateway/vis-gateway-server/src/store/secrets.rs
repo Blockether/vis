@@ -36,6 +36,14 @@ fn stored(s: &SecretRow, expires_at: i64) -> db::SecretRow {
 }
 
 impl NativeStore {
+    /// Both names are validated registry identifiers. A plugin never supplies a path.
+    pub(crate) fn plugin_token(&self, id: &str, action: &str) -> std::path::PathBuf {
+        self.home
+            .join("plugin-tokens")
+            .join(id)
+            .join(format!("{action}.json"))
+    }
+
     /// The secrets of `session` and the global ones, with their values open.
     pub(crate) fn secret_rows(&self, session: String) -> StoreFuture<'_, Vec<SecretRow>> {
         self.read_now(move |r| {

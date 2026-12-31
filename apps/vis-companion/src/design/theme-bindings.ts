@@ -30,6 +30,7 @@ export const sharedBindings = new Map<string, SharedBinding>([
   ['PanelLoading', { kind: 'child', component: 'Skeleton' }],
   ['PerfOverlay', direct],
   ['PluginInstaller', direct],
+  ['PluginPermissions', direct],
   ['ProgressMeter', direct],
   ['ResizeEdge', direct],
   ['Sheet', { kind: 'child', component: 'Dialog' }],

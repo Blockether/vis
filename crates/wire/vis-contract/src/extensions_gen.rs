@@ -20,6 +20,12 @@ crate::vocab::vocabulary! {
         Enable => "enable",
         Disable => "disable",
         Uninstall => "uninstall",
+        Permissions => "permissions",
+    }
+    /// `gateway.json` `/$defs/plugin_network_rule/properties/method`.
+    PluginNetworkRuleMethod {
+        GET => "GET",
+        POST => "POST",
     }
     /// `gateway.json` `/$defs/plugin_worker_reply/properties/kind`.
     PluginWorkerReplyKind {
@@ -538,6 +544,10 @@ pub struct PluginCommand {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub digest: Option<String>,
     pub operation: PluginCommandOperation,
+    /// Full replacement of approved network actions for the permissions operation.
+    /// Bounds: `maxItems` 64.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub grants: Option<Vec<String>>,
     /// Bounds: `minLength` 1, `maxLength` 128.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub sid: Option<String>,
@@ -557,6 +567,7 @@ impl PluginCommand {
             package: None,
             digest: None,
             operation,
+            grants: None,
             sid: None,
             revision: None,
             action: None,
@@ -603,6 +614,13 @@ pub struct PluginManifest {
     /// Set by the gateway while this plugin is disabled.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub disabled: Option<bool>,
+    /// Bounds: `maxItems` 64.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub network: Option<Vec<PluginNetworkRule>>,
+    /// Network actions approved by the gateway owner for this package.
+    /// Bounds: `maxItems` 64.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub grants: Option<Vec<String>>,
     /// Bounds: `minLength` 1, `maxLength` 64.
     pub id: String,
     /// Bounds: `minLength` 1, `maxLength` 60.
@@ -634,6 +652,8 @@ impl PluginManifest {
         Self {
             digest: None,
             disabled: None,
+            network: None,
+            grants: None,
             id,
             title,
             description,
@@ -641,6 +661,42 @@ impl PluginManifest {
             icon,
             surfaces,
             actions,
+        }
+    }
+}
+
+/// `gateway.json` `/$defs/plugin_network_response`.
+#[derive(Clone, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct PluginNetworkResponse {
+    /// Bounds: `minimum` 100, `maximum` 599.
+    pub status: u64,
+    /// The server defines its JSON response. Null for authenticated requests.
+    pub body: Option<crate::open::Any>,
+}
+
+/// `gateway.json` `/$defs/plugin_network_rule`.
+#[derive(Clone, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct PluginNetworkRule {
+    /// Bounds: `minLength` 1, `maxLength` 48.
+    pub action: String,
+    pub method: PluginNetworkRuleMethod,
+    /// Exact public HTTPS endpoint. No query, fragment, credentials or port.
+    /// Bounds: `minLength` 1, `maxLength` 512.
+    pub url: String,
+    /// The gateway supplies the authorization token and returns only the HTTP status.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub bearer: Option<bool>,
+}
+
+impl PluginNetworkRule {
+    /// The required fields. Each other field is absent.
+    #[must_use]
+    pub const fn new(action: String, method: PluginNetworkRuleMethod, url: String) -> Self {
+        Self {
+            action,
+            method,
+            url,
+            bearer: None,
         }
     }
 }

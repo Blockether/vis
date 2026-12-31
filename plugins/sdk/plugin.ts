@@ -1,4 +1,8 @@
-import type { JsonValue, PluginInvocation, PluginWorkerReply } from 'vis-sdk-ts/contract';
+import type { JsonValue, PluginInvocation, PluginNetworkResponse, PluginWorkerReply } from 'vis-sdk-ts/contract';
+
+/** Call the current action's approved endpoint once. The gateway owns the URL and credentials. */
+export type PluginNetwork = (body?: JsonValue) => Promise<PluginNetworkResponse>;
+const unavailable: PluginNetwork = async () => { throw new Error('No network permission for this action.'); };
 
 type Awaitable<T> = T | Promise<T>;
 type Guard<T> = (value: unknown) => value is T;
@@ -12,12 +16,12 @@ export function defineServer<State extends { revision: number }, Request>(defini
   initial(): Awaitable<State>;
   isState: Guard<State>;
   isInvocation: Guard<Invocation<State, Request>>;
-  handle(state: State, request: Request, sid: PluginInvocation['sid']): Awaitable<State>;
+  handle(state: State, request: Request, sid: PluginInvocation['sid'], network: PluginNetwork): Awaitable<State>;
 }) {
-  return async (input: unknown): Promise<State> => {
+  return async (input: unknown, network: PluginNetwork = unavailable): Promise<State> => {
     if (!definition.isInvocation(input)) throw new Error('Invalid plugin request.');
     const state = input.state ?? await definition.initial();
-    const next = await definition.handle(state, input.request, input.sid);
+    const next = await definition.handle(state, input.request, input.sid, network);
     if (!definition.isState(next)) throw new Error('Invalid plugin response.');
     return next;
   };

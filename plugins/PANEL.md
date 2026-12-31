@@ -175,10 +175,10 @@ session ID in `sid` for session tools.
 2. In **Group actions → Install plugin…** or **Settings → Plugins →
    Install from file**, choose `notice.visplugin`.
    Open **Notice**, enter `First` and press **Save**.
-3. In an active, idle Python session press **Agent** and keep the panel visible.
+3. In an idle session with the built-in runtime press **Agent** and keep the panel visible.
    Ask the agent to execute these calls.
 
-```python
+```
 print(await notice.read())
 print(await notice.set(text="Ready"))
 print(await notice.read())
@@ -202,8 +202,9 @@ as `<id>.<kind>` when the user grants access. All declared writes become
 agent tools. Keep view-only interactions in local UI state.
 
 - Use a lowercase ASCII letter followed by lowercase letters or digits
-  for the app id, up to 64 characters. Use short Python identifiers for
+  for the app id, up to 64 characters. Use short ASCII identifiers for
   action and parameter names. All arguments are required strings.
 - Check any record version in the server before returning a changed state.
-- Both modules run in Deno without filesystem, environment, network or
-  subprocess permissions. Each call has 30 seconds.
+- Both modules run in Deno without filesystem, environment, direct network
+  or subprocess permissions. Server actions can use a gateway-approved
+  [HTTPS endpoint](README.md#network-permissions).

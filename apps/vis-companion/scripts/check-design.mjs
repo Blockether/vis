@@ -414,6 +414,15 @@ if (!only.length) {
 }
 const browser = await chromium.launch();
 try {
+  const map = await browser.newPage();
+  const sdk = await map.goto(base + 'sdk/');
+  assert(sdk?.ok(), 'Open the SDK map on the design origin');
+  assert(!(await sdk.text()).includes('CapacitorStorage.'), 'The SDK map must not seed gateway storage');
+  assert.equal(await map.locator('#catalog').count(), 1, 'Expected the SDK catalog');
+  await map.getByRole('link', { name: /Review permissions/ }).click();
+  await map.waitForURL('**#flows/network');
+  await map.getByRole('button', { name: /Match action/ }).waitFor();
+  await map.close();
   for (const [device, options] of Object.entries(devices)) {
     for (const theme of ['blockether-light', 'blockether-dark']) {
       const page = await browser.newPage({ ...options, reducedMotion: 'reduce' });

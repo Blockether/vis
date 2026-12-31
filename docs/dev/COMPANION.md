@@ -99,6 +99,9 @@ Plugins link the checkout root as `vis-sdk-ts`. Import source by name with `vis-
 `vis-sdk-ts/lib/utils` or `vis-sdk-ts/hooks/<name>`. Import `vis-sdk-ts/styles.css` directly in the plugin view.
 See the [plugin guide](../../plugins/README.md) for setup. Run `npm test` in `plugins/`
 to rebuild the public example and test the SDK. Keep personal plugins in `~/.vis/plugins/<id>/`.
+The [SDK map](http://127.0.0.1:15274/sdk/) uses the same loopback server and a separate page.
+Each refresh reads the contracts and generated bindings. Run `npm run sdk:map -- --open`
+at the repository root to build and open an offline copy.
 
 ## Theme typography
 

@@ -3,6 +3,7 @@ import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import gateway from '../../contract/schema/gateway.json' with { type: 'json' };
 import { rolldown } from 'rolldown';
+import { validNetwork } from './network.ts';
 
 if (!process.argv[2]) throw Error('Usage: vis-sdk-ts-build <app-directory>');
 const directory = resolve(process.argv[2]);
@@ -65,8 +66,8 @@ function guard(schema, value, defs) {
       const optional = fields.filter(([key]) => !schema.required.includes(key));
       if (schema.additionalProperties !== false || !fields.every(([key]) => /^[a-zA-Z]\w*$/.test(key))
         || schema.required.some(key => !Object.hasOwn(schema.properties, key))
-        || new Set(schema.required).size !== schema.required.length || (optional.length && schema !== defs.invocation)) {
-        throw Error('Use closed plugin objects with required fields.');
+        || new Set(schema.required).size !== schema.required.length || (optional.length && defs.action.oneOf.includes(schema))) {
+        throw Error('Use closed plugin objects and require every action argument.');
       }
       const count = [schema.required.length, ...optional.map(([key]) => `Number('${key}' in ${value})`)].join(' + ');
       return [
@@ -158,9 +159,12 @@ const operations = actions.map(row => {
   }
   return { kind, params, description: row.description };
 });
+if ('grants' in meta) throw Error('Only the gateway owner can set grants.');
+if ('network' in meta && !validNetwork(meta.network, [...names])) throw Error('Invalid plugin network rules.');
 const manifest = {
   id, title: schema.title, description: schema.description, version: meta.version, icon: meta.icon,
   surfaces, actions: operations,
+  network: meta.network,
 };
 const types = Object.entries(defs).map(([key, field]) => 'export type ' + prefix + title(key) + ' = ' + typeFor(field, prefix) + ';');
 const constants = [];

@@ -1620,6 +1620,16 @@ pub(super) const SHAPES: &[Shape] = &[
         "/$defs/plugin_action_spec",
         "PluginActionSpec",
     ),
+    gateway(
+        "extensions",
+        "/$defs/plugin_network_rule",
+        "PluginNetworkRule",
+    ),
+    gateway(
+        "extensions",
+        "/$defs/plugin_network_response",
+        "PluginNetworkResponse",
+    ),
     gateway("extensions", "/$defs/plugin_manifest", "PluginManifest"),
     gateway("extensions", "/$defs/plugin_package", "PluginPackage"),
     gateway("extensions", "/$defs/plugin_catalog", "PluginCatalog"),

@@ -22,7 +22,9 @@ type Props = {
 };
 
 export function PluginPanel(props: Props) {
-  return props.manifest.disabled ? null : <EnabledPlugin {...props} />;
+  if (props.manifest.disabled) return null;
+  if (!props.manifest.digest) return <PanelLoading label="Refreshing plugin…" />;
+  return <EnabledPlugin {...props} />;
 }
 
 function EnabledPlugin({ client, sid, manifest, active, onUninstalled }: Props) {

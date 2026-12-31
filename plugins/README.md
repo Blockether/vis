@@ -10,6 +10,17 @@ Start with [a working panel and a custom agent tool](PANEL.md).
 The example shows how an editor button and `await notice.set(text="Ready")`
 change the same state.
 
+## Explore the SDK
+
+Open the [SDK map](http://127.0.0.1:15274/sdk/) on the dev machine.
+Refresh to read the current contracts, bindings and package exports.
+Follow an action through the session worker, server and permission check.
+Select a route to see its input, result and client methods.
+
+Run `npm run sdk:map -- --open` at the repository root for an offline copy.
+Use `npm run sdk:map -- --out /tmp/vis-sdk.html` to choose a file.
+The map uses the public example and repository files only.
+
 ## What to import
 
 | Import | Purpose |
@@ -30,8 +41,8 @@ actions from `contract.json`. Adding a tool needs no SDK export.
 ## One gateway contract
 
 The [gateway schema](../contract/schema/gateway.json) defines each command,
-route and reply. `cargo run --bin vis-gen` writes the Rust, Python and
-TypeScript types together. The TypeScript client accepts JSON routes with
+route and reply. `cargo run --bin vis-gen` writes the Rust and SDK types
+together. The TypeScript client accepts JSON routes with
 one response shape. A separate transport handles streaming and binary data
 in Companion. The generated types describe wire values at compile time.
 
@@ -54,8 +65,8 @@ const session = await vis.request('GET /v1/sessions/:sid', { params: { sid } });
 The Python SDK uses the same endpoints through `client.routes.get_plugins()`
 and `client.routes.post_plugins_run(body=command)`. The plugin author declares
 each action once. The active session gets a standard client extension.
-Python calls `await notice.set(text="Ready")`. Babashka calls
-`@(notice/set "Ready")`. All declared parameters are strings, including ids.
+For example, use `await notice.set(text="Ready")` or
+`@(notice/set "Ready")` in the corresponding session language. All declared parameters are strings, including ids.
 A plugin runs its logic on the gateway regardless of the session language.
 
 ## Install a plugin
@@ -75,7 +86,7 @@ Manage installed packages in **Settings → Plugins** or **Group actions →
 Manage plugins…**. Updating a disabled plugin leaves it disabled.
 
 Agent access starts disabled. Open the panel in an active, idle session
-and press **Agent**. In a Python session try `print(await kanban.read())`
+and press **Agent**. In the built-in runtime try `print(await kanban.read())`
 or `await kanban.add(title="Review the release")`. Keep the session visible.
 Press **Agent** again to revoke access. Browser control shares the client
 extension slot. Without a session on the selected machine, **Open** in
@@ -165,14 +176,14 @@ See [the panel walkthrough](PANEL.md) for a minimal app and
   `x-plugin.state` names the state object in `$defs`. Give it an integer
   revision. `x-plugin.read` describes what the read tool returns.
   Define writes in `$defs.action.oneOf`. Tool arguments are required strings.
-  The generator supports closed objects with required fields, strings,
+  State objects can have optional fields. The generator supports closed objects, strings,
   string enums, safe integers, arrays and local references.
 - The builder generates `request` and `invocation` for you. It specializes
   [the gateway contract](../contract/schema/gateway.json) with your id,
   state and actions. Session tools also receive `sid`. Keep both reserved
   names out of `$defs`. See [the Kanban schema](kanban/contract.json).
 - In `server.ts`, default-export `defineServer({ initial, isState, isInvocation, handle })`.
-  Start at revision zero. The server receives `handle(state, request, sid)`.
+  Start at revision zero. The server receives `handle(state, request, sid, network)`.
   Return the current state on read and a new state at the next revision on
   a write. The gateway checks the revision before storing the change.
 - Optionally add `worker.ts`. Default-export
@@ -191,17 +202,62 @@ See [the panel walkthrough](PANEL.md) for a minimal app and
 
 The build generates `contract.ts` with types, validators and limits, plus
 `plugin.json` and the distributable package. Agent tool declarations are
-derived from the installed manifest. Each server and worker bundle exposes
-`globalThis.invoke(input)`. The package stores them in `backend` and `worker`.
+derived from the installed manifest. The gateway calls the server with
+`invoke(input, network)` and the session worker with `invoke(input)`.
+The package stores them in `backend` and `worker`.
 Without `worker.ts`, the builder omits `worker`.
 
-The gateway runs the modules in Deno with filesystem, environment, network
+The gateway runs the modules in Deno with filesystem, environment, direct network
 and subprocess access disabled. Keep durable state in the server result.
 The gateway keeps up to four processes warm. It releases them after 60
 idle seconds or under pressure. A process call has a 30 second deadline.
 Dispatch and worker requests share a 28 second total budget per request,
 including the queue and both calls. The gateway limits each module to 512 KiB, the
 view to 2 MiB, an action to 64 KiB and the entire response to 1 MiB.
+
+## Network permissions
+
+Add a rule to `x-plugin.network` in the plugin's `contract.json`.
+Each rule names an existing write action. An action can have one rule.
+
+```json
+[{"action":"submit","method":"POST","url":"https://api.example.org/items","bearer":true}]
+```
+
+Install the package. The gateway owner can allow or revoke each rule in
+**Settings → Plugins → Network permissions**. An update resets approvals.
+Changes stop running workers and invalidate existing agent access. Enable
+**Agent** again for the intended session. A grant covers future calls to
+that action from panels and authorized agents until revoked or updated.
+
+Only the server handler can use the grant. Validate the record and its
+version first. Use `await network()` for GET or send JSON for POST.
+
+```ts
+const reply = await network({ text: draft.text });
+if (reply.status !== 201) throw new Error('The service did not confirm the write.');
+```
+
+Rust constructs the request and checks the public HTTPS address. Use a
+lowercase DNS name and a path. Ports, queries, redirects and private
+addresses are blocked. The gateway allows one call per action invocation,
+up to 64 KiB of input and 15 seconds. An unauthenticated 200 can return up to
+256 KiB of JSON. Other responses have a null body.
+
+For `bearer: true`, put a private file at
+`$VIS_HOME/plugin-tokens/<plugin-id>/<action>.json` on the gateway.
+Use an owner-only directory and file mode 0600 on Unix. Match the method
+and URL exactly. Replace the token when it expires.
+
+```json
+{"method":"POST","url":"https://api.example.org/items","token":"REPLACE_LOCALLY"}
+```
+
+The gateway adds the authorization header and returns only the status.
+Keep tokens out of plugin packages, state, arguments and chat. Revoking a
+grant leaves the credential file in place. Remove it separately when done.
+An interrupted call may already have reached the service. Check the remote
+result before retrying a write.
 
 ## Theme migration
 

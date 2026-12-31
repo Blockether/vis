@@ -22,6 +22,17 @@ it('rejects duplicate host definitions and invalid manifest fields before bundli
       expect(build.stderr).toContain(reason);
     };
     reject({ ...kanban, $defs: { ...kanban.$defs, invocation: {} } }, 'reserved');
+    const rule = { action: 'add', method: 'POST', url: 'https://api.example.com/items' };
+    for (const network of [[rule, rule], [{ ...rule, action: 'read' }], [{ ...rule, action: 'missing' }],
+      [{ ...rule, token: 'forbidden' }], [{ ...rule, method: 'TRACE' }], [{ ...rule, bearer: 1 }],
+      ...['http://a.com/', 'https://a.com:443/', 'https://a.com/#t', 'https://a.com/?q', 'https://a.com/../b',
+        'https://127.0.0.1/', 'https://a@b.com/', 'https://a.com/%2e'].map(url => [{ ...rule, url }])]) {
+      reject({ ...kanban, 'x-plugin': { ...kanban['x-plugin'], network } }, 'network');
+    }
+    reject({ ...kanban, 'x-plugin': { ...kanban['x-plugin'], grants: ['add'] } }, 'grants');
+    const add = kanban.$defs.action.oneOf[0];
+    const action = { oneOf: [{ ...add, required: ['kind'] }] };
+    reject({ ...kanban, $defs: { ...kanban.$defs, action } }, 'require every action argument');
     reject({ ...kanban, title: 'a'.repeat(61) }, 'title');
     reject({ ...kanban, 'x-plugin': { ...kanban['x-plugin'], read: ' ' } }, 'description');
     reject({ ...kanban, 'x-plugin': { ...kanban['x-plugin'], state: 'missing' } }, 'state');

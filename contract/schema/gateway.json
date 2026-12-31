@@ -11110,6 +11110,26 @@
         }
       }
     },
+    "plugin_network_response": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["status", "body"],
+      "properties": {
+        "status": {"type": "integer", "minimum": 100, "maximum": 599},
+        "body": {"description": "The server defines its JSON response. Null for authenticated requests."}
+      }
+    },
+    "plugin_network_rule": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["action", "method", "url"],
+      "properties": {
+        "action": {"type": "string", "minLength": 1, "maxLength": 48},
+        "method": {"enum": ["GET", "POST"]},
+        "url": {"type": "string", "minLength": 1, "maxLength": 512, "description": "Exact public HTTPS endpoint. No query, fragment, credentials or port."},
+        "bearer": {"type": "boolean", "description": "The gateway supplies the authorization token and returns only the HTTP status."}
+      }
+    },
     "plugin_manifest": {
       "type": "object",
       "additionalProperties": false,
@@ -11125,6 +11145,8 @@
       "properties": {
         "digest": {"type":"string","description":"Gateway fingerprint of the installed package."},
         "disabled": {"type": "boolean", "description": "Set by the gateway while this plugin is disabled."},
+        "network": {"type": "array", "items": {"$ref": "#/$defs/plugin_network_rule"}, "maxItems": 64},
+        "grants": {"type": "array", "items": {"type": "string", "minLength": 1, "maxLength": 48}, "maxItems": 64, "description": "Network actions approved by the gateway owner for this package."},
         "id": {
           "type": "string",
           "minLength": 1,
@@ -11222,7 +11244,8 @@
         "id": {"type": "string", "minLength": 1, "maxLength": 80},
         "package": {"$ref": "#/$defs/plugin_package"},
         "digest": {"type":"string","description":"Fingerprint of the active package."},
-        "operation": {"enum": ["install", "read", "dispatch", "worker", "enable", "disable", "uninstall"]},
+        "operation": {"enum": ["install", "read", "dispatch", "worker", "enable", "disable", "uninstall", "permissions"]},
+        "grants": {"type": "array", "items": {"type": "string", "minLength": 1, "maxLength": 48}, "maxItems": 64, "description": "Full replacement of approved network actions for the permissions operation."},
         "sid": {"type": "string", "minLength": 1, "maxLength": 128},
         "revision": {"type": "integer", "minimum": 0},
         "action": {"description": "The extension defines the fields of its action.", "type": "object"}

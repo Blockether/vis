@@ -37,6 +37,7 @@
 //   gateway.json/$defs/plugin_command/properties/action
 //   gateway.json/$defs/plugin_invocation/properties/request
 //   gateway.json/$defs/plugin_invocation/properties/state
+//   gateway.json/$defs/plugin_network_response/properties/body
 //   gateway.json/$defs/plugin_snapshot/properties/result
 //   gateway.json/$defs/plugin_snapshot/properties/state
 //   gateway.json/$defs/plugin_worker_reply/properties/action
@@ -574,11 +575,29 @@ export interface PluginActionSpec {
   params: string[];
 }
 
+export interface PluginNetworkResponse {
+  status: number;
+  /** The server defines its JSON response. */
+  body: JsonValue;
+}
+
+export interface PluginNetworkRule {
+  action: string;
+  method: 'GET' | 'POST';
+  /** Exact public HTTPS endpoint. */
+  url: string;
+  /** The gateway supplies the authorization token and returns only the HTTP status. */
+  bearer?: boolean;
+}
+
 export interface PluginManifest {
   /** Gateway fingerprint of the installed package. */
   digest?: string;
   /** Set by the gateway while this plugin is disabled. */
   disabled?: boolean;
+  network?: PluginNetworkRule[];
+  /** Network actions approved by the gateway owner for this package. */
+  grants?: string[];
   id: string;
   title: string;
   description: string;
@@ -612,7 +631,10 @@ export interface PluginCommand {
     | 'worker'
     | 'enable'
     | 'disable'
-    | 'uninstall';
+    | 'uninstall'
+    | 'permissions';
+  /** Full replacement of approved network actions for the permissions operation. */
+  grants?: string[];
   sid?: string;
   revision?: number;
   /** The extension defines the fields of its action. */

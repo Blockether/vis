@@ -2099,6 +2099,13 @@ AppDoorAnswer: TypeAlias = (
 )
 
 
+class PluginNetworkRule(TypedDict):
+    action: str
+    method: Literal["GET", "POST"]
+    url: str
+    bearer: NotRequired[bool]
+
+
 class PluginActionSpec(TypedDict):
     kind: str
     description: str
@@ -2108,6 +2115,8 @@ class PluginActionSpec(TypedDict):
 class PluginManifest(TypedDict):
     digest: NotRequired[str]
     disabled: NotRequired[bool]
+    network: NotRequired[list[PluginNetworkRule]]
+    grants: NotRequired[list[str]]
     id: str
     title: str
     description: str
@@ -7469,7 +7478,9 @@ class PluginCommand(TypedDict):
         "enable",
         "disable",
         "uninstall",
+        "permissions",
     ]
+    grants: NotRequired[list[str]]
     sid: NotRequired[str]
     revision: NotRequired[int]
     action: NotRequired[dict[str, JSONValue]]

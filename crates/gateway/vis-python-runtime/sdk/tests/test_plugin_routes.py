@@ -15,6 +15,8 @@ def test_owner_can_disable_and_route_a_tool_to_one_session():
         response: PluginSnapshot = {"installed": True, "state": None}
         if command["operation"] == "worker":
             response["result"] = command["sid"]
+        if command["operation"] == "permissions":
+            assert command["grants"] == ["submit"]
         return 200, response
 
     async def call(url: str):
@@ -32,11 +34,20 @@ def test_owner_can_disable_and_route_a_tool_to_one_session():
     with endpoint(respond, handshake=True) as (url, calls):
         assert asyncio.run(call(url))["result"] == "first"
         with Client.gateway(url) as client:
+            client.routes.post_plugins_run(
+                body={
+                    "id": "counter",
+                    "digest": "live",
+                    "operation": "permissions",
+                    "grants": ["submit"],
+                }
+            )
             reply = client.routes.post_plugins_run(
                 body={"id": "counter", "digest": "live", "operation": "disable"}
             )
         assert reply == {"installed": True, "state": None}
         assert [json.loads(body)["operation"] for _, _, _, body in calls] == [
             "worker",
+            "permissions",
             "disable",
         ]

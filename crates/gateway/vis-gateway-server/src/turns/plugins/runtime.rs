@@ -1,4 +1,5 @@
 //! One Deno process per installed server or session worker. Only JSON crosses the pipes.
+use super::network::{Permit, REQUEST_LIMIT, Response};
 use super::{ApiError, PluginInvocation, STATE_LIMIT, Value, error, rejected};
 use serde::{Deserialize, Serialize};
 use std::{env, path::PathBuf, process::Stdio, sync::Arc, time::Duration};
@@ -10,7 +11,7 @@ use tokio::{
     time::{Instant, timeout, timeout_at},
 };
 use vis_codec::wire::json_len;
-use vis_contract::{base64::base64_encode, env::Var};
+use vis_contract::{base64::base64_encode, env::Var, nullable::Nullable};
 use vis_tools::worker::codec::{self, Framing};
 
 const CAPACITY: usize = 4;
@@ -57,6 +58,36 @@ function jsonValue(key, value) {
   }
   return value;
 }
+function networkValue(key, value) {
+  const type = typeof value;
+  if (type === 'symbol' || type === 'function' || type === 'undefined'
+      || (type === 'number' && !Number.isFinite(value))) throw new TypeError();
+  return jsonValue(key, value);
+}
+async function packet(message, replacer) {
+  const bytes = encode(stringify(message, replacer));
+  const prefix = new Bytes(4);
+  new View(prefix.buffer).setUint32(0, bytes.length);
+  await send(prefix);
+  await send(bytes);
+}
+
+// A discarded promise must never submit a request. Start only when observed.
+class NetworkCall extends Promise {
+  #start;
+  static get [Symbol.species]() { return Promise; }
+  constructor(run) {
+    let start;
+    super(resolve => { start = () => resolve(run()); });
+    this.#start = start;
+  }
+  then(ok, fail) {
+    const start = this.#start;
+    this.#start = null;
+    start?.();
+    return super.then(ok, fail);
+  }
+}
 
 // Remove direct access to control pipes and avoid mixing logs with replies.
 // The CLI permission boundary applies independently, including to imports.
@@ -68,13 +99,26 @@ globalThis.console = Object.freeze({ log(){}, info(){}, debug(){}, warn(){}, err
 await import('data:text/javascript;charset=utf-8,' + encodeURIComponent(await frame()));
 const invoke = globalThis.invoke;
 for (;;) {
-  const { nonce, input } = parse(await frame());
-  const value = await invoke(input);
-  const bytes = encode(stringify({ nonce, value }, jsonValue));
-  const prefix = new Bytes(4);
-  new View(prefix.buffer).setUint32(0, bytes.length);
-  await send(prefix);
-  await send(bytes);
+  let { nonce, input } = parse(await frame());
+  let active = true, used = false, pending = false;
+  function network(...args) {
+    if (!active || used || args.length > 1) exit(1);
+    used = pending = true;
+    return new NetworkCall(async () => {
+      if (!active) exit(1);
+      const request = { kind: 'network', nonce };
+      if (args[0] !== undefined) request.body = args[0];
+      await packet(request, networkValue);
+      const reply = parse(await frame());
+      nonce = reply.nonce;
+      pending = false;
+      return reply.response;
+    });
+  }
+  const value = await invoke(input, network);
+  active = false;
+  if (pending) exit(1);
+  await packet({ kind: 'result', nonce, value }, jsonValue);
 }
 "#;
 
@@ -105,23 +149,59 @@ fn busy() -> ApiError {
     error(429, "Plugin workers are busy. Try again.")
 }
 
+fn denied() -> ApiError {
+    error(403, "Network access is not allowed for this plugin action.")
+}
+
+fn challenge() -> Result<String, ApiError> {
+    let mut random = [0; 16];
+    getrandom::fill(&mut random).map_err(rejected)?;
+    Ok(base64_encode(&random))
+}
+
 #[derive(Serialize)]
 struct Request<'a> {
     nonce: &'a str,
     input: &'a PluginInvocation,
 }
 
+#[derive(Serialize)]
+struct NetworkAnswer<'a> {
+    nonce: &'a str,
+    response: Response,
+}
+
 #[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct Reply {
-    nonce: String,
-    // The installed plugin defines this value. The registry validates its shape.
-    value: Value,
+#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+enum Reply {
+    Result {
+        nonce: String,
+        // The installed plugin defines this value. The registry validates its shape.
+        value: Value,
+    },
+    Network {
+        nonce: String,
+        // The plugin defines the body. An absent body differs from JSON null.
+        #[serde(default)]
+        body: Nullable<Value>,
+    },
+}
+
+impl Reply {
+    fn decode(bytes: &[u8], expected: &str) -> Result<Self, ApiError> {
+        let reply: Self = serde_json::from_slice(bytes).map_err(rejected)?;
+        let (Self::Result { nonce, .. } | Self::Network { nonce, .. }) = &reply;
+        if nonce != expected {
+            return Err(rejected(()));
+        }
+        Ok(reply)
+    }
 }
 
 struct Job {
     nonce: String,
     frame: Vec<u8>,
+    network: Option<Permit>,
     deadline: Instant,
     reply: oneshot::Sender<Result<Value, ApiError>>,
     // The pool can only evict a worker with no queued or running calls.
@@ -170,9 +250,7 @@ impl Process {
         })
     }
 
-    async fn call(&mut self, nonce: &str, frame: &[u8]) -> Result<Value, ApiError> {
-        require_host_worker()?;
-        self.input.write_all(frame).await.map_err(rejected)?;
+    async fn receive(&mut self, nonce: &str) -> Result<Reply, ApiError> {
         let size = self.output.read_u32().await.map_err(rejected)? as usize;
         // Bound before allocating. Allow only the JSON envelope above the state budget.
         if size > STATE_LIMIT + 128 {
@@ -180,14 +258,46 @@ impl Process {
         }
         let mut bytes = vec![0; size];
         self.output.read_exact(&mut bytes).await.map_err(rejected)?;
-        let reply: Reply = serde_json::from_slice(&bytes).map_err(rejected)?;
-        if reply.nonce != nonce {
-            return Err(rejected(()));
+        Reply::decode(&bytes, nonce)
+    }
+
+    async fn call(
+        &mut self,
+        nonce: &str,
+        frame: &[u8],
+        network: Option<Permit>,
+    ) -> Result<Value, ApiError> {
+        require_host_worker()?;
+        self.input.write_all(frame).await.map_err(rejected)?;
+        let mut reply = self.receive(nonce).await?;
+        if let Reply::Network { body, .. } = reply {
+            let permit = network.ok_or_else(denied)?;
+            let body = body.given().map(Option::unwrap_or_default);
+            if body
+                .as_ref()
+                .is_some_and(|value| json_len(value) > REQUEST_LIMIT)
+            {
+                return Err(error(413, "Plugin network request exceeds 64 KiB."));
+            }
+            require_host_worker()?;
+            let response = permit.request(body).await?;
+            // A result written before the broker answered cannot complete this call.
+            let nonce = challenge()?;
+            let answer = NetworkAnswer {
+                nonce: &nonce,
+                response,
+            };
+            let frame = codec::encode(&answer, Framing::Length).map_err(rejected)?;
+            self.input.write_all(&frame).await.map_err(rejected)?;
+            reply = self.receive(&nonce).await?;
         }
-        if json_len(&reply.value) > STATE_LIMIT {
+        let Reply::Result { value, .. } = reply else {
+            return Err(denied());
+        };
+        if json_len(&value) > STATE_LIMIT {
             return Err(error(413, "Plugin state exceeds 1 MiB."));
         }
-        Ok(reply.value)
+        Ok(value)
     }
 }
 
@@ -216,11 +326,11 @@ async fn serve(mut jobs: mpsc::Receiver<Job>, source: String, idle: Duration) {
             if let Some(child) = current.as_mut()
                 && child.child.try_wait().map_err(rejected)?.is_none()
             {
-                return child.call(&job.nonce, &job.frame).await;
+                return child.call(&job.nonce, &job.frame, job.network).await;
             }
             current
                 .insert(Process::start(&source).await?)
-                .call(&job.nonce, &job.frame)
+                .call(&job.nonce, &job.frame, job.network)
                 .await
         };
         let result = tokio::select! {
@@ -306,28 +416,33 @@ impl Runtime {
         source: &str,
         input: &PluginInvocation,
     ) -> Result<Value, ApiError> {
-        self.enqueue(id, digest, session, source, input)
+        self.enqueue_network(id, digest, session, source, input, None)
             .await?
             .wait()
             .await
     }
 
-    pub(super) async fn enqueue(
+    pub(super) async fn enqueue_network(
         &self,
         id: &str,
         digest: &str,
         session: Option<&str>,
         source: &str,
         input: &PluginInvocation,
+        network: Option<Permit>,
     ) -> Result<Pending, ApiError> {
         require_host_worker()?;
         let deadline = Instant::now() + self.deadline;
         if source.len() > MAX_SOURCE || json_len(input) > MAX_INPUT {
             return Err(error(413, "Plugin input exceeds its size limit."));
         }
-        let mut random = [0; 16];
-        getrandom::fill(&mut random).map_err(rejected)?;
-        let nonce = base64_encode(&random);
+        if network.is_some() {
+            let action = super::Action::deserialize(&input.request).map_err(|_| denied())?;
+            if session.is_some() || !super::word(&action.kind) || action.kind == "read" {
+                return Err(denied());
+            }
+        }
+        let nonce = challenge()?;
         let frame = codec::encode(
             &Request {
                 nonce: &nonce,
@@ -359,6 +474,7 @@ impl Runtime {
             let job = Job {
                 nonce,
                 frame,
+                network,
                 deadline,
                 reply,
                 lease: worker.lease.clone(),
@@ -461,11 +577,161 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn network_denies_read_and_session_calls_without_a_permit() {
+        let runtime = Runtime::default();
+        let source = "globalThis.invoke = async (_, network) => await network();";
+        for sid in [None, Some("session")] {
+            let failure = call(&runtime, "read", sid, source).await.unwrap_err();
+            assert_eq!(failure.status, 403);
+        }
+    }
+
+    #[test]
+    fn network_frames_must_match_the_call_and_cannot_supply_grants() {
+        for bad in [
+            r#"{"kind":"network","nonce":"stale"}"#,
+            r#"{"kind":"network","nonce":"ok","permit":true}"#,
+            r#"{"kind":"network","nonce":"ok","value":1}"#,
+            r#"{"kind":"network","nonce":"ok","body":1,"body":2}"#,
+            r#"{"kind":"result","nonce":"ok","value":1,"body":2}"#,
+            r#"{"kind":"network"}"#,
+        ] {
+            assert!(Reply::decode(bad.as_bytes(), "ok").is_err(), "{bad}");
+        }
+        let absent = Reply::decode(br#"{"kind":"network","nonce":"ok"}"#, "ok").unwrap();
+        let null = Reply::decode(br#"{"kind":"network","nonce":"ok","body":null}"#, "ok").unwrap();
+        assert!(matches!(
+            absent,
+            Reply::Network {
+                body: Nullable::Absent,
+                ..
+            }
+        ));
+        assert!(matches!(
+            null,
+            Reply::Network {
+                body: Nullable::Null,
+                ..
+            }
+        ));
+    }
+
+    #[tokio::test]
+    async fn network_rejects_misplaced_worker_and_read_permits_before_running_code() {
+        let runtime = Runtime::default();
+        let mut data = input();
+        for (session, request) in [
+            (Some("session"), r#"{"kind":"submit"}"#),
+            (None, r#"{"kind":"read"}"#),
+            (None, "{}"),
+        ] {
+            data.request = serde_json::from_str(request).unwrap();
+            let result = runtime
+                .enqueue_network(
+                    "counter",
+                    "read",
+                    session,
+                    COUNTER,
+                    &data,
+                    Some(Permit::fixture()),
+                )
+                .await;
+            assert_eq!(result.err().unwrap().status, 403);
+        }
+        assert!(runtime.workers.lock().await.is_empty());
+    }
+
+    async fn network_call(
+        runtime: &Runtime,
+        digest: &str,
+        source: &str,
+        data: &PluginInvocation,
+    ) -> Result<Value, ApiError> {
+        let mut data = data.clone();
+        data.request = serde_json::from_str(r#"{"kind":"submit"}"#).unwrap();
+        runtime
+            .enqueue_network(
+                "counter",
+                digest,
+                None,
+                source,
+                &data,
+                Some(Permit::fixture()),
+            )
+            .await?
+            .wait()
+            .await
+    }
+
+    #[tokio::test]
+    async fn network_serves_one_optional_body_without_leaking_permits_between_calls() {
+        let runtime = Runtime::default();
+        let source = "let n = 0; globalThis.invoke = async ({state}, network) => {
+            const result = await (state ? network(state) : network());
+            return [++n, result.status, result.body];
+        };";
+        let mut data = input();
+        for n in 1..=2 {
+            let result = network_call(&runtime, "same", source, &data).await.unwrap();
+            let (count, status, body): (u32, u16, Value) = serde_json::from_value(result).unwrap();
+            assert_eq!(count, n);
+            assert_eq!(status, 201);
+            assert_eq!(body, data.state.take().unwrap_or_default());
+            data.state = Some(Value::String("fixture".to_owned()));
+        }
+        let denied = call(&runtime, "same", None, source).await.unwrap_err();
+        assert_eq!(denied.status, 403);
+    }
+
+    #[tokio::test]
+    async fn network_refuses_duplicate_unfinished_invalid_or_oversized_requests() {
+        let runtime = Runtime::default();
+        for (index, body) in [
+            "await network(); return network();",
+            "return Promise.all([network(), network()]);",
+            "network(); return 1;",
+            "network(); await new Promise(resolve => setTimeout(resolve, 25)); return 1;",
+            "return network(null, 'extra');",
+            "return network(Symbol());",
+            "return network('x'.repeat(65536));",
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let source = format!("globalThis.invoke = async (_, network) => {{ {body} }};");
+            let result = network_call(&runtime, &index.to_string(), &source, &input()).await;
+            assert!(result.is_err(), "{body}");
+        }
+    }
+
+    #[tokio::test]
+    async fn network_cannot_be_saved_for_a_future_invocation() {
+        let runtime = Runtime::default();
+        let source = "let saved; globalThis.invoke = (_, network) => {
+            if (saved) return saved();
+            saved = network;
+            return 42;
+        };";
+        assert_eq!(
+            network_call(&runtime, "saved", source, &input())
+                .await
+                .unwrap(),
+            42
+        );
+        assert!(
+            network_call(&runtime, "saved", source, &input())
+                .await
+                .is_err()
+        );
+    }
+
+    #[tokio::test]
     async fn workers_have_no_host_bindings_and_enforce_budgets() {
         let runtime = Runtime::default();
-        let check = "globalThis.invoke = () => [typeof process, typeof Deno, typeof Worker, typeof require, typeof fetch]";
+        let check = "globalThis.invoke = () => [typeof process, typeof Deno, typeof Worker,
+            typeof require, typeof fetch, typeof WebSocket, typeof EventSource]";
         let value = call(&runtime, "host", None, check).await.unwrap();
-        assert_eq!(value, Value::Array(vec![Value::from("undefined"); 5]));
+        assert_eq!(value, Value::Array(vec![Value::from("undefined"); 7]));
         for (index, source) in [
             "globalThis.invoke=()=>process.env",
             "globalThis.invoke=()=>require('fs')",
@@ -545,11 +811,11 @@ mod tests {
     async fn stop_discards_queued_calls_even_if_the_caller_has_not_started_waiting() {
         let runtime = Runtime::default();
         let first = runtime
-            .enqueue("counter", "old", None, SLOW, &input())
+            .enqueue_network("counter", "old", None, SLOW, &input(), None)
             .await
             .unwrap();
         let queued = runtime
-            .enqueue("counter", "old", None, SLOW, &input())
+            .enqueue_network("counter", "old", None, SLOW, &input(), None)
             .await
             .unwrap();
         runtime.stop("counter").await;

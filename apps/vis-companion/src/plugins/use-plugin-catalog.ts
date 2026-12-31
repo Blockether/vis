@@ -159,7 +159,8 @@ export function usePluginCatalog(client: GatewayClient | undefined, visible: boo
     try {
       const previous = target.current ?? entries.get(id);
       await pluginClient(client, previous ?? { ...manifest, digest: undefined }).install(candidate);
-      store.notify();
+      if (previous) store.patch(manifest.id, { ...manifest, disabled: previous.disabled, digest: undefined, grants: [] });
+      else store.notify();
       const installed = (await store.refresh())?.get(id);
       target.current = undefined;
       setCandidate(undefined);
@@ -181,6 +182,18 @@ export function usePluginCatalog(client: GatewayClient | undefined, visible: boo
     await store.refresh();
   }
 
-  return { entries, loaded, failure, refresh: store.refresh, change,
+  async function permissions(manifest: PluginManifest, action: string, allowed: boolean) {
+    if (!client || client.isMember || !manifest.digest || !manifest.network?.some(rule => rule.action === action)) {
+      throw new Error('Reload plugins before changing permissions.');
+    }
+    const grants = manifest.network.map(rule => rule.action)
+      .filter(name => name === action ? allowed : manifest.grants?.includes(name));
+    await pluginClient(client, manifest).permissions(grants);
+    // Drop the agent immediately, even if the new fingerprint is slow to arrive.
+    store.patch(manifest.id, { ...manifest, digest: undefined, grants });
+    await store.refresh();
+  }
+
+  return { entries, loaded, failure, refresh: store.refresh, change, permissions,
     choose, remove: store.patch, candidate, input, inspect, error, close, busy, install };
 }

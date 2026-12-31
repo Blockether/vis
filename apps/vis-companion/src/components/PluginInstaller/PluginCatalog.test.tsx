@@ -56,3 +56,18 @@ it('confirms replacement with the previous fingerprint and opens the new install
   expect(gateway.to('runPlugin')[0].body).toEqual({ operation: 'install', id: 'board', package: pkg, digest: 'old' });
   expect(screen.getByText('new')).toBeVisible();
 });
+
+it.each([
+  { grants: ['sync'] },
+  { network: { method: 'GET' } },
+  { network: [{ action: 'sync', method: 'PUT', url: 'https://api.example/notes' }] },
+  { network: [{ action: 'missing', method: 'GET', url: 'https://api.example/notes' }] },
+  { network: [{ action: 'sync', method: 'GET', url: 'https://api.example/notes?secret=synthetic' }] },
+])('refuses preapproved permissions and invalid endpoints before preview %#', async (value) => {
+  const gateway = mockGateway({ plugins: { plugins: [] } });
+  open();
+  upload(JSON.stringify({ ...pkg, manifest: { ...manifest, actions: [{ kind: 'sync', params: [], description: 'Fetch.' }], ...value } }));
+  expect(await screen.findByRole('alert')).toHaveTextContent('.visplugin');
+  expect(screen.queryByText(/synthetic/)).toBeNull();
+  expect(gateway.to('runPlugin')).toHaveLength(0);
+});

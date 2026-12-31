@@ -51,3 +51,19 @@ it('checks the original kind when an asynchronous handler reassigns its request'
   });
   await expect(invoke({ ...read })).rejects.toThrow(/worker response/);
 });
+
+it('passes the gateway request function only to the server handler', async () => {
+  const invoke = defineServer({
+    isInvocation, isState: isBoard,
+    initial: () => ({ revision: 0, cards: [] }),
+    async handle(state, _request, _sid, network) {
+      const response = await network({ title: 'Ship' });
+      return { ...state, revision: response.status };
+    },
+  });
+  const result = await invoke({ ...read, request: { kind: 'add', title: 'Ship' } }, async body => {
+    expect(body).toEqual({ title: 'Ship' });
+    return { status: 201, body: null };
+  });
+  expect(result.revision).toBe(201);
+});
