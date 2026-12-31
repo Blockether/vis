@@ -1,5 +1,6 @@
 //! The row of each member in the main store. The row is pinned outside the
 //! database, so nobody becomes its owner through a name in the database.
+use super::council::MainStore;
 use super::{Invalid, projects::Projects};
 use crate::{
     identity_files::bootstrap::personal::{MainPin, Membership},
@@ -7,13 +8,11 @@ use crate::{
 };
 use std::{
     collections::{HashMap, HashSet},
-    path::PathBuf,
     sync::Arc,
 };
 use vis_codec::{future::BoxFuture, lock::Lock};
 use vis_crypto::IdentityId;
 use vis_gateway_core::membership::Role;
-use vis_store_sqlite::SqliteStore;
 
 pub(crate) type Taking = BoxFuture<'static, Result<String, Invalid>>;
 /// Stops all work in the sessions of one owner row.
@@ -24,7 +23,7 @@ pub(crate) type EndWork =
 pub(crate) struct Seats {
     store: ProjectStore,
     /// The directory of the main store.
-    main: PathBuf,
+    main: MainStore,
     /// The checked row of each admission in this gateway run.
     held: Arc<Lock<HashMap<[u8; 32], String>>>,
     /// The admissions that ended in this gateway run.
@@ -64,7 +63,7 @@ fn a_removal_before_the_final_binding_keeps_the_folder_closed() {
 }
 
 impl Seats {
-    pub(crate) fn new(projects: &Projects, main: PathBuf) -> Self {
+    pub(crate) fn new(projects: &Projects, main: MainStore) -> Self {
         Self {
             store: projects.store.clone(),
             main,
@@ -85,7 +84,7 @@ impl Seats {
         if people.is_empty() {
             return Ok(());
         }
-        let store = SqliteStore::open(&self.main).map_err(|_| Invalid)?;
+        let store = self.main.open().map_err(|_| Invalid)?;
         for (human, membership) in people {
             if let Ok((files, row)) = MainPin::existing(base, gateway, human, membership, &store) {
                 crate::host::runtime::member::bind(&files, &row).map_err(|_| Invalid)?;
@@ -109,7 +108,7 @@ impl Seats {
                     return Err(vis_store::Error::Closed);
                 }
                 let closed = |_| vis_store::Error::Closed;
-                let row = pin.row(&SqliteStore::open(&main)?).map_err(closed)?;
+                let row = pin.row(&main.open()?).map_err(closed)?;
                 let files = pin.files().map_err(closed)?;
                 let root = files.to_str().ok_or(vis_store::Error::Closed)?;
                 requests.personal(&row, root)?;
@@ -137,7 +136,8 @@ impl Seats {
 }
 impl<I: super::Installation> super::Site<I> {
     pub(super) fn seed_owner(&self, seats: &Seats) -> Result<(), Invalid> {
-        self.installation.seed_owner(self.gateway(), &seats.main)
+        self.installation
+            .seed_owner(self.gateway(), seats.main.path())
     }
     pub(crate) fn restore_seats(&self, seats: &Seats) -> Result<(), Invalid> {
         let Some(state) = &self.state else {

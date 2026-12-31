@@ -10,6 +10,154 @@ use vis_store::{AttachmentStore as _, SessionStore as _, Store as _, TurnStore a
 #[path = "persistence_faults.rs"]
 mod persistence_faults;
 
+#[cfg(all(unix, feature = "authority"))]
+mod bound {
+    use super::*;
+    use crate::ownership::session::{Binding, provision};
+    use std::os::unix::fs::{MetadataExt, symlink};
+
+    fn fixture() -> (Temp, PathBuf, SqliteStore, Binding, u64, u64) {
+        let temp = Temp::new();
+        let dir = temp.0.canonicalize().unwrap();
+        let store = SqliteStore::open(&dir).unwrap();
+        let subject = "owner";
+        let binding = Binding {
+            row: provision(&store, subject).unwrap(),
+            subject: subject.into(),
+        };
+        let stat = fs::metadata(dir.join("store.db")).unwrap();
+        (temp, dir, store, binding, stat.dev(), stat.ino())
+    }
+
+    #[test]
+    fn bound_open_reuses_verified_pool_and_opens_snapshot_readers() {
+        let (_temp, dir, original, binding, device, inode) = fixture();
+        let bound = SqliteStore::open_bound(&dir, &binding, device, inode).unwrap();
+        assert_eq!(
+            bound.store_version().unwrap(),
+            original.store_version().unwrap()
+        );
+        drop(bound);
+        drop(original);
+
+        let bound = SqliteStore::open_bound(&dir, &binding, device, inode).unwrap();
+        let reader = bound.reader().unwrap().unwrap();
+        let input = vis_store::NewSession {
+            root: "/work".into(),
+            ..Default::default()
+        };
+        let session = binding.create(&bound, &input).unwrap();
+        reader
+            .snapshot(&mut |db| assert!(db.session_get(&session).unwrap().is_some()))
+            .unwrap();
+    }
+
+    #[test]
+    fn bound_open_rejects_missing_uninitialized_and_mismatched_paths() {
+        let (temp, dir, original, binding, device, inode) = fixture();
+        let file = dir.join("store.db");
+        let missing = dir.join("missing");
+        assert!(SqliteStore::open_bound(&missing, &binding, device, inode).is_err());
+        assert!(!missing.exists());
+        fs::create_dir(&missing).unwrap();
+        assert!(SqliteStore::open_bound(&missing, &binding, device, inode).is_err());
+        assert!(!missing.join("store.db").exists());
+        let alias = missing.join("alias");
+        symlink(&dir, &alias).unwrap();
+        assert!(SqliteStore::open_bound(&alias, &binding, device, inode).is_err());
+        assert!(SqliteStore::open_bound(&dir, &binding, device ^ 1, inode).is_err());
+        assert!(SqliteStore::open_bound(&dir, &binding, device, inode ^ 1).is_err());
+        let hard = dir.join("hard");
+        fs::hard_link(&file, &hard).unwrap();
+        assert!(SqliteStore::open_bound(&dir, &binding, device, inode).is_err());
+        fs::remove_file(hard).unwrap();
+        drop(original);
+        let saved = dir.join("saved");
+        fs::rename(&file, &saved).unwrap();
+        symlink(&saved, &file).unwrap();
+        assert!(SqliteStore::open_bound(&dir, &binding, device, inode).is_err());
+        fs::remove_file(&file).unwrap();
+        fs::write(&file, []).unwrap();
+        let stat = fs::metadata(&file).unwrap();
+        assert!(SqliteStore::open_bound(&dir, &binding, stat.dev(), stat.ino()).is_err());
+        assert_eq!(fs::metadata(&file).unwrap().len(), 0);
+        drop(temp);
+    }
+
+    #[test]
+    fn bound_reader_checks_current_owner_on_its_own_handle() {
+        let (_temp, dir, original, binding, device, inode) = fixture();
+        let bound = SqliteStore::open_bound(&dir, &binding, device, inode).unwrap();
+        original
+            .write(|db| {
+                db.execute(
+                    "UPDATE owner SET name = ?1 WHERE id = ?2",
+                    ("other", &binding.row),
+                )?;
+                Ok(())
+            })
+            .unwrap();
+        assert!(bound.share().reader().is_err());
+        assert!(SqliteStore::open_bound(&dir, &binding, device, inode).is_err());
+    }
+
+    #[test]
+    fn bound_open_checks_owner_and_generation_without_creating_a_key() {
+        let (_temp, dir, original, mut binding, device, inode) = fixture();
+        drop(original);
+        let key = dir.join("secret.key");
+        fs::remove_file(&key).unwrap();
+        let subject = std::mem::replace(&mut binding.subject, "another owner".into());
+        assert!(matches!(
+            SqliteStore::open_bound(&dir, &binding, device, inode),
+            Err(Error::Invalid("unbound session owner"))
+        ));
+        assert!(!key.exists());
+        binding.subject = subject;
+        assert!(matches!(
+            SqliteStore::open_bound(&dir, &binding, device, inode),
+            Err(Error::Invalid("Missing bound store keyring."))
+        ));
+        assert!(!key.exists());
+        let file = dir.join("store.db");
+        let conn = Connection::open(&file).unwrap();
+        conn.execute("UPDATE vis_schema SET generation = ?1", [GENERATION - 1])
+            .unwrap();
+        assert!(matches!(
+            SqliteStore::open_bound(&dir, &binding, device, inode),
+            Err(Error::Schema(_))
+        ));
+        assert_eq!(
+            conn.query_row(GENERATION_READ, [], |row| row.get::<_, i64>(0))
+                .unwrap(),
+            GENERATION - 1
+        );
+        assert!(!key.exists());
+    }
+
+    #[test]
+    fn bound_open_checks_each_cached_handle_and_detects_a_moved_handle() {
+        let (_temp, dir, original, binding, device, inode) = fixture();
+        let pool = original.pool().unwrap();
+        let file = dir.join("store.db");
+        let saved = dir.join("saved");
+        fs::rename(&file, &saved).unwrap();
+        let stale = Connection::open(&file).unwrap();
+        fs::rename(&saved, &file).unwrap();
+        let previous = std::mem::replace(&mut *pool.writer.lock().unwrap(), stale);
+        assert!(SqliteStore::open_bound(&dir, &binding, device, inode).is_err());
+        let read_only =
+            Connection::open_with_flags(&file, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY).unwrap();
+        *pool.writer.lock().unwrap() = read_only;
+        assert!(SqliteStore::open_bound(&dir, &binding, device, inode).is_err());
+        *pool.writer.lock().unwrap() = previous;
+        let (_other_temp, _, other, _, _, _) = fixture();
+        let wrong_reader = read_connection(other.path().unwrap()).unwrap();
+        *pool.readers[1].lock().unwrap() = wrong_reader;
+        assert!(SqliteStore::open_bound(&dir, &binding, device, inode).is_err());
+    }
+}
+
 struct Temp(PathBuf);
 impl Temp {
     fn new() -> Self {

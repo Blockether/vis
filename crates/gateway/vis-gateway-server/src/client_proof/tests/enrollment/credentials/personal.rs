@@ -491,7 +491,10 @@ async fn restart_binds_existing_member_files_before_the_first_request() {
     fs::remove_dir(&files).unwrap();
     fs::rename(&swapped, &files).unwrap();
     drop(db);
-    let seats = Seats::new(&projects, main);
+    let seats = Seats::new(
+        &projects,
+        crate::client_proof::site::council::MainStore::Remote(main),
+    );
     seats
         .restore(&base, target.gateway, vec![(target.human, live)])
         .unwrap();

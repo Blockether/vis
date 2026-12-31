@@ -157,7 +157,7 @@ pub(crate) fn web_root() -> Option<PathBuf> {
     any(target_os = "linux", target_os = "macos")
 ))]
 pub(crate) fn local_web_root() -> Option<PathBuf> {
-    checked_web(std::env::current_exe().ok()?.parent()?.join("vis-web"))
+    checked_web(bundled_web(&std::env::current_exe().ok()?)?)
 }
 
 fn checked_web(path: PathBuf) -> Option<PathBuf> {

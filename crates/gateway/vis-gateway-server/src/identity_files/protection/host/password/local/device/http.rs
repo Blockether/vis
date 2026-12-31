@@ -1,10 +1,11 @@
 //! LOCAL adapter and mode-specific Web pairing checks.
 use super::*;
+use crate::client_proof::portal::hex;
 use crate::identity_files::protection::host::tests::contract::{
     self, Begin, Challenge, Device, Finish, Fixture, Http, login, post,
 };
-use crate::{client_proof::portal::hex, server::identity::local::LocalHttp};
 use hyper::StatusCode;
+use std::cell::RefCell;
 use vis_gateway_core::Header;
 
 struct Local<'a> {
@@ -30,10 +31,7 @@ impl Local<'_> {
 }
 impl Fixture for Local<'_> {
     fn visit<T>(&self, run: impl AsyncFnOnce(&Http<'_, '_>) -> T) -> T {
-        self.unlocked(|site| {
-            let http = LocalHttp::new(site).test_origin("127.0.0.1:80".parse().unwrap());
-            self.runtime.block_on(run(&Http::Local(http)))
-        })
+        self.unlocked(|site| self.runtime.block_on(run(&Http::Local(RefCell::new(site)))))
     }
     fn expire(&self, phone: &Device<'_>, period: contract::Period) -> String {
         self.unlocked(|site| contract::expired_ticket(site, phone, period))
@@ -84,6 +82,138 @@ async fn rejected(http: &Http<'_, '_>, ticket: &str) {
     ] {
         post(http, path, &[valid], b"{}", StatusCode::FORBIDDEN).await;
     }
+}
+
+#[cfg(debug_assertions)]
+#[test]
+fn fresh_local_uses_gateway_data_routes() {
+    use std::{
+        io::BufRead,
+        process::{Command, Stdio},
+        time::Duration,
+    };
+    use vis_contract::env::Var;
+    const CHILD: &str = "VIS_TEST_FRESH_LOCAL_HTTP";
+    let client = Client::new(54);
+    if std::env::var_os(CHILD).is_some() {
+        let host = Host::fixture(true);
+        host.initialize();
+        host.enroll(&client);
+        let mut options = crate::Options::new(&Default::default(), &Default::default()).unwrap();
+        options.home = host.home.clone();
+        options.db = host.database.to_str().unwrap().into();
+        options.token_file = host.home.join("gateway.token");
+        options.host = "127.0.0.1".into();
+        options.port = std::net::TcpListener::bind("127.0.0.1:0")
+            .unwrap()
+            .local_addr()
+            .unwrap()
+            .port();
+        let read = |input| {
+            assert!(matches!(input, Input::Unlock));
+            Ok(Zeroizing::new(PASSWORD.to_vec()))
+        };
+        let launcher = LocalPassphrase::new(&host.root, &host.home).reading(&read);
+        launcher.start_local(options, false).unwrap().unwrap();
+        assert!(host.base.join("projects/Personal").is_dir());
+        assert!(!host.home.join("gateway.token").exists());
+        assert!(!host.home.join("gateway/registry").exists());
+        assert!(crate::store::backend::require_ordinary(&host.home).is_err());
+        launcher.with_site(&host.database, |_| Ok(())).unwrap();
+        return;
+    }
+    struct Process(std::process::Child);
+    impl Drop for Process {
+        fn drop(&mut self) {
+            let _ = self.0.kill();
+            let _ = self.0.wait();
+        }
+    }
+    let scratch = Host::new();
+    let mut child = Process(
+        Command::new(std::env::current_exe().unwrap())
+            .args(["fresh_local_uses_gateway_data_routes", "--nocapture"])
+            .env_clear()
+            .env(CHILD, "1")
+            .env(Var::Home.name(), &scratch.base)
+            .env(Var::VisHome.name(), &scratch.home)
+            .env(Var::TmpDir.name(), &scratch.base)
+            .env(Var::LoginEnv.name(), "0")
+            .current_dir(&scratch.base)
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .spawn()
+            .unwrap(),
+    );
+    let (tx, rx) = std::sync::mpsc::channel();
+    let pipe = child.0.stdout.take().unwrap();
+    let reader = std::thread::spawn(move || {
+        for line in std::io::BufReader::new(pipe).lines().map_while(Result::ok) {
+            if let Some((_, address)) = line.split_once("listening on http://") {
+                tx.send(address.parse::<std::net::SocketAddr>().unwrap())
+                    .unwrap();
+            }
+        }
+    });
+    let address = rx.recv_timeout(Duration::from_secs(30)).unwrap();
+    assert!(address.ip().is_loopback());
+    let runtime = crate::gateway_runtime().unwrap();
+    runtime.block_on(async {
+        tokio::time::timeout(Duration::from_secs(20), async {
+            let health = hyper::Request::get("/healthz")
+                .body(http_body_util::Full::new(hyper::body::Bytes::new()))
+                .unwrap();
+            assert_eq!(contract::exchange(address, health).await.0, 200);
+            let http = Http::Gateway(address);
+            let login = login(
+                &http,
+                &Device {
+                    id: client.id,
+                    sign: &|doc| client.proof(doc),
+                },
+            )
+            .await;
+            let settings = |ticket: &str| {
+                hyper::Request::get("/v1/settings")
+                    .header(Header::Authorization.name(), ticket)
+                    .header(Header::Protocol.name(), "26")
+                    .body(http_body_util::Full::new(hyper::body::Bytes::new()))
+                    .unwrap()
+            };
+            assert_eq!(
+                contract::exchange(address, settings("Bearer legacy"))
+                    .await
+                    .0,
+                401
+            );
+            assert_eq!(contract::exchange(address, settings(&login)).await.0, 200);
+            post(
+                &http,
+                "/v1/identity/logout",
+                &[(Header::Authorization, &login)],
+                b"{}",
+                StatusCode::OK,
+            )
+            .await;
+            assert_eq!(contract::exchange(address, settings(&login)).await.0, 401);
+        })
+        .await
+        .unwrap();
+    });
+    // SAFETY: the PID is the still-unreaped child of this test.
+    assert_eq!(
+        unsafe { libc::kill(child.0.id().try_into().unwrap(), libc::SIGTERM) },
+        0
+    );
+    for _ in 0..300 {
+        if let Some(status) = child.0.try_wait().unwrap() {
+            reader.join().unwrap();
+            assert!(status.success());
+            return;
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    panic!("LOCAL failed to release the store worker");
 }
 
 #[test]
@@ -160,9 +290,7 @@ fn local_web_pair_requires_a_live_exact_terminal_approval() {
                         })
                         .unwrap()
                     };
-                    let http = Http::Local(
-                        LocalHttp::new(site).test_origin("127.0.0.1:80".parse().unwrap()),
-                    );
+                    let http = Http::Local(RefCell::new(site));
                     for origin in ["https://127.0.0.1", "http://127.0.0.1:8080"] {
                         post(
                             &http,
@@ -237,7 +365,7 @@ fn local_web_pair_requires_a_live_exact_terminal_approval() {
     launcher
         .with_site(&host.database, |site| {
             runtime.block_on(async {
-                let http = Http::Local(LocalHttp::new(site));
+                let http = Http::Local(RefCell::new(site));
                 let ticket = login(
                     &http,
                     &Device {

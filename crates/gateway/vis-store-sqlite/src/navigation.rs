@@ -146,10 +146,22 @@ impl SqliteStore {
                 "SELECT EXISTS(SELECT 1 FROM project WHERE owner_id='local' AND (name='Personal' OR root=?1))
                  OR EXISTS(SELECT 1 FROM space WHERE owner_id='local' AND name='Personal')",
                 [root], |r| r.get(0))?;
-            if conflict { return Err(Error::Invalid("Personal already exists.")); }
-            let roots = db.prepare("SELECT root FROM project WHERE root IS NOT NULL")?
-                .query_map([], |row| row.get::<_,String>(0))?.collect::<rusqlite::Result<Vec<_>>>()?;
+            if conflict {
+                // The host marker can be lost after this transaction commits. Never
+                // repair partial or conflicting navigation by adopting another root.
+                let complete: bool = db.query_row(
+                    "SELECT (SELECT count(*) FROM project WHERE owner_id='local' AND (name='Personal' OR root=?1))=1
+                     AND EXISTS(SELECT 1 FROM project WHERE owner_id='local' AND name='Personal' AND root=?1)
+                     AND (SELECT count(*) FROM space WHERE owner_id='local' AND name='Personal')=1",
+                    [root], |r| r.get(0))?;
+                if !complete { return Err(Error::Invalid("Personal already exists.")); }
+            }
+            // Revalidate the directory and every other project even on a retry.
+            let roots = db.prepare("SELECT root FROM project WHERE root IS NOT NULL
+                AND NOT (owner_id='local' AND name='Personal' AND root=?1)")?
+                .query_map([root], |row| row.get::<_,String>(0))?.collect::<rusqlite::Result<Vec<_>>>()?;
             if !prepare(&roots) { return Err(Error::Invalid("Unavailable owner project directory.")); }
+            if conflict { return Ok(()); }
             db.execute(sql::CREATE_PROJECT,params![new_id(db)?,"local","Personal",Option::<String>::None,root,now_ms()])?;
             db.execute("INSERT INTO space(id,owner_id,name,color,created_at) VALUES(?1,'local','Personal',?2,?3)",params![new_id(db)?,SpaceColor::Slate.wire(),now_ms()])?;
             Ok(())

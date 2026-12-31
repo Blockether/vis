@@ -57,6 +57,17 @@ impl Cipher {
         })
     }
 
+    /// A bound open never initializes or replaces a keyring.
+    #[cfg(all(unix, feature = "authority"))]
+    pub(crate) fn existing_in_dir(dir: &Path) -> Result<Self> {
+        let path = dir.join(KEY_FILE);
+        let keys = read(&path)?.ok_or(Error::Invalid("Missing bound store keyring."))?;
+        Ok(Self {
+            path: Some(path),
+            keys: Mutex::new(keys),
+        })
+    }
+
     /// A cipher whose keys live only in this process, for a store in memory.
     pub(crate) fn ephemeral(now: i64) -> Result<Self> {
         Ok(Self {

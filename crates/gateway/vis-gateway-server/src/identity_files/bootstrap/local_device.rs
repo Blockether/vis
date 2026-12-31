@@ -257,21 +257,22 @@ impl Startup<'_> {
         &self,
         root: &Path,
         host: &impl ActivationHost,
-        run: impl FnOnce(&mut Site<LocalOwner<'_>>, Installation) -> Result<T, StoreError>,
+        run: impl FnOnce(Site<LocalOwner<'_>>, &super::Activation) -> Result<T, StoreError>,
     ) -> Result<T, StoreError> {
         let (active, owner) = self.local_authority(root, host)?;
         let local = LocalOwner {
+            home: self.home,
             slot: &self.gateway,
             human: self.local.as_ref().ok_or(Conflict)?,
             verify: &|| host.verify(&active),
             pair: active.installation,
             owner,
         };
-        let mut site = Site::open(local, root).map_err(|_| Corrupt)?;
+        let site = Site::open(local, root).map_err(|_| Corrupt)?;
         if !site.claimed() || site.gateway() != active.installation.gateway {
             return Err(Conflict);
         }
-        run(&mut site, active.installation)
+        run(site, &active)
     }
 
     /// The caller holds the trusted Fresh home and host grant leases for the
@@ -339,6 +340,7 @@ impl Startup<'_> {
 
 /// A committed LOCAL owner is fixed. No invitation or remote claim can set it.
 pub(crate) struct LocalOwner<'a> {
+    home: &'a Path,
     human: &'a Slot<'a>,
     verify: &'a dyn Fn() -> Result<(), StoreError>,
     slot: &'a Slot<'a>,
@@ -384,6 +386,14 @@ impl LocalOwner<'_> {
 }
 
 impl site::Installation for LocalOwner<'_> {
+    fn pinned_gateway(&self, home: &Path) -> Result<IdentityId, Invalid> {
+        if home != self.home {
+            return Err(Invalid);
+        }
+        (self.verify)().map_err(|_| Invalid)?;
+        Ok(self.pair.gateway)
+    }
+
     fn gateway(&self) -> Result<Genesis, Invalid> {
         let genesis = self
             .slot

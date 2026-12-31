@@ -375,6 +375,17 @@ impl NativeStore {
         Self::open_with(move || Ok(Box::new(db)), false, home)
     }
 
+    #[cfg(all(
+        feature = "identity-bootstrap",
+        any(target_os = "linux", target_os = "macos")
+    ))]
+    pub(crate) fn open_local(
+        verified: crate::server::identity::local::Verified,
+        home: PathBuf,
+    ) -> io::Result<(Self, Opened, thread::JoinHandle<()>)> {
+        Self::open_with(move || verified.open(), true, home)
+    }
+
     fn open_with(
         open: impl FnOnce() -> db::Result<Box<dyn db::Store>> + Send + 'static,
         persistent: bool,

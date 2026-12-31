@@ -30,7 +30,7 @@ const LIMIT: usize = 384 * 1024;
 const CHAT_WRITE_LIMIT: usize = 6 * 1024 * 1024;
 
 // A process runs one gateway. No holder waits while it has the lock.
-static PORTAL: Lock<Option<Box<dyn Portal>>> = Lock::new(None);
+static PORTAL: Lock<Option<Box<dyn Portal + Send>>> = Lock::new(None);
 
 // One serving gateway per process. Keep this fence through shutdown.
 static PROTECTED: Lock<Vec<PathBuf>> = Lock::new(Vec::new());
@@ -46,7 +46,11 @@ pub(crate) fn project_allowed(path: &Path) -> bool {
         || crate::client_proof::authority::picker::Access::separate(path, &roots).is_ok()
 }
 
-pub(crate) fn install(portal: Box<dyn Portal>) {
+pub(super) fn active() -> bool {
+    PORTAL.lock().is_some()
+}
+
+pub(crate) fn install(portal: Box<dyn Portal + Send>) {
     PORTAL.set(Some(portal));
 }
 
@@ -86,13 +90,28 @@ pub(super) fn prepare(
     }
     let main = main.ok_or_else(|| io::Error::other("Identity needs a store on disk"))?;
     let mut places = vec![home.canonicalize()?, main.clone()];
-    let key = token.canonicalize()?;
-    if let Some(parent) = key.parent() {
-        places.push(parent.to_owned());
+    if let Some(parent) = token.parent() {
+        places.push(parent.canonicalize()?);
     }
-    if let Some(root) = PORTAL.lock().as_ref().and_then(|p| p.identity_root()) {
-        places.push(root.canonicalize()?);
-    }
+    use crate::client_proof::site::council::MainStore;
+    let main = {
+        let guard = PORTAL.lock();
+        let portal = guard
+            .as_ref()
+            .ok_or_else(|| io::Error::other("Missing portal"))?;
+        if let Some(root) = portal.identity_root() {
+            places.push(root.canonicalize()?);
+        }
+        if let Some((pin, _)) = portal.local_binding() {
+            if pin.database != main {
+                return Err(io::Error::other("Wrong LOCAL store"));
+            }
+            places.push(pin.human.canonicalize()?);
+            MainStore::Local(std::sync::Arc::new(pin.clone()))
+        } else {
+            MainStore::Remote(main)
+        }
+    };
     if let Some(temp) = crate::runtime_dir::prepare()? {
         let runtime = temp
             .parent()
@@ -180,12 +199,14 @@ pub(super) async fn attach(
         prepared,
         mut places,
     } = opening;
-    let main = places.main.canonicalize()?;
-    let mut roots = PROTECTED.lock().clone();
-    roots.retain(|p| p != &places.main);
-    roots.push(main.clone());
-    PROTECTED.set(roots);
-    places.main = main;
+    if let crate::client_proof::site::council::MainStore::Remote(path) = &mut places.main {
+        let main = path.canonicalize()?;
+        let mut roots = PROTECTED.lock().clone();
+        roots.retain(|p| p != path);
+        roots.push(main.clone());
+        PROTECTED.set(roots);
+        *path = main;
+    }
     let (projects, admin) = prepared
         .finish(store.clone())
         .await
@@ -211,7 +232,7 @@ pub(crate) fn accepts(path: &str) -> bool {
     path.starts_with(PREFIX) && PORTAL.lock().is_some()
 }
 
-fn denied() -> HttpResponse<WireBody> {
+pub(super) fn denied() -> HttpResponse<WireBody> {
     let mut response = HttpResponse::new(WireBody::from(Body::Empty));
     *response.status_mut() = hyper::StatusCode::FORBIDDEN;
     response.headers_mut().insert(
@@ -284,7 +305,7 @@ pub(crate) async fn with_folders<T>(run: impl std::future::Future<Output = T>) -
 }
 
 type Permit = (
-    vis_codec::lock::Guard<'static, Option<Box<dyn Portal>>>,
+    vis_codec::lock::Guard<'static, Option<Box<dyn Portal + Send>>>,
     Vec<std::fs::File>,
 );
 
@@ -371,7 +392,7 @@ impl Login {
         self.access_from(PORTAL.lock().as_deref())
             .map(|(grant, _)| grant)
     }
-    fn access_from(&self, portal: Option<&dyn Portal>) -> Option<(Access, std::fs::File)> {
+    fn access_from(&self, portal: Option<&(dyn Portal + Send)>) -> Option<(Access, std::fs::File)> {
         let (mut grant, lock) = portal?.folders(&self.0).ok()?;
         grant.protected.extend(PROTECTED.lock().iter().cloned());
         grant.protected.sort();
@@ -801,12 +822,42 @@ pub(crate) fn delayed_save(login: &str) -> crate::client_proof::portal::Later {
     work
 }
 
+#[cfg(test)]
+pub(crate) async fn probe_local(
+    site: &std::cell::RefCell<
+        &mut crate::client_proof::site::Site<crate::identity_files::bootstrap::LocalOwner<'_>>,
+    >,
+    request: HttpRequest<http_body_util::Full<hyper::body::Bytes>>,
+) -> (u16, hyper::HeaderMap, Vec<u8>) {
+    let ingress =
+        super::ingress::Policy::new("127.0.0.1:80".parse().unwrap(), Some("127.0.0.1")).unwrap();
+    let peer = super::Peer {
+        loopback: true,
+        jailed: false,
+    };
+    let response = if ingress.entry(&request, peer) != super::ingress::Entry::Identity {
+        denied()
+    } else {
+        route(
+            request,
+            |op, bearer, body| local::call(&mut site.borrow_mut(), op, bearer, body).ok(),
+            |bearer| site.borrow().enter(bearer).ok(),
+        )
+        .await
+    };
+    collected(response).await
+}
+
 /// Send one request through the real entry: status, headers and body.
 #[cfg(test)]
 pub(crate) async fn probe(
     request: HttpRequest<http_body_util::Full<hyper::body::Bytes>>,
 ) -> (u16, hyper::HeaderMap, Vec<u8>) {
-    let (parts, body) = answer(request).await.into_parts();
+    collected(answer(request).await).await
+}
+#[cfg(test)]
+async fn collected(response: HttpResponse<WireBody>) -> (u16, hyper::HeaderMap, Vec<u8>) {
+    let (parts, body) = response.into_parts();
     let Ok(body) = body.collect().await;
     (
         parts.status.as_u16(),
@@ -855,6 +906,11 @@ pub(crate) async fn probe_picker(
         .await
         .unwrap();
     let driver = tokio::spawn(connection);
+    let mut request = request;
+    request.headers_mut().insert(
+        Header::Host.name(),
+        listener.local_addr().unwrap().to_string().parse().unwrap(),
+    );
     let response = client.send_request(request).await.unwrap();
     let status = response.status().as_u16();
     let bytes = response
@@ -1315,14 +1371,21 @@ mod tests {
                 .unwrap();
             // Keep reading, so that a full pipe never stops the gateway.
             let reader = std::thread::spawn(move || lines.for_each(drop));
-            let token = std::fs::read_to_string(child.1.join("state/gateway.token")).unwrap();
+            let path = child.1.join("state/gateway.token");
+            let token = if entry == "ordinary" {
+                std::fs::read_to_string(path).unwrap()
+            } else {
+                assert!(!path.exists());
+                assert!(!child.1.join("state/gateway/registry").exists());
+                "legacy".to_owned()
+            };
             statuses.push((
                 owner_status(port, None),
                 owner_status(port, Some(&format!("Bearer {}", token.trim()))),
                 owner_status(port, Some(&login)),
             ));
             let proof = format!("Bearer {}", token.trim());
-            let expected = if entry == "ordinary" { 200 } else { 403 };
+            let expected = if entry == "ordinary" { 200 } else { 401 };
             assert_eq!(
                 get_status(port, Some(&proof), "/v1/fs"),
                 expected,
@@ -1331,11 +1394,20 @@ mod tests {
             for name in ["session", "parent", "private", "alias-id"] {
                 let sid = std::fs::read_to_string(child.1.join(name)).unwrap();
                 let status = get_status(port, Some(&proof), &format!("/v1/sessions/{sid}"));
-                assert_eq!(
-                    status == 200,
-                    entry == "ordinary" || name == "session",
-                    "{entry} {name} {status}"
-                );
+                if entry == "ordinary" {
+                    assert_eq!(status, 200);
+                } else {
+                    assert_eq!(status, 401, "{entry} {name}");
+                    if entry == "owner" {
+                        let authenticated =
+                            get_status(port, Some(&login), &format!("/v1/sessions/{sid}"));
+                        assert_eq!(
+                            authenticated == 200,
+                            name == "session",
+                            "{entry} {name} {authenticated}"
+                        );
+                    }
+                }
             }
             if entry == "owner" {
                 let after = after_the_login(port, &login, &Path::new(&child.1).join("ended"));
@@ -1346,10 +1418,10 @@ mod tests {
         }
         // Without a login, with the token, with an identity login.
         let expected = [
-            (401, 200, 401),
-            (401, 200, 200),
+            (401, 401, 401),
+            (401, 401, 200),
             // The host knows the member, and no route is open for members.
-            (401, 200, 403),
+            (401, 401, 403),
             (200, 200, 401),
         ];
         assert_eq!(statuses, expected);

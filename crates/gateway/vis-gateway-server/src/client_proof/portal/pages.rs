@@ -71,25 +71,6 @@ pub(crate) fn reachable(options: &crate::Options, port: u16) -> std::io::Result<
     list(&options.host, advertised, port)
 }
 
-/// The same inside the running server.
-pub(crate) async fn reachable_live(
-    options: &crate::Options,
-    port: u16,
-) -> std::io::Result<Vec<String>> {
-    let advertised = match &options.advertise {
-        Some(address) => Some(address.clone()),
-        None => configured(options.home.clone()).await?,
-    };
-    list(&options.host, advertised, port)
-}
-
-/// The config reader blocks on its own runtime, which a server thread refuses.
-async fn configured(home: std::path::PathBuf) -> std::io::Result<Option<String>> {
-    tokio::task::spawn_blocking(move || crate::client::launch::host_address(&home))
-        .await
-        .map_err(std::io::Error::other)?
-}
-
 fn list(host: &str, advertised: Option<String>, port: u16) -> std::io::Result<Vec<String>> {
     let mut addresses = Vec::new();
     if let Some(address) = advertised {
@@ -107,11 +88,11 @@ fn list(host: &str, advertised: Option<String>, port: u16) -> std::io::Result<Ve
 mod tests {
     use super::*;
 
-    // The first live start of a gateway with a portal panicked here.
+    // A live gateway must not start a nested runtime to read advertised addresses.
     #[tokio::test(flavor = "current_thread")]
-    async fn the_configured_address_is_read_inside_a_running_server() {
-        let home = std::env::temp_dir().join("vis-no-such-home-for-pages");
-        assert_eq!(configured(home).await.unwrap(), None);
+    async fn live_development_links_use_the_bound_origin() {
+        let origin = "http://127.0.0.1:17990".to_owned();
+        assert_eq!(offered(std::slice::from_ref(&origin), None)[0], origin);
     }
 
     #[test]

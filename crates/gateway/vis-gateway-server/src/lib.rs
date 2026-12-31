@@ -340,24 +340,26 @@ pub fn main_with(args: Vec<String>) -> io::Result<()> {
                 return invite_owner(root, protected);
             }
             let mut lease = None;
-            let result = main_with_startup(args, |home, mode, store| {
-                if store == KeyStore::Passphrase {
-                    if mode != IdentityMode::Remote {
-                        return Err(io::Error::other("identity startup failed"));
+            let result = dispatch(args, |home, mode, store| {
+                admit_startup(home, mode, store, &mut |home, mode, store| {
+                    if store == KeyStore::Passphrase {
+                        if mode != IdentityMode::Remote {
+                            return Err(io::Error::other("identity startup failed"));
+                        }
+                        let input = host::password::input().map_err(failed)?;
+                        let site = host::password::site(root, home, input).map_err(failed)?;
+                        server::identity::install(site);
+                        return Ok(());
                     }
-                    let input = host::password::input().map_err(failed)?;
-                    let site = host::password::site(root, home, input).map_err(failed)?;
-                    server::identity::install(site);
-                    return Ok(());
-                }
-                lease = host::start(root, home, mode, store).map_err(failed)?;
-                // Disabled mode keeps the installation lock and has no portal.
-                if lease.is_none()
-                    && let Some(site) = host::site(root, home).map_err(failed)?
-                {
-                    server::identity::install(site);
-                }
-                Ok(())
+                    lease = host::start(root, home, mode, store).map_err(failed)?;
+                    // Disabled mode keeps the installation lock and has no portal.
+                    if lease.is_none()
+                        && let Some(site) = host::site(root, home).map_err(failed)?
+                    {
+                        server::identity::install(site);
+                    }
+                    Ok(())
+                })
             });
             drop(lease);
             return result;
@@ -462,6 +464,44 @@ fn unconfigured_start_never_grants_explicit_requests_or_echoes_values() {
     );
 }
 
+#[test]
+fn development_passphrase_remote_reaches_the_trusted_launcher_only() {
+    assert!(unconfigured(IdentityMode::Remote, KeyStore::Passphrase).is_err());
+    let mut reached = false;
+    let mut hook = |_: &std::path::Path, _: IdentityMode, _: KeyStore| {
+        reached = true;
+        Ok(())
+    };
+    let result = admit_startup(
+        std::path::Path::new("/fixture"),
+        IdentityMode::Remote,
+        KeyStore::Passphrase,
+        &mut hook,
+    );
+    let enabled = cfg!(all(
+        debug_assertions,
+        feature = "identity-bootstrap",
+        any(target_os = "linux", target_os = "macos")
+    ));
+    assert_eq!(result.is_ok(), enabled);
+    assert_eq!(reached, enabled);
+    for (mode, store) in [
+        (IdentityMode::Auto, KeyStore::Passphrase),
+        (IdentityMode::Remote, KeyStore::Auto),
+        (IdentityMode::Local, KeyStore::Passphrase),
+    ] {
+        assert!(
+            admit_startup(
+                std::path::Path::new("/fixture"),
+                mode,
+                store,
+                &mut |_, _, _| panic!("wrong launcher")
+            )
+            .is_err()
+        );
+    }
+}
+
 /// The trusted launcher supplies protected storage for the selected home.
 /// Without a backend the legacy entry point never enrolls an identity.
 pub fn main_with_startup(
@@ -469,12 +509,45 @@ pub fn main_with_startup(
     mut startup: impl FnMut(&std::path::Path, IdentityMode, KeyStore) -> io::Result<()>,
 ) -> io::Result<()> {
     dispatch(args, |home, mode, store| {
-        // Disabled still needs the host's vacancy check and lifetime lease.
         if (mode, store) != (IdentityMode::Disabled, KeyStore::Auto) {
             require_operator_separation()?;
         }
         startup(home, mode, store)
     })
+}
+
+#[cfg(any(
+    test,
+    all(
+        feature = "identity-bootstrap",
+        any(target_os = "linux", target_os = "macos")
+    )
+))]
+const DEVELOPMENT_IDENTITY: bool = cfg!(all(
+    debug_assertions,
+    feature = "identity-bootstrap",
+    any(target_os = "linux", target_os = "macos")
+));
+
+#[cfg(any(
+    test,
+    all(
+        feature = "identity-bootstrap",
+        any(target_os = "linux", target_os = "macos")
+    )
+))]
+fn admit_startup(
+    home: &std::path::Path,
+    mode: IdentityMode,
+    store: KeyStore,
+    startup: &mut impl FnMut(&std::path::Path, IdentityMode, KeyStore) -> io::Result<()>,
+) -> io::Result<()> {
+    match (mode, store) {
+        (IdentityMode::Disabled, KeyStore::Auto) => (),
+        (IdentityMode::Remote, KeyStore::Passphrase) if DEVELOPMENT_IDENTITY => (),
+        _ => require_operator_separation()?,
+    }
+    startup(home, mode, store)
 }
 
 // No shipped launcher binds every worker and descendant to a separate OS
@@ -776,6 +849,17 @@ fn start(
         Ok(store) => store,
         Err(message) => return vis_cli::Output::user_error(message),
     };
+    #[cfg(all(
+        feature = "identity-bootstrap",
+        any(target_os = "linux", target_os = "macos")
+    ))]
+    if mode == IdentityMode::Remote
+        && store == KeyStore::Passphrase
+        && DEVELOPMENT_IDENTITY
+        && let Err(message) = server::identity::local::check_development(&options)
+    {
+        return vis_cli::Output::user_error(message);
+    }
     match serve(options, store, |home| startup(home, mode, store)) {
         Ok(()) => vis_cli::Output::default(),
         Err(err) => vis_cli::Output {

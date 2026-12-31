@@ -67,12 +67,19 @@ type Consent<'a> = dyn FnMut(&StoragePlan<'_>, &Path) -> Result<(), StoreError> 
 struct Fresh<'a, 'b> {
     startup: &'a Startup<'a>,
     cli: &'a super::cli::Vault,
+    projects: Option<&'a Path>,
     home: &'a Path,
     root: &'a Path,
     human: &'a Path,
     database: &'a Path,
     directories: [Binding; 3],
     consent: Option<&'b mut Consent<'b>>,
+}
+
+struct Receipt {
+    digest: [u8; 32],
+    binding: session::Binding,
+    file: Binding,
 }
 
 impl Fresh<'_, '_> {
@@ -109,7 +116,7 @@ impl Fresh<'_, '_> {
         &self,
         pair: Installation,
         expected: Option<[u8; 32]>,
-    ) -> Result<[u8; 32], StoreError> {
+    ) -> Result<Receipt, StoreError> {
         self.check()?;
         let owner = pair.owner.ok_or(Conflict)?;
         let pins =
@@ -132,16 +139,19 @@ impl Fresh<'_, '_> {
         if expected.is_some_and(|pin| pin != receipt) {
             return Err(Conflict);
         }
-        session::Binding {
+        let binding = session::Binding {
             row,
             subject: label(pair.gateway, owner),
-        }
-        .verify_file(&file)
-        .map_err(|_| Conflict)?;
+        };
+        binding.verify_file(&file).map_err(|_| Conflict)?;
         if source_binding(&file)? != identity {
             return Err(Conflict);
         }
-        Ok(receipt)
+        Ok(Receipt {
+            digest: receipt,
+            binding,
+            file: identity,
+        })
     }
 }
 
@@ -201,7 +211,7 @@ impl ActivationHost for Fresh<'_, '_> {
         if source_binding(&file)? != expected {
             return Err(Conflict);
         }
-        self.receipt(pair, None)
+        self.receipt(pair, None).map(|r| r.digest)
     }
 
     fn verify(&self, activation: &Activation) -> Result<(), StoreError> {
@@ -279,7 +289,7 @@ impl LocalPassphrase<'_> {
         self.local_store(database, None, Access::Normal, |store| {
             store
                 .startup
-                .with_local_site(self.root, &store, |site, _| run(site))
+                .with_local_site(self.root, &store, |mut site, _| run(&mut site))
         })
     }
 
@@ -292,24 +302,46 @@ impl LocalPassphrase<'_> {
         self.local_store(database, None, Access::Cli, |store| {
             store
                 .startup
-                .with_local_site(self.root, &store, |site, pair| {
+                .with_local_site(self.root, &store, |mut site, pair| {
                     // The optional CLI device is not authority to unlock or repair the site.
                     let device = store
                         .cli
-                        .unlock(store.startup.gateway.files, pair, site)
+                        .unlock(store.startup.gateway.files, pair.installation, &site)
                         .ok();
-                    run(&mut super::cli::Runtime { site, device })
+                    run(&mut super::cli::Runtime {
+                        site: &mut site,
+                        device,
+                    })
                 })
         })
     }
 
     pub(crate) fn start_local(
         &self,
-        database: &Path,
-        options: &crate::Options,
+        options: crate::Options,
+        pair_browser: bool,
     ) -> Result<Result<(), &'static str>, StoreError> {
-        self.with_runtime(database, |runtime| {
-            Ok(crate::server::identity::local::LocalHttp::new(runtime.site).start(options, false))
+        let db = options.db.clone();
+        self.local_store(Path::new(&db), None, Access::Normal, |store| {
+            store
+                .startup
+                .with_local_site(self.root, &store, |site, active| {
+                    let pin = store.receipt(active.installation, Some(active.migration))?;
+                    let verified = crate::server::identity::local::Verified {
+                        home: store.home.into(),
+                        database: store.database.into(),
+                        human: store.human.into(),
+                        projects: store.projects.map(Path::to_owned),
+                        binding: pin.binding,
+                        file: pin.file,
+                    };
+                    Ok(crate::server::identity::local::run(
+                        site,
+                        verified,
+                        options,
+                        pair_browser,
+                    ))
+                })
         })
     }
 
@@ -336,7 +368,7 @@ impl LocalPassphrase<'_> {
             self.home,
             self.read,
             access,
-            |startup, human, cli| {
+            |startup, human, cli, projects| {
                 let home = LocalFiles::open(self.home, Custodian::Gateway)?;
                 home.dir.try_lock().map_err(|_| Conflict)?;
                 let id = |dir: &fs::File| -> Result<Binding, StoreError> {
@@ -346,6 +378,7 @@ impl LocalPassphrase<'_> {
                 let store = Fresh {
                     startup: &startup,
                     cli,
+                    projects,
                     home: self.home,
                     root: self.root,
                     human,

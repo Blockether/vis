@@ -118,7 +118,7 @@ pub(crate) fn site(
     root: &Path,
     home: &Path,
     password: Zeroizing<Vec<u8>>,
-) -> Result<Box<dyn crate::client_proof::portal::Portal>, StoreError> {
+) -> Result<Box<dyn crate::client_proof::portal::Portal + Send>, StoreError> {
     let installed = unlock(root, home, password)?;
     let site = crate::client_proof::site::Site::open(installed, root).map_err(|_| Conflict)?;
     Ok(Box::new(site))

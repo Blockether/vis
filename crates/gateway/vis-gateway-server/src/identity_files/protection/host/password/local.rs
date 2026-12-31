@@ -233,7 +233,7 @@ pub(in crate::identity_files::protection::host) fn with_reader<T>(
         home,
         read,
         recovery::Access::Normal,
-        |startup, human, _| action(startup, human),
+        |startup, human, _, _| action(startup, human),
     )
 }
 
@@ -242,7 +242,7 @@ fn with_access<T>(
     home: &Path,
     read: Reader<'_>,
     access: recovery::Access<'_>,
-    action: impl FnOnce(Startup<'_>, &Path, &cli::Vault) -> Result<T, StoreError>,
+    action: impl FnOnce(Startup<'_>, &Path, &cli::Vault, Option<&Path>) -> Result<T, StoreError>,
 ) -> Result<T, StoreError> {
     let gateway = LocalFiles::open(root, Custodian::Gateway)?;
     let (grant, _lock) = if matches!(access, recovery::Access::Recover { .. }) {
@@ -291,6 +291,7 @@ fn with_access<T>(
         },
         owner,
         &cli,
+        grant.owner_projects.as_deref(),
     )?;
     access.finish(&gateway, slot, read)?;
     Ok(result)

@@ -1,4 +1,4 @@
-//! Offline LOCAL operator commands. No listener, discovery, bearer or platform fallback.
+//! LOCAL operator commands. No discovery, bearer or platform fallback.
 use crate::{
     IdentityMode, KeyStore, Options,
     identity_files::protection::{
@@ -93,7 +93,8 @@ fn execute(
     if options.managed || options.detached || options.owner.is_some() || !terminal::available() {
         return Err("LOCAL requires a direct foreground terminal.");
     }
-    let launcher = LocalPassphrase::new(root, &options.home);
+    let home = options.home.clone();
+    let launcher = LocalPassphrase::new(root, &home);
     let db = Path::new(&options.db);
     match action {
         Action::Activate => {
@@ -127,12 +128,15 @@ fn execute(
             Ok(Output::stdout("LOCAL owner device paired.\n"))
         }
         Action::Start | Action::Pair => {
-            let result = if action == Action::Start {
-                launcher.start_local(db, &options)
+            let serve = crate::DEVELOPMENT_IDENTITY
+                && (action == Action::Pair || IdentityMode::parse(args)? == IdentityMode::Local);
+            let result = if serve {
+                crate::server::identity::local::check_development(&options)?;
+                #[cfg(target_os = "linux")]
+                let _ = vis_tools::jail::userns::proxy_available();
+                launcher.start_local(options, action == Action::Pair)
             } else {
-                launcher.with_site(db, |site| {
-                    Ok(crate::server::identity::local::LocalHttp::new(site).start(&options, true))
-                })
+                launcher.with_site(db, |_| Ok(Err("LOCAL unlocked. No listener started. Use an explicit development LOCAL launch for serving.")))
             };
             result.map_err(
                 |_| "LOCAL unlock failed. Check the installation, database and device records.",

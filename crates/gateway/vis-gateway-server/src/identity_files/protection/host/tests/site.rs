@@ -518,7 +518,7 @@ fn try_serve(host: &Host, projects: crate::client_proof::site::projects::Project
     let installed = Installed::new(&host.root, &host.home, move |_: &str| Ok(vault));
     let mut site = Site::open(installed, &host.root).unwrap();
     let places = Places {
-        main: host.home.join("main"),
+        main: crate::client_proof::site::council::MainStore::Remote(host.home.join("main")),
         council: host.home.join("council"),
     };
     if site.attach(projects, places).is_err() {
@@ -1654,6 +1654,25 @@ async fn owner_personal_retries_after_conflicts_without_blocking_startup() {
     crate::server::identity::close();
     drop(store);
     worker.join().unwrap();
+    // Lose the marker after the navigation transaction has committed.
+    let marker = host.root.join("owner-personal.done");
+    fs::remove_file(&marker).unwrap();
+    let saved = base.join("saved");
+    fs::rename(&root, &saved).unwrap();
+    std::os::unix::fs::symlink(&host.home, &root).unwrap();
+    let (store, worker) = cold_start(&host, gateway).await;
+    assert!(!marker.exists());
+    crate::server::identity::close();
+    drop(store);
+    worker.join().unwrap();
+    fs::remove_file(&root).unwrap();
+    fs::rename(&saved, &root).unwrap();
+    let (store, worker) = cold_start(&host, gateway).await;
+    assert!(marker.is_file());
+    assert_eq!(db.space_list(None, Include).unwrap().len(), 1);
+    crate::server::identity::close();
+    drop(store);
+    worker.join().unwrap();
 }
 
 #[tokio::test(flavor = "current_thread")]
@@ -1695,7 +1714,7 @@ async fn owner_personal_starts_once_after_claim() {
         site.attach(
             Projects::start(store, admin).await.unwrap(),
             Places {
-                main: main.clone(),
+                main: crate::client_proof::site::council::MainStore::Remote(main.clone()),
                 council: council.clone(),
             },
         )

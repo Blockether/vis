@@ -4,11 +4,10 @@ use crate::{
         portal::hex,
         site::{Installation, Site},
     },
-    server::identity::{self, local::LocalHttp},
+    server::identity,
 };
-use http_body_util::{BodyExt, Full};
-use hyper::{Request, StatusCode, body::Bytes, client::conn::http1};
-use hyper_util::rt::TokioIo;
+use http_body_util::Full;
+use hyper::{Request, StatusCode, body::Bytes};
 use vis_crypto::IdentityId;
 use vis_gateway_core::Header;
 
@@ -40,8 +39,10 @@ struct Person {
 }
 
 pub enum Http<'a, 'slot> {
-    Local(LocalHttp<'a, 'slot>),
+    Local(std::cell::RefCell<&'a mut Site<crate::identity_files::bootstrap::LocalOwner<'slot>>>),
     Remote,
+    #[cfg(debug_assertions)]
+    Gateway(std::net::SocketAddr),
 }
 
 pub trait Fixture {
@@ -253,6 +254,27 @@ pub fn resources_and_expiry<I: Installation>(
     );
 }
 
+pub(crate) async fn exchange(
+    address: std::net::SocketAddr,
+    mut request: Request<Full<Bytes>>,
+) -> (u16, hyper::HeaderMap, Vec<u8>) {
+    use http_body_util::BodyExt;
+    request
+        .headers_mut()
+        .insert(Header::Host.name(), address.to_string().parse().unwrap());
+    let socket = tokio::net::TcpStream::connect(address).await.unwrap();
+    let (mut client, conn) =
+        hyper::client::conn::http1::handshake(hyper_util::rt::TokioIo::new(socket))
+            .await
+            .unwrap();
+    let driver = tokio::spawn(conn);
+    let (parts, body) = client.send_request(request).await.unwrap().into_parts();
+    let bytes = body.collect().await.unwrap().to_bytes();
+    drop(client);
+    driver.await.unwrap().unwrap();
+    (parts.status.as_u16(), parts.headers, bytes.to_vec())
+}
+
 pub async fn post(
     http: &Http<'_, '_>,
     path: &str,
@@ -269,18 +291,17 @@ pub async fn post(
     let request = builder
         .body(Full::new(Bytes::copy_from_slice(body)))
         .unwrap();
-    let (status, headers, body) = match http {
+    let (status, headers, bytes) = match http {
+        #[cfg(debug_assertions)]
+        Http::Gateway(address) => exchange(*address, request).await,
         Http::Remote => {
             assert!(identity::accepts(path));
-            let (status, headers, bytes) = identity::probe(request).await;
-            (
-                StatusCode::from_u16(status).unwrap(),
-                headers,
-                Bytes::from(bytes),
-            )
+            identity::probe(request).await
         }
-        Http::Local(http) => local_request(http, request).await,
+        Http::Local(site) => identity::probe_local(site, request).await,
     };
+    let status = StatusCode::from_u16(status).unwrap();
+    let body = Bytes::from(bytes);
     assert_eq!(status, expected, "{path}");
     assert_eq!(headers[hyper::header::CACHE_CONTROL], "no-store");
     if expected == StatusCode::FORBIDDEN {
@@ -289,38 +310,6 @@ pub async fn post(
     body
 }
 
-async fn local_request(
-    http: &LocalHttp<'_, '_>,
-    request: Request<Full<Bytes>>,
-) -> (StatusCode, hyper::HeaderMap, Bytes) {
-    // Buffer the complete genesis even if the server refuses at the header boundary.
-    let (client, server) = tokio::io::duplex(128 * 1024);
-    let request = async {
-        let (mut sender, connection) = http1::handshake(TokioIo::new(client)).await.unwrap();
-        let send = async {
-            let (parts, body) = sender.send_request(request).await.unwrap().into_parts();
-            (
-                parts.status,
-                parts.headers,
-                body.collect().await.unwrap().to_bytes(),
-            )
-        };
-        let (result, bytes) = tokio::join!(connection, send);
-        result.unwrap();
-        bytes
-    };
-    let (_idle, first) = tokio::io::duplex(128);
-    let mut sockets = [first, server].into_iter();
-    let serve = http.serve(async || match sockets.next() {
-        Some(stream) => Ok(stream),
-        None => std::future::pending().await,
-    });
-    tokio::select! {
-        result = serve => panic!("LOCAL stopped: {result:?}"),
-        result = tokio::time::timeout(std::time::Duration::from_secs(5), request) =>
-            result.expect("idle peer blocked HTTP"),
-    }
-}
 const SESSION: &str = "/v1/identity/session";
 const PEOPLE: &str = "/v1/identity/people";
 

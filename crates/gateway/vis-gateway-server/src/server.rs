@@ -633,7 +633,11 @@ fn interface_ipv4() -> Vec<std::net::Ipv4Addr> {
     Vec::new()
 }
 
-async fn open(host: &str, port: u16) -> io::Result<(TcpListener, Option<TcpListener>)> {
+async fn open(
+    host: &str,
+    port: u16,
+    identity_ip: Option<std::net::IpAddr>,
+) -> io::Result<(TcpListener, Option<TcpListener>)> {
     let bind = if host.is_empty() {
         "0.0.0.0"
     } else {
@@ -643,6 +647,10 @@ async fn open(host: &str, port: u16) -> io::Result<(TcpListener, Option<TcpListe
     let deadline = Instant::now() + Duration::from_secs(6);
     loop {
         let result = async {
+            if let Some(ip) = identity_ip {
+                let listener = TcpListener::bind(SocketAddr::new(ip, port)).await?;
+                return Ok((listener, None));
+            }
             let primary = TcpListener::bind((bind, port)).await?;
             let actual_port = primary.local_addr()?.port();
             // A specific hostname can resolve to the mirror address itself.
@@ -829,8 +837,25 @@ pub(crate) async fn serve(mut options: Options) -> io::Result<()> {
     identity::restrict_helpers();
     #[cfg(unix)]
     crate::login_env::begin();
-    crate::store::backend::require_ordinary(&options.home)?;
-    crate::store::backend::reserve_home(&options.home)?;
+    #[cfg(all(
+        feature = "identity-bootstrap",
+        any(target_os = "linux", target_os = "macos")
+    ))]
+    let verified = identity::local::verified(&options)?;
+    #[cfg(all(
+        feature = "identity-bootstrap",
+        any(target_os = "linux", target_os = "macos")
+    ))]
+    let ordinary_store = verified.is_none();
+    #[cfg(not(all(
+        feature = "identity-bootstrap",
+        any(target_os = "linux", target_os = "macos")
+    )))]
+    let ordinary_store = true;
+    if ordinary_store {
+        crate::store::backend::require_ordinary(&options.home)?;
+        crate::store::backend::reserve_home(&options.home)?;
+    }
     let settings =
         crate::config::read_config(&options.home, None, vis_config::ConfigSources::default()).await;
     let notices = match &settings {
@@ -844,8 +869,17 @@ pub(crate) async fn serve(mut options: Options) -> io::Result<()> {
         Ok(config) => crate::config::StartPart::Store.read(config).await,
         Err(_) => None,
     };
-    let backend =
-        crate::store::backend::Backend::configured(spec.as_ref(), &options.db, options.db_default)?;
+    let backend = if ordinary_store {
+        let backend = crate::store::backend::Backend::configured(
+            spec.as_ref(),
+            &options.db,
+            options.db_default,
+        )?;
+        backend.reserve()?;
+        backend
+    } else {
+        crate::store::backend::Backend::Sqlite(options.db.clone())
+    };
     options.db = backend.path().to_owned();
     let store_file = backend.store_file();
     let mut store_watch = StoreWatch::default();
@@ -853,35 +887,27 @@ pub(crate) async fn serve(mut options: Options) -> io::Result<()> {
         let report = vis_config::report(&notices);
         let _ = io::stderr().write_all(report.as_bytes());
     }
-    backend.reserve()?;
-    let (listeners, token) = (
-        open(&options.host, options.port).await?,
-        discovery::token(&options.token_file)?,
-    );
-    let port = listeners.0.local_addr()?.port();
-    crate::runtime_dir::log_service_start(port)?;
-    let clock = Arc::new(NativeClock(Instant::now()));
-    let registry = Registry::new(
-        &options.home,
-        &options.db,
-        &options.host,
-        port,
-        &token,
-        clock.wall_ms(),
-    )?
-    .map(Arc::new);
-    let addresses = reachable_addresses(&options.host, port);
-    let pairing = if options.pair && !options.managed {
-        Some(crate::client::launch::pairing(
-            &options.host,
-            port,
-            None,
-            options.advertise.as_deref(),
-            Some(&token),
-        )?)
-    } else {
-        None
-    };
+    #[cfg(all(
+        feature = "identity-bootstrap",
+        any(target_os = "macos", target_os = "linux")
+    ))]
+    let identity_ip = identity::active()
+        .then(|| ingress::bind_host(&options.host))
+        .transpose()?;
+    #[cfg(not(all(
+        feature = "identity-bootstrap",
+        any(target_os = "macos", target_os = "linux")
+    )))]
+    let identity_ip = None;
+    let has_identity = identity_ip.is_some();
+    let listeners = open(&options.host, options.port, identity_ip).await?;
+    let address = listeners.0.local_addr()?;
+    let port = address.port();
+    #[cfg(all(
+        feature = "identity-bootstrap",
+        any(target_os = "macos", target_os = "linux")
+    ))]
+    let identity_ingress = has_identity.then(|| identity_policy(address)).transpose()?;
     #[cfg(all(
         feature = "identity-bootstrap",
         any(target_os = "macos", target_os = "linux")
@@ -893,18 +919,71 @@ pub(crate) async fn serve(mut options: Options) -> io::Result<()> {
         };
         identity::prepare(&options.home, main, &options.token_file)?
     };
-    // Without a login nobody can tell the owner from a member.
     #[cfg(all(
         feature = "identity-bootstrap",
         any(target_os = "macos", target_os = "linux")
     ))]
-    let has_identity = opening.is_some();
+    if has_identity != opening.is_some() {
+        return Err(io::Error::other(
+            "Identity startup changed during preparation.",
+        ));
+    }
+    let token = if has_identity {
+        let mut bytes = [0; 32];
+        if !NativeRandom.fill(&mut bytes) {
+            return Err(io::Error::other(
+                "Cannot generate internal gateway credentials.",
+            ));
+        }
+        vis_contract::base64::base64_encode(&bytes)
+    } else {
+        discovery::token(&options.token_file)?
+    };
+    if !has_identity {
+        crate::runtime_dir::log_service_start(port)?;
+    }
+    let clock = Arc::new(NativeClock(Instant::now()));
+    let (registry, addresses, pairing) = if has_identity {
+        (None, Vec::new(), None)
+    } else {
+        let registry = Registry::new(
+            &options.home,
+            &options.db,
+            &options.host,
+            port,
+            &token,
+            clock.wall_ms(),
+        )?
+        .map(Arc::new);
+        let addresses = reachable_addresses(&options.host, port);
+        let pairing = if options.pair && !options.managed {
+            Some(crate::client::launch::pairing(
+                &options.host,
+                port,
+                None,
+                options.advertise.as_deref(),
+                Some(&token),
+            )?)
+        } else {
+            None
+        };
+        (registry, addresses, pairing)
+    };
+    let ordinary = || NativeStore::open(backend, options.home.clone());
+    #[cfg(all(
+        feature = "identity-bootstrap",
+        any(target_os = "linux", target_os = "macos")
+    ))]
+    let opened = match verified {
+        Some(local) => NativeStore::open_local(local, options.home.clone()),
+        None => ordinary(),
+    };
     #[cfg(not(all(
         feature = "identity-bootstrap",
-        any(target_os = "macos", target_os = "linux")
+        any(target_os = "linux", target_os = "macos")
     )))]
-    let has_identity = false;
-    let (store, mut store_ready, worker) = NativeStore::open(backend, options.home.clone())?;
+    let opened = ordinary();
+    let (store, mut store_ready, worker) = opened?;
     let store = store.with_identity(has_identity);
     let mut store_starting = true;
     let config = Config {
@@ -913,7 +992,7 @@ pub(crate) async fn serve(mut options: Options) -> io::Result<()> {
         db: Some(options.db.clone()),
         token,
         force_token: options.force_token || has_identity,
-        managed: options.managed,
+        managed: options.managed && !has_identity,
         pid: Some(std::process::id()),
         version: Some(release_version().into()),
         build: build_id(),
@@ -947,7 +1026,7 @@ pub(crate) async fn serve(mut options: Options) -> io::Result<()> {
         let _ = tokio::signal::ctrl_c().await;
     };
     tokio::pin!(stopped);
-    {
+    if !has_identity {
         // A launcher can close this pipe after the first line. The gateway already listens, so a
         // refused banner write must not stop it.
         let mut banner = format!(
@@ -979,7 +1058,7 @@ pub(crate) async fn serve(mut options: Options) -> io::Result<()> {
     let mut event_tasks = JoinSet::new();
     event_tasks.spawn(watch_stalls());
     #[cfg(debug_assertions)]
-    if options.port == browser_proxy::DEV_GATEWAY {
+    if !has_identity && options.port == browser_proxy::DEV_GATEWAY {
         event_tasks.spawn(browser_proxy::run());
     }
     let (requested, mut shutdown) = watch::channel(false);
@@ -1000,9 +1079,9 @@ pub(crate) async fn serve(mut options: Options) -> io::Result<()> {
                             feature = "identity-bootstrap",
                             any(target_os = "macos", target_os = "linux")
                         ))]
-                        if let Some(opening) = opening.take() {
-                            let addresses = crate::client_proof::portal::pages::reachable_live(&options, port).await?;
-                            identity::attach(opening, &startup_store, addresses, &gateway).await?;
+                        if let (Some(opening), Some(ingress)) = (opening.take(), &identity_ingress) {
+                            identity::attach(opening, &startup_store, vec![ingress.origin()], &gateway).await?;
+                            let _ = writeln!(io::stdout().lock(), "vis-agent gateway (VIS-FED development) listening on {}", ingress.origin());
                         }
                         let abandoned = startup_store.recover_turns(false).await.map_err(|error| io::Error::other(format!("Cannot reconcile abandoned turns: {error:?}")))?;
                         // An updated gateway can start while the old one still exits.
@@ -1079,7 +1158,7 @@ pub(crate) async fn serve(mut options: Options) -> io::Result<()> {
                 }
             }
             _ = reaper.tick() => {
-                if let Some(owner) = options.owner
+                if !has_identity && let Some(owner) = options.owner
                     && !discovery::has_live_owner(owner) {
                     glog!("Gateway owner {} exited. Shutting down.", owner.owner_pid.unwrap_or_default());
                     break;
@@ -1107,7 +1186,7 @@ pub(crate) async fn serve(mut options: Options) -> io::Result<()> {
                 }
             }
             _ = tasks.join_next(), if !tasks.is_empty() => (),
-            accepted = accept(&listeners) => match accepted {
+            accepted = accept(&listeners), if !has_identity || !store_starting => match accepted {
                 Ok((socket, peer)) => { tasks.spawn(connection(socket, peer, gateway.clone(), registry.clone(), stop.subscribe(), requested.clone(),
                     voice.clone(), has_identity,
                 )); }
@@ -1233,6 +1312,61 @@ async fn small_writes_do_not_wait_for_the_far_side() {
     assert!(socket.nodelay().unwrap());
 }
 
+#[cfg(all(
+    feature = "identity-bootstrap",
+    any(target_os = "macos", target_os = "linux")
+))]
+fn identity_policy(address: SocketAddr) -> io::Result<ingress::Policy> {
+    ingress::Policy::new(
+        address,
+        identity::local::authority_for_listener().as_deref(),
+    )
+}
+
+#[cfg(all(
+    feature = "identity-bootstrap",
+    any(target_os = "macos", target_os = "linux")
+))]
+struct IdentityConnection {
+    policy: ingress::Policy,
+    finish: std::sync::atomic::AtomicBool,
+}
+
+#[cfg(not(all(
+    feature = "identity-bootstrap",
+    any(target_os = "macos", target_os = "linux")
+)))]
+enum IdentityConnection {}
+
+impl IdentityConnection {
+    #[cfg(all(
+        feature = "identity-bootstrap",
+        any(target_os = "macos", target_os = "linux")
+    ))]
+    fn open(socket: &TcpStream) -> io::Result<Self> {
+        Ok(Self {
+            policy: identity_policy(socket.local_addr()?)?,
+            finish: std::sync::atomic::AtomicBool::new(false),
+        })
+    }
+    #[cfg(not(all(
+        feature = "identity-bootstrap",
+        any(target_os = "macos", target_os = "linux")
+    )))]
+    fn open(_: &TcpStream) -> io::Result<Self> {
+        Err(io::Error::other("Identity unavailable"))
+    }
+    #[cfg(all(
+        feature = "identity-bootstrap",
+        any(target_os = "macos", target_os = "linux")
+    ))]
+    async fn flushed(&self) {
+        // Hyper flushed and closed the pairing response before the prompt.
+        if self.finish.load(Ordering::Relaxed) {
+            let _ = crate::host::spawn_blocking(identity::local::finished).await;
+        }
+    }
+}
 #[allow(clippy::too_many_arguments)]
 async fn connection(
     socket: TcpStream,
@@ -1244,6 +1378,17 @@ async fn connection(
     voice: Arc<voice::Registry>,
     has_identity: bool,
 ) {
+    let Ok(ingress) = has_identity
+        .then(|| IdentityConnection::open(&socket).map(Arc::new))
+        .transpose()
+    else {
+        return;
+    };
+    #[cfg(all(
+        feature = "identity-bootstrap",
+        any(target_os = "macos", target_os = "linux")
+    ))]
+    let completion = ingress.clone();
     // stand-in: native jail lookup supplies jailed and denies a jailed socket before HTTP.
     let peer = Peer {
         loopback: peer.ip().is_loopback(),
@@ -1253,23 +1398,42 @@ async fn connection(
     let server = hyper::server::conn::http1::Builder::new().serve_connection(
         TokioIo::new(socket),
         service_fn(move |request| {
-            let answer = answer(
-                request,
-                peer,
-                gateway.clone(),
-                registry.clone(),
-                requested.clone(),
-                voice.clone(),
-                has_identity,
-            );
+            let gateway = gateway.clone();
+            let registry = registry.clone();
+            let requested = requested.clone();
+            let voice = voice.clone();
             let stop = stopping.clone();
-            async move { answer.await.map(|response| end_with(response, stop)) }
+            let ingress = ingress.clone();
+            async move {
+                let response = answer(
+                    request,
+                    peer,
+                    gateway,
+                    registry,
+                    requested,
+                    voice,
+                    ingress.as_deref(),
+                )
+                .await?;
+                Ok::<_, hyper::Error>(end_with(response, stop))
+            }
         }),
     );
     let server = server.with_upgrades();
     tokio::pin!(server);
     tokio::select! {
-        _ = &mut server => (),
+        result = &mut server => {
+            #[cfg(all(
+                feature = "identity-bootstrap",
+                any(target_os = "macos", target_os = "linux")
+            ))]
+            if result.is_ok() && let Some(http) = completion { http.flushed().await; }
+            #[cfg(not(all(
+                feature = "identity-bootstrap",
+                any(target_os = "macos", target_os = "linux")
+            )))]
+            drop(result);
+        }
         () = async { drop(stop.wait_for(|&stop| stop).await) } => { server.as_mut().graceful_shutdown(); drop(server.await); },
     }
 }
@@ -1294,6 +1458,11 @@ fn ambiguous_credentials(headers: &hyper::HeaderMap) -> bool {
     any(target_os = "macos", target_os = "linux")
 ))]
 pub(crate) mod identity;
+#[cfg(all(
+    feature = "identity-bootstrap",
+    any(target_os = "macos", target_os = "linux")
+))]
+mod ingress;
 
 /// Copy the text headers. Several `accept-encoding` lines become one.
 fn copy_headers(from: &hyper::HeaderMap, request: &mut Request) {
@@ -1334,115 +1503,8 @@ fn end_of_body(
     .closing())))
 }
 
-async fn answer(
-    raw: HttpRequest<Incoming>,
-    peer: Peer,
-    gateway: Arc<Gateway>,
-    registry: Option<Arc<Registry>>,
-    requested: watch::Sender<bool>,
-    voice: Arc<voice::Registry>,
-    has_identity: bool,
-) -> Result<HttpResponse<WireBody>, hyper::Error> {
-    if matches!(*raw.method(), hyper::Method::GET | hyper::Method::HEAD)
-        && let Some(response) =
-            crate::site::web_asset(raw.method(), raw.uri().path(), raw.headers()).await
-    {
-        return Ok(into_http(response));
-    }
-    if raw.method() != hyper::Method::OPTIONS && ambiguous_credentials(raw.headers()) {
-        return Ok(into_http(
-            vis_gateway_core::ApiError::new(400, "invalid-request", "Invalid credential headers")
-                .closing()
-                .response(),
-        ));
-    }
-    #[cfg(all(
-        feature = "identity-bootstrap",
-        any(target_os = "macos", target_os = "linux")
-    ))]
-    if !peer.jailed && identity::accepts(raw.uri().path()) {
-        return Ok(identity::answer(raw).await);
-    }
-    let (raw, upgrade) = {
-        let mut raw = raw;
-        let upgrade = if gateway.services().voice_media.is_some() {
-            match voice::Upgrade::prepare(&mut raw) {
-                Ok(upgrade) => upgrade,
-                Err(error) => return Ok(into_http(error.response())),
-            }
-        } else {
-            None
-        };
-        (raw, upgrade)
-    };
-    let (parts, mut body) = raw.into_parts();
-    let mut request = Request::new(
-        parts.method.as_str(),
-        parts
-            .uri
-            .path_and_query()
-            .map_or("/", |target| target.as_str()),
-    );
-    request.peer = peer;
-    copy_headers(&parts.headers, &mut request);
-    // Without a mark the core refuses a request that names a person.
-    #[cfg(all(
-        feature = "identity-bootstrap",
-        any(target_os = "macos", target_os = "linux")
-    ))]
-    let since = std::time::Instant::now();
-    #[cfg(all(
-        feature = "identity-bootstrap",
-        any(target_os = "macos", target_os = "linux")
-    ))]
-    let mut login = None;
-    #[cfg(all(
-        feature = "identity-bootstrap",
-        any(target_os = "macos", target_os = "linux")
-    ))]
-    if !peer.jailed
-        && let Some(sent) = identity::Login::read(&parts.headers)
-        && let Some(entrant) = sent.checked().await
-    {
-        use crate::client_proof::portal::Entrant;
-        match entrant {
-            Entrant::Owner => request = sent.clone().restrict(request.with_owner_login()),
-            Entrant::Member(_) => {
-                // Without a row the core refuses each route, also the open ones.
-                let row = sent.seat().await.unwrap_or_default();
-                let login = sent.clone();
-                request = request
-                    .with_member(&row)
-                    .with_model_access(move |owner| login.clone().model_choice(entrant, owner));
-            }
-        }
-        login = Some((sent, entrant));
-    }
-    if has_identity && !request.is_remote_host() {
-        request = request.with_host_check(Arc::new(|_| {
-            Box::pin(async {
-                Err(vis_gateway_core::ApiError::new(
-                    403,
-                    "host/folders-closed",
-                    "Host folders are not available.",
-                ))
-            })
-        }));
-    }
-    // The login can end while the body arrives.
-    let mut recheck: Option<LoginCheck> = None;
-    #[cfg(all(
-        feature = "identity-bootstrap",
-        any(target_os = "macos", target_os = "linux")
-    ))]
-    if let Some((login, entrant)) = login.clone() {
-        recheck = Some(Box::pin(login.matches_admission(entrant)));
-    }
-    let heal = parts.method == hyper::Method::GET
-        && matches!(request.path.as_str(), "/healthz" | "/readyz")
-        && request.headers.get(Header::SuppressRecovery) != Some("true");
-    let stopping = parts.method == hyper::Method::POST && request.path == "/v1/admin/stop";
-    let request = request.with_body_chunks(move |cx| {
+fn incoming_body(request: Request, mut body: Incoming, mut recheck: Option<LoginCheck>) -> Request {
+    request.with_body_chunks(move |cx| {
         loop {
             match std::task::ready!(Pin::new(&mut body.frame()).poll(cx)) {
                 Some(Ok(frame)) => {
@@ -1461,7 +1523,193 @@ async fn answer(
                 None => return end_of_body(&mut recheck, cx),
             }
         }
-    });
+    })
+}
+
+#[cfg(all(
+    feature = "identity-bootstrap",
+    any(target_os = "macos", target_os = "linux")
+))]
+struct Admission {
+    raw: HttpRequest<Incoming>,
+    login: Option<(identity::Login, crate::client_proof::portal::Entrant)>,
+    since: Instant,
+}
+#[cfg(all(
+    feature = "identity-bootstrap",
+    any(target_os = "macos", target_os = "linux")
+))]
+async fn admit(
+    http: &IdentityConnection,
+    raw: HttpRequest<Incoming>,
+    peer: Peer,
+) -> Result<Admission, HttpResponse<WireBody>> {
+    let since = Instant::now();
+    let login = match http.policy.entry(&raw, peer) {
+        ingress::Entry::Denied => return Err(identity::denied()),
+        ingress::Entry::Identity => {
+            if !identity::accepts(raw.uri().path()) {
+                return Err(identity::denied());
+            }
+            let finish = http.policy.local
+                && raw.method() == hyper::Method::POST
+                && raw.uri().path() == "/v1/identity/device/finish";
+            let mut response = identity::answer(raw).await;
+            if finish && response.status().is_success() {
+                response.headers_mut().insert(
+                    Header::Connection.name(),
+                    hyper::header::HeaderValue::from_static("close"),
+                );
+                http.finish.store(true, Ordering::Relaxed);
+            }
+            return Err(response);
+        }
+        ingress::Entry::Asset => {
+            return Err(crate::site::web_asset_from(
+                raw.method(),
+                raw.uri().path(),
+                raw.headers(),
+                crate::site::local_web_root,
+            )
+            .await
+            .map_or_else(identity_login_required, into_http));
+        }
+        ingress::Entry::Unauthorized => return Err(identity_login_required()),
+        ingress::Entry::Health => None,
+        ingress::Entry::Data => {
+            let Some(sent) = identity::Login::read(raw.headers()) else {
+                return Err(identity_login_required());
+            };
+            let Some(entrant) = sent.checked().await else {
+                return Err(identity_login_required());
+            };
+            Some((sent, entrant))
+        }
+    };
+    Ok(Admission { raw, login, since })
+}
+
+#[cfg(all(
+    feature = "identity-bootstrap",
+    any(target_os = "macos", target_os = "linux")
+))]
+struct AccessContext {
+    legacy: bool,
+    login: Option<(identity::Login, crate::client_proof::portal::Entrant)>,
+    since: Instant,
+}
+#[cfg(all(
+    feature = "identity-bootstrap",
+    any(target_os = "macos", target_os = "linux")
+))]
+async fn apply_login(
+    mut request: Request,
+    login: &Option<(identity::Login, crate::client_proof::portal::Entrant)>,
+) -> Request {
+    if let Some((sent, entrant)) = login {
+        use crate::client_proof::portal::Entrant;
+        match *entrant {
+            Entrant::Owner => request = sent.clone().restrict(request.with_owner_login()),
+            Entrant::Member(_) => {
+                // Without a row the core refuses each route, also the open ones.
+                let row = sent.seat().await.unwrap_or_default();
+                let login = sent.clone();
+                let entrant = *entrant;
+                request = request
+                    .with_member(&row)
+                    .with_model_access(move |owner| login.clone().model_choice(entrant, owner));
+            }
+        }
+    }
+    if !request.is_remote_host() {
+        request = request.with_host_check(Arc::new(|_| {
+            Box::pin(async {
+                Err(vis_gateway_core::ApiError::new(
+                    403,
+                    "host/folders-closed",
+                    "Host folders are not available.",
+                ))
+            })
+        }));
+    }
+    request
+}
+async fn legacy_response(raw: &HttpRequest<Incoming>) -> Option<HttpResponse<WireBody>> {
+    if matches!(*raw.method(), hyper::Method::GET | hyper::Method::HEAD)
+        && let Some(response) =
+            crate::site::web_asset(raw.method(), raw.uri().path(), raw.headers()).await
+    {
+        return Some(into_http(response));
+    }
+    if raw.method() != hyper::Method::OPTIONS && ambiguous_credentials(raw.headers()) {
+        return Some(into_http(
+            vis_gateway_core::ApiError::new(400, "invalid-request", "Invalid credential headers")
+                .closing()
+                .response(),
+        ));
+    }
+    None
+}
+struct Handled {
+    response: Response,
+    heal: bool,
+    stopping: bool,
+}
+fn request_head(parts: &hyper::http::request::Parts, peer: Peer) -> Request {
+    let mut request = Request::new(
+        parts.method.as_str(),
+        parts
+            .uri
+            .path_and_query()
+            .map_or("/", |target| target.as_str()),
+    );
+    request.peer = peer;
+    copy_headers(&parts.headers, &mut request);
+    request
+}
+
+async fn handle_data(
+    raw: HttpRequest<Incoming>,
+    peer: Peer,
+    gateway: &Gateway,
+    #[cfg(all(
+        feature = "identity-bootstrap",
+        any(target_os = "macos", target_os = "linux")
+    ))]
+    access: AccessContext,
+) -> Handled {
+    let (parts, body) = raw.into_parts();
+    let request = request_head(&parts, peer);
+    #[cfg(all(
+        feature = "identity-bootstrap",
+        any(target_os = "macos", target_os = "linux")
+    ))]
+    let (request, login, since, recheck) = {
+        let mut request = request;
+        let AccessContext {
+            legacy,
+            login,
+            since,
+        } = access;
+        if !legacy {
+            request = apply_login(request, &login).await;
+        }
+        // The login can end while the body arrives.
+        let recheck = login
+            .clone()
+            .map(|(login, entrant)| Box::pin(login.matches_admission(entrant)) as LoginCheck);
+        (request, login, since, recheck)
+    };
+    #[cfg(not(all(
+        feature = "identity-bootstrap",
+        any(target_os = "macos", target_os = "linux")
+    )))]
+    let recheck = None;
+    let heal = parts.method == hyper::Method::GET
+        && matches!(request.path.as_str(), "/healthz" | "/readyz")
+        && request.headers.get(Header::SuppressRecovery) != Some("true");
+    let stopping = parts.method == hyper::Method::POST && request.path == "/v1/admin/stop";
+    let request = incoming_body(request, body, recheck);
     let response = gateway.handle(request);
     #[cfg(all(
         feature = "identity-bootstrap",
@@ -1480,6 +1728,73 @@ async fn answer(
         },
         None => response,
     };
+    Handled {
+        response,
+        heal,
+        stopping,
+    }
+}
+
+async fn answer(
+    raw: HttpRequest<Incoming>,
+    peer: Peer,
+    gateway: Arc<Gateway>,
+    registry: Option<Arc<Registry>>,
+    requested: watch::Sender<bool>,
+    voice: Arc<voice::Registry>,
+    ingress: Option<&IdentityConnection>,
+) -> Result<HttpResponse<WireBody>, hyper::Error> {
+    #[cfg(all(
+        feature = "identity-bootstrap",
+        any(target_os = "macos", target_os = "linux")
+    ))]
+    let Admission { raw, login, since } = if let Some(http) = ingress {
+        match admit(http, raw, peer).await {
+            Ok(entry) => entry,
+            Err(response) => return Ok(response),
+        }
+    } else {
+        Admission {
+            raw,
+            login: None,
+            since: Instant::now(),
+        }
+    };
+    let legacy = ingress.is_none();
+    if legacy && let Some(response) = legacy_response(&raw).await {
+        return Ok(response);
+    }
+    let (raw, upgrade) = {
+        let mut raw = raw;
+        let upgrade = if gateway.services().voice_media.is_some() {
+            match voice::Upgrade::prepare(&mut raw) {
+                Ok(upgrade) => upgrade,
+                Err(error) => return Ok(into_http(error.response())),
+            }
+        } else {
+            None
+        };
+        (raw, upgrade)
+    };
+    let Handled {
+        response,
+        heal,
+        stopping,
+    } = handle_data(
+        raw,
+        peer,
+        &gateway,
+        #[cfg(all(
+            feature = "identity-bootstrap",
+            any(target_os = "macos", target_os = "linux")
+        ))]
+        AccessContext {
+            legacy,
+            login,
+            since,
+        },
+    )
+    .await;
     if stopping && response.status == 200 {
         tokio::spawn(async move {
             tokio::time::sleep(Duration::from_millis(25)).await;
@@ -1505,6 +1820,19 @@ async fn answer(
         return Ok(into_http(response));
     }
     Ok(into_http(response))
+}
+
+#[cfg(all(
+    feature = "identity-bootstrap",
+    any(target_os = "macos", target_os = "linux")
+))]
+fn identity_login_required() -> HttpResponse<WireBody> {
+    let mut response =
+        vis_gateway_core::ApiError::new(401, "unauthorized", "An identity login is required.")
+            .closing()
+            .response();
+    response.headers.insert(Header::CacheControl, "no-store");
+    into_http(response)
 }
 
 fn into_http(response: Response) -> HttpResponse<WireBody> {

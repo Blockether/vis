@@ -25,10 +25,31 @@ use vis_crypto::genesis::HumanId;
 use vis_store::Error;
 use vis_store_sqlite::{SqliteStore, spaces::Spaces};
 
+/// Every secondary opener must retain the activation pin for a LOCAL store.
+#[derive(Clone)]
+pub(crate) enum MainStore {
+    Remote(PathBuf),
+    Local(Arc<crate::server::identity::local::Verified>),
+}
+impl MainStore {
+    pub(super) fn path(&self) -> &Path {
+        match self {
+            Self::Remote(path) => path,
+            Self::Local(pin) => &pin.database,
+        }
+    }
+    pub(super) fn open(&self) -> vis_store::Result<SqliteStore> {
+        match self {
+            Self::Remote(path) => SqliteStore::open(path).map_err(Into::into),
+            Self::Local(pin) => pin.connection(),
+        }
+    }
+}
+
 /// Directories of the main store and of the separate Council database.
 #[derive(Clone)]
 pub(crate) struct Places {
-    pub main: PathBuf,
+    pub main: MainStore,
     pub council: PathBuf,
 }
 
@@ -106,7 +127,10 @@ impl Council {
             let (host, owner) = installed()?;
             let open = |path: &Path| SqliteStore::open(path).map_err(|_| Invalid);
             let spaces = self.spaces(&host)?;
-            let stores = (open(&self.places.main)?, open(&self.places.council)?);
+            let stores = (
+                self.places.main.open().map_err(|_| Invalid)?,
+                open(&self.places.council)?,
+            );
             let opened = Desk::new(host, owner, stores, spaces, person).map_err(|_| Invalid)?;
             self.owner.set(Some(owner));
             *desk = Some(Arc::new(Mutex::new(opened)));
@@ -397,7 +421,7 @@ impl<I: Installation> Site<I> {
         let places = &council.places;
         let mut closed = vec![
             self.root.clone(),
-            places.main.clone(),
+            places.main.path().to_owned(),
             places.council.clone(),
         ];
         closed.extend(places.council.parent().map(std::path::Path::to_path_buf));

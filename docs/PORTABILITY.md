@@ -24,13 +24,28 @@ that account. A same-account program can change startup files or influence a
 future operator session. Private file modes, a different `HOME`, a loopback
 address and a matching peer UID do not authenticate a terminal.
 
-No shipped launcher supplies a separate OS identity for all workers. Protected
-service startup therefore refuses `Auto`, `Local` and `Remote`, independent of
-sandbox settings. `Disabled` still requires a vacant installation and its lock.
-Ordinary builds without an installation keep their legacy startup. Offline LOCAL
-operations do not authorize a listener or general-purpose agent socket.
+No shipped launcher supplies a separate OS identity for all workers. Release
+builds, generic startup hooks and headless launchers still refuse protected
+serving. `Disabled` needs a vacant installation and its lock. Ordinary builds
+without an installation keep their legacy startup.
 
-Before enabling service, the launcher must enforce all of these conditions:
+For trusted development projects only, an untagged debug build on macOS or
+Linux with `identity-bootstrap` and a pinned `VIS_BUILD_IDENTITY_ROOT` may run
+workers under the operator account. Use a separate, provisioned passphrase
+installation. Keep its directories and SQLite sidecars private and stable.
+This exception does not authenticate a terminal or enable automatic CLI IPC.
+
+Both modes use the same gateway, signed login and data routes. Choose a numeric
+loopback address and a stable nonzero port. No public bind, advertisement,
+legacy token or registry. REMOTE describes key custody, not network exposure.
+
+- LOCAL: `gateway start --identity=local --db PATH` in a foreground terminal.
+  Use `gateway pair --db PATH` with bundled Web assets to pair a browser.
+  Auto only verifies the LOCAL installation offline. `owner_projects` is optional.
+- REMOTE: `gateway start --identity=remote --key-store=passphrase` with the
+  operator pipe. Do not put a password in arguments or environment variables.
+
+Before enabling production service, the launcher must enforce all of these conditions:
 
 - Workers and descendants cannot read keys, agent state or gateway home. They
   cannot replace the launcher, its dependencies, shell startup files or their

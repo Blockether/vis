@@ -26,6 +26,7 @@ use vis_store_sqlite::ownership::session::browse::Item;
 use zeroize::Zeroizing;
 
 /// One device and its ticket, sent with every request after login.
+#[derive(Clone)]
 pub(crate) struct Bearer {
     client: [u8; 32],
     ticket: Zeroizing<[u8; 64]>,
@@ -85,7 +86,11 @@ pub(crate) enum Entrant {
     Member([u8; 32]),
 }
 
-pub(crate) trait Portal: Send {
+pub(crate) trait Portal {
+    fn local_binding(&self) -> Option<(&crate::server::identity::local::Verified, &str)> {
+        None
+    }
+    fn finish_pair(&mut self) {}
     fn pinned_gateway(&self, _home: &std::path::Path) -> Result<vis_crypto::IdentityId, Invalid> {
         Err(Invalid)
     }
@@ -384,7 +389,7 @@ impl<I: Installation> Site<I> {
     }
 }
 
-impl<I: Installation + Send> Portal for Site<I> {
+impl<I: Installation> Portal for Site<I> {
     fn call(
         &mut self,
         operation: &str,

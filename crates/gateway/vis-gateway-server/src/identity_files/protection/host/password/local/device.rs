@@ -33,6 +33,7 @@ struct GrantFile<'a> {
     allow_first_use: bool,
     mode: &'static str,
     owner: &'a Path,
+    owner_projects: Option<PathBuf>,
 }
 
 struct Host {
@@ -44,6 +45,9 @@ struct Host {
 
 impl Host {
     fn new() -> Self {
+        Self::fixture(false)
+    }
+    fn fixture(projects: bool) -> Self {
         let (_, base) = crate::host::runtime::scratch::create("vis-local-device-").unwrap();
         let root = base.join("gateway");
         let home = base.join("home");
@@ -58,6 +62,11 @@ impl Host {
             allow_first_use: true,
             mode: "local",
             owner: &owner,
+            owner_projects: projects.then(|| {
+                let p = base.join("projects");
+                DirBuilder::new().mode(0o700).create(&p).unwrap();
+                p
+            }),
         };
         File::options()
             .write(true)

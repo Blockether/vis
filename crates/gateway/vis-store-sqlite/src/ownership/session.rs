@@ -265,6 +265,7 @@ pub fn provision(store: &SqliteStore, subject: &str) -> vis_store::Result<String
 }
 
 /// Host-pinned row and independently derived gateway/human label.
+#[derive(Clone)]
 pub struct Binding {
     pub row: String,
     pub subject: String,
@@ -307,7 +308,7 @@ impl Binding {
                 |r| r.get::<_, bool>(0),
             )?)
     }
-    fn check(&self, db: &Connection) -> crate::Result<()> {
+    pub(crate) fn check(&self, db: &Connection) -> crate::Result<()> {
         if !self.bound_in(db)? {
             return Err(Error::Invalid("unbound session owner"));
         }

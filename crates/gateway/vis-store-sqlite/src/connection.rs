@@ -9,6 +9,9 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, PoisonError, Weak};
 use std::time::Duration;
 
+#[cfg(all(unix, feature = "authority"))]
+mod bound;
+
 use crate::schema::schema;
 use crate::sql::{EMPTY, GENERATION_READ, GENERATION_TABLE, GENERATION_WRITE};
 /// The generation of the vendored `schema.sql`. Raise it with each change of a table or of a saved
@@ -170,6 +173,8 @@ pub struct SqliteStore {
     pool: Option<Arc<Pool>>,
     /// The connection of a reader. It makes each read of this handle.
     own: Option<Mutex<Connection>>,
+    #[cfg(all(unix, feature = "authority"))]
+    binding: Option<Arc<crate::ownership::session::Binding>>,
 }
 
 impl From<Arc<Pool>> for SqliteStore {
@@ -177,12 +182,18 @@ impl From<Arc<Pool>> for SqliteStore {
         Self {
             pool: Some(pool),
             own: None,
+            #[cfg(all(unix, feature = "authority"))]
+            binding: None,
         }
     }
 }
 
 impl vis_store::Reader for SqliteStore {
     fn snapshot(&self, f: &mut dyn FnMut(&dyn vis_store::Store)) -> vis_store::Result<()> {
+        #[cfg(all(unix, feature = "authority"))]
+        if self.binding.is_some() {
+            self.pool()?;
+        }
         let own = self.own.as_ref().ok_or(Error::Closed)?;
         let run = |sql: &str| -> Result<()> {
             let conn = own.lock().unwrap_or_else(PoisonError::into_inner);
@@ -224,24 +235,13 @@ impl SqliteStore {
             readers.push(Mutex::new(read_connection(&file)?));
         }
         let cipher = crate::cipher::Cipher::in_dir(&dir, now_ms())?;
-        let pool = Arc::new(Pool {
-            id: pool_id(),
-            identity: Some(Identity::read(&file)?),
-            path: Some(file.clone()),
+        let pool = Arc::new(Pool::new(
+            Some(Identity::read(&file)?),
+            Some(file.clone()),
             cipher,
-            writer: Mutex::new(writer),
-            revisions: Mutex::default(),
-            compaction: Mutex::default(),
-            #[cfg(feature = "authority")]
-            spaces: Mutex::default(),
-            #[cfg(feature = "authority")]
-            session_gates: Mutex::default(),
-            #[cfg(feature = "authority")]
-            assignments: Mutex::default(),
-            #[cfg(feature = "authority")]
-            session_tree: Default::default(),
+            writer,
             readers,
-        });
+        ));
         pools.insert(file, Arc::downgrade(&pool));
         Ok(pool.into())
     }
@@ -250,25 +250,8 @@ impl SqliteStore {
     pub fn memory() -> Result<Self> {
         let mut writer = configure(Connection::open_in_memory()?)?;
         install(&mut writer)?;
-        Ok(Arc::new(Pool {
-            id: pool_id(),
-            identity: None,
-            path: None,
-            cipher: crate::cipher::Cipher::ephemeral(now_ms())?,
-            writer: Mutex::new(writer),
-            revisions: Mutex::default(),
-            compaction: Mutex::default(),
-            #[cfg(feature = "authority")]
-            spaces: Mutex::default(),
-            #[cfg(feature = "authority")]
-            session_gates: Mutex::default(),
-            #[cfg(feature = "authority")]
-            assignments: Mutex::default(),
-            #[cfg(feature = "authority")]
-            session_tree: Default::default(),
-            readers: Vec::new(),
-        })
-        .into())
+        let cipher = crate::cipher::Cipher::ephemeral(now_ms())?;
+        Ok(Arc::new(Pool::new(None, None, cipher, writer, Vec::new())).into())
     }
 
     /// Another handle of the same database. A test starts a second gateway on a store in memory.
@@ -276,6 +259,8 @@ impl SqliteStore {
         Self {
             pool: self.pool.clone(),
             own: None,
+            #[cfg(all(unix, feature = "authority"))]
+            binding: self.binding.clone(),
         }
     }
 
@@ -402,10 +387,18 @@ impl SqliteStore {
     }
     fn pool(&self) -> Result<&Pool> {
         let pool = self.pool.as_deref().ok_or(Error::Closed)?;
-        if let Some(path) = &pool.path
-            && pool.identity != Identity::read(path).ok()
-        {
-            return Err(Error::Closed);
+        if let Some(path) = &pool.path {
+            #[cfg(all(unix, feature = "authority"))]
+            if self.binding.is_some() {
+                pool.identity
+                    .as_ref()
+                    .ok_or(Error::Closed)?
+                    .check_path(path)?;
+                return Ok(pool);
+            }
+            if pool.identity != Identity::read(path).ok() {
+                return Err(Error::Closed);
+            }
         }
         Ok(pool)
     }
@@ -589,6 +582,33 @@ impl SqliteStore {
 }
 
 impl Pool {
+    fn new(
+        identity: Option<Identity>,
+        path: Option<PathBuf>,
+        cipher: crate::cipher::Cipher,
+        writer: Connection,
+        readers: Vec<Mutex<Connection>>,
+    ) -> Self {
+        Self {
+            id: pool_id(),
+            identity,
+            path,
+            cipher,
+            writer: Mutex::new(writer),
+            revisions: Mutex::default(),
+            compaction: Mutex::default(),
+            #[cfg(feature = "authority")]
+            spaces: Mutex::default(),
+            #[cfg(feature = "authority")]
+            session_gates: Mutex::default(),
+            #[cfg(feature = "authority")]
+            assignments: Mutex::default(),
+            #[cfg(feature = "authority")]
+            session_tree: Default::default(),
+            readers,
+        }
+    }
+
     fn write_attempt<'a>(
         &self,
         f: &mut dyn FnMut(&Connection) -> Result<Option<Cow<'a, str>>>,
@@ -633,9 +653,22 @@ impl vis_store::Store for SqliteStore {
         let Some(path) = &pool.path else {
             return Ok(None);
         };
+        #[cfg(all(unix, feature = "authority"))]
+        let connection = if let Some(binding) = &self.binding {
+            pool.identity
+                .as_ref()
+                .ok_or(Error::Closed)?
+                .bound_reader(path, binding)?
+        } else {
+            read_connection(path)?
+        };
+        #[cfg(not(all(unix, feature = "authority")))]
+        let connection = read_connection(path)?;
         Ok(Some(Box::new(Self {
-            own: Some(Mutex::new(read_connection(path)?)),
+            own: Some(Mutex::new(connection)),
             pool: Some(pool.clone()),
+            #[cfg(all(unix, feature = "authority"))]
+            binding: self.binding.clone(),
         })))
     }
 
@@ -662,6 +695,10 @@ impl vis_store::Store for SqliteStore {
     fn close(&mut self) {
         self.pool = None;
         self.own = None;
+        #[cfg(all(unix, feature = "authority"))]
+        {
+            self.binding = None;
+        }
     }
 }
 
@@ -711,7 +748,11 @@ fn configure(connection: Connection) -> Result<Connection> {
 }
 
 fn read_connection(file: &Path) -> Result<Connection> {
-    let reader = configure(Connection::open(file)?)?;
+    configure_reader(Connection::open(file)?)
+}
+
+fn configure_reader(reader: Connection) -> Result<Connection> {
+    let reader = configure(reader)?;
     reader.pragma_update(None, "query_only", true)?;
     Ok(reader)
 }
@@ -731,20 +772,24 @@ fn install(conn: &mut Connection) -> Result<()> {
             tx.execute(GENERATION_WRITE, (GENERATION, now_ms()))?;
             return Ok(());
         }
-        let table = one(tx, GENERATION_TABLE, [], |r| r.get::<_, i64>(0))?;
-        let stored = if table.is_none() {
-            0
-        } else {
-            one(tx, GENERATION_READ, [], |r| r.get::<_, Option<i64>>(0))?
-                .flatten()
-                .unwrap_or(0)
-        };
-        if stored == GENERATION {
-            Ok(())
-        } else {
-            Err(SchemaError::mismatch(Some(stored), GENERATION))
-        }
+        check_generation(tx)
     })
+}
+
+fn check_generation(db: &Connection) -> Result<()> {
+    let table = one(db, GENERATION_TABLE, [], |r| r.get::<_, i64>(0))?;
+    let stored = if table.is_none() {
+        0
+    } else {
+        one(db, GENERATION_READ, [], |r| r.get::<_, Option<i64>>(0))?
+            .flatten()
+            .unwrap_or(0)
+    };
+    if stored == GENERATION {
+        Ok(())
+    } else {
+        Err(SchemaError::mismatch(Some(stored), GENERATION))
+    }
 }
 
 #[cfg(test)]
