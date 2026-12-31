@@ -6,8 +6,6 @@
     expect(dead_code, reason = "only an activated gateway serves Council files")
 )]
 pub(super) mod artifacts;
-#[cfg(unix)]
-pub(crate) use artifacts::Handle;
 
 #[cfg(all(unix, feature = "identity-bootstrap"))]
 pub(super) mod council;

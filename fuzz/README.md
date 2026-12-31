@@ -17,7 +17,6 @@
 | `crypto_delegation` | `Grant::verify` and `ChainPolicy::verify` on length-prefixed wire segments against pinned parties, a parent and a clock (FUZZ-02) |
 | `crypto_profile` | `profile::View` sign and verify, renamed and re-revisioned views, rejected domains and `Record::decode_rotation` (FUZZ-02) |
 | `crypto_base64url` | canonical base64url decode and re-encode round trip (FUZZ-02) |
-| `cap_arguments` | `Descriptor::bind_arguments` of a fixed capability descriptor, with the argument byte limit taken from the first two input bytes (FUZZ-03A) |
 | `artifact_manifest` | `Snapshot::first` and `Snapshot::next` on length-prefixed name, media type and bytes, and `Descriptor::verifies` (FUZZ-03A) |
 
 ## Budgets
@@ -33,7 +32,7 @@
 
 Assumption: `serde_json` refuses nesting beyond 128 levels, which is its own limit. `MAX_DEPTH` relies on it. The replay test checks the boundary at 127 and 128.
 
-The `cap_arguments` target reads the byte limit of the bound arguments from the first two input bytes (1 to 65 536) and makes it the descriptor's `limits.input_bytes`. The binder enforces that limit on the raw input and on the serialized bound map. The artifact code accepts at most 32 MiB per snapshot; the length budget keeps every harness input below it, so an over-limit snapshot is not built here.
+The artifact code accepts at most 32 MiB per snapshot; the length budget keeps every harness input below it, so an over-limit snapshot is not built here.
 
 ## Command
 
@@ -47,18 +46,17 @@ RUSTUP_TOOLCHAIN=nightly-2026-10-27 cargo-fuzz run wire_json corpus/wire_json --
 
 ## Results
 
-### FUZZ-03A campaigns
+### FUZZ-03A campaign
 
-Campaigns of 5 minutes per target, `-seed=1 -max_len=98304 -len_control=0`, two targets in parallel on 4 CPUs, Ubuntu 24.04 aarch64 under Lima. No target crashed, aborted or timed out. No artifact was written.
+A campaign of 5 minutes, `-seed=1 -max_len=98304 -len_control=0`, on 4 CPUs, Ubuntu 24.04 aarch64 under Lima. The target did not crash, abort or time out. No artifact was written.
 
 | Target | Runs | Coverage | Features | Corpus | Peak RSS |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| `cap_arguments` | 403,234 | 1854 | 6808 | 1104 | 510 MB |
 | `artifact_manifest` | 8,338,582 | 394 | 1125 | 324 | 560 MB |
 
-Each target binary is 120 MB with debug info and AddressSanitizer because it links `vis-gateway-core` and its dependency graph. A set-cover merge (`-set_cover_merge=1`) of the manual seeds and the campaign corpus gave 574 files for `cap_arguments` (6.1 MB) and 201 files for `artifact_manifest` (844 KB). For `cap_arguments`, the inputs up to 8 KiB alone keep every coverage edge of the merged corpus (1846) and 95% of its features, so the repository holds only that part. The campaign binaries were built from a lock that resolved `arbitrary` to 1.5.0. No target uses that crate; `fuzz/Cargo.lock` keeps the reviewed 1.4.2, and a 30-second control run per target on binaries rebuilt from it (`-seed=3`) found no crash either.
+The target binary is 120 MB with debug info and AddressSanitizer because it links `vis-gateway-core` and its dependency graph. A set-cover merge (`-set_cover_merge=1`) of the manual seeds and the campaign corpus gave 201 files (844 KB). The campaign binary was built from a lock that resolved `arbitrary` to 1.5.0. The target does not use that crate; `fuzz/Cargo.lock` keeps the reviewed 1.4.2, and a 30-second control run on a binary rebuilt from it (`-seed=3`) found no crash either.
 
-The argument target shows that a bound argument map never exceeds the descriptor's byte limit, that a caller scalar never arrives as an array or an object, and that the same raw arguments bind to the same map. No extension runs with the bound arguments, so the target does not show that the operation is safe to call. The artifact target shows that an accepted snapshot keeps its name, media type, publisher and revision, that its descriptor verifies its own bytes and refuses other bytes of another content or length, and that a successor snapshot proposed by another user or from another gateway is refused.
+The target shows that an accepted snapshot keeps its name, media type, publisher and revision, that its descriptor verifies its own bytes and refuses other bytes of another content or length, and that a successor snapshot proposed by another user or from another gateway is refused.
 
 ### FUZZ-02 campaigns
 

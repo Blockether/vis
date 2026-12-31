@@ -135,8 +135,4 @@ ignores:
   - "crates/gateway/vis-inference/src/liquid.rs"
   - "crates/gateway/vis-inference/src/liquid_prompt.rs"
   - "crates/lang/vis-lang-clojure/src/dependencies.rs"
-  - "crates/gateway/vis-gateway-core/src/extensions/capabilities/arguments.rs"
-  - "crates/gateway/vis-gateway-core/src/extensions/capabilities/typed.rs"
   - "crates/gateway/vis-gateway-server/src/client_proof/**"
-  - "crates/gateway/vis-gateway-server/src/host/extensions/package/session/direct.rs"
-  - "crates/gateway/vis-gateway-server/src/host/extensions/package/session/direct/**"

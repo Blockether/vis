@@ -95,13 +95,6 @@ doc = false
 bench = false
 
 [[bin]]
-name = "cap_arguments"
-path = "fuzz_targets/cap_arguments.rs"
-test = false
-doc = false
-bench = false
-
-[[bin]]
 name = "artifact_manifest"
 path = "fuzz_targets/artifact_manifest.rs"
 test = false

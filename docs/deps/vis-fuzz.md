@@ -9,7 +9,7 @@
 | `cc` | Builds the libFuzzer C++ sources. Needs a C++ compiler on the build machine. Already in the root lock | Build time only |
 | `vis-codec` | Codec code under test (FUZZ-01) | Path dependency, no copy |
 | `vis-crypto` | Signed identity and pairing code under test (FUZZ-02) | Path dependency, no copy |
-| `vis-gateway-core` | Capability argument binder and artifact snapshot code under test (FUZZ-03A) | Path dependency, no copy. Replay and the isolated runner share the same harness |
+| `vis-gateway-core` | Artifact snapshot code under test (FUZZ-03A) | Path dependency, no copy. Replay and the isolated runner share the same harness |
 | `serde_json` | The `vis-gateway-core` target reads bound arguments as `serde_json` values, built with the workspace features. Already in the root lock | Compiled, shared |
 | `base64ct` | base64url encode/decode in the crypto targets. Already a `vis-crypto` dependency and in the root lock | Compiled, shared |
 

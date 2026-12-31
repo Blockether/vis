@@ -1,7 +1,7 @@
 //! Bounded entry points for the vis-codec decoders, the vis-crypto parsers
-//! and the vis-gateway-core argument binder and artifact snapshots. The
-//! `fuzz_targets` bins call them under libFuzzer, and the `fuzz_replay` test
-//! replays all saved inputs through the same code in normal CI.
+//! and the vis-gateway-core artifact snapshots. The `fuzz_targets` bins call
+//! them under libFuzzer, and the `fuzz_replay` test replays all saved inputs
+//! through the same code in normal CI.
 
 #![cfg_attr(
     not(test),

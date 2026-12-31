@@ -10,7 +10,6 @@ use vis_contract::{
     sessions::SlashCommand,
 };
 
-pub mod capabilities;
 pub mod client;
 pub mod packages;
 mod provider;

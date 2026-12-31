@@ -65,7 +65,6 @@ fn replays_the_seed_corpus_under_the_budgets() {
     replay("attachment_unpack", targets::attachment_unpack);
     replay("base64_text", targets::base64_text);
     replay("space_id", targets::space_id);
-    replay("cap_arguments", gateway_targets::cap_arguments);
     replay("artifact_manifest", gateway_targets::artifact_manifest);
     replay("crypto_jws", crypto_targets::crypto_jws);
     replay("crypto_genesis", crypto_targets::crypto_genesis);

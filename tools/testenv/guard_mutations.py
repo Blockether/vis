@@ -16,13 +16,6 @@ from mutation_gate import gate, output, require
 
 CRYPTO = ("vis-crypto", "--test delegation", "src/delegation.rs")
 STORE = ("vis-store-sqlite", "--features authority --test authority", "src/authority.rs")
-CORE = ("vis-gateway-core", "--lib", "src/extensions/capabilities.rs")
-ARGS = (*CORE[:2], "src/extensions/capabilities/arguments.rs")
-SERVER = ("vis-gateway-server", "--lib", "src/host/extensions/package/session/direct/approval.rs")
-CAP = "extensions::capabilities::"
-APPROVAL = "host::extensions::package::session::direct::tests::approval::"
-LAYERS = APPROVAL + "every_layer_must_independently_cover_the_same_call"
-DENIAL = "assertion failed: live(move |_, a| mutate(a.grants.get_mut(&layer).unwrap()), 10)().is_err()"
 WIDER = "child_requires_the_exact_parent_and_only_delegable_pairs"
 ISSUE = "assertion failed: wider.issue(&delegate, 20, Some(&parent)).is_err()"
 TARGETS = {
@@ -42,22 +35,6 @@ TARGETS = {
                        "challenge_expires_even_if_logical_time_stalls", "expired monotonic challenge accepted"),
     "final-expiry": (STORE, "&& chain.covers(end, request, local)", "",
                      "rollback_cannot_revive_expired_grant", "assertion failed: !db.admits_remote("),
-    "export-default-deny": (CORE, "!tool.exportable || ", "",
-                            CAP + "tests::installation_and_delegation_cannot_make_a_tool_exportable",
-                            "left: Some(LocalUnjailed)"),
-    "fixed-override": (ARGS, "Argument::Fixed(_) => None,", "Argument::Fixed(_) => Some(()),",
-                       CAP + "arguments::tests::rejects_overrides_aliases_duplicates_and_unknown_keys_at_every_level",
-                       '{"mode":"read"}'),
-    "caller-audience": (SERVER, "|| audience != authority.target", "",
-                        APPROVAL + "cache_hits_require_the_exact_reviewed_binding",
-                        "assertion failed: cache.queue(swapped).is_err()"),
-    "grant-default-deny": (SERVER, "let grant = authority.grants.get(&layer).ok_or_else(denied)?;",
-                           "let Some(grant) = authority.grants.get(&layer) else { continue };", LAYERS, "assertion `left == right` failed: mask 0"),
-    "grant-scope": (SERVER, "|| grant.resource != authority.resource", "", LAYERS, DENIAL),
-    "grant-expiry": (SERVER, "now_at >= grant.expires_at", "now_at > grant.expires_at", LAYERS, DENIAL),
-    "consent-expiry": (SERVER, "current.now_at >= self.expires_at", "current.now_at > self.expires_at",
-                       APPROVAL + "stale_prompt_expiry_and_clock_rollback_fail_closed",
-                       "assertion failed: cache.queue(valid(time)).is_err()"),
 }
 
 

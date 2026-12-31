@@ -68,8 +68,4 @@ ignores:
   - "crates/testkit/**"
   - "crates/tools/**"
   - "crates/**/vis-schema/**"
-  - "crates/gateway/vis-gateway-core/src/extensions/capabilities/arguments.rs"
-  - "crates/gateway/vis-gateway-core/src/extensions/capabilities/typed.rs"
   - "crates/gateway/vis-gateway-server/src/client_proof/**"
-  - "crates/gateway/vis-gateway-server/src/host/extensions/package/session/direct.rs"
-  - "crates/gateway/vis-gateway-server/src/host/extensions/package/session/direct/**"

@@ -155,16 +155,6 @@ impl Declaration {
         plain.chain(grouped)
     }
 
-    /// Nothing but tools: no other name that a worker could bind.
-    #[cfg(unix)]
-    pub(crate) fn has_only_tools(&self) -> bool {
-        self.groups.iter().flatten().next().is_none()
-            && self.context.is_none()
-            && self.activation.is_none()
-            && self.providers.iter().flatten().next().is_none()
-            && self.own_callbacks().next().is_none()
-    }
-
     /// The names of the callbacks that a worker can bind, besides its tools.
     pub(crate) fn callbacks(&self) -> impl Iterator<Item = String> {
         ["activation", "context"]
