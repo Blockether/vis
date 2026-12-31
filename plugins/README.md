@@ -5,14 +5,18 @@ manifest, a synchronous backend and a React view with its own React runtime.
 The SDK builds the file independently. Installing it needs no Vis rebuild,
 Node installation or separate service.
 
-## Install Kanban
+## Install Tweets
 
-1. Save [kanban.visplugin](kanban/kanban.visplugin) on a phone or desktop.
+1. Save [tweets.visplugin](tweets/tweets.visplugin) on a phone or desktop.
 2. Open a session as the gateway owner. In the right sidebar choose
    **Group actions → Install plugin…** and select the file.
-3. Review the package details and press **Install Kanban**. On a second device
-   paired to the same gateway, choose Kanban from **Group actions**.
-   The devices share the board. The task menu supports touch controls.
+3. Review the package details and press **Install Tweets**. Choose **Tweets**
+   from **Group actions** on other devices paired to this gateway.
+
+Save up to 40 drafts on the gateway. Unsaved text stays in the editor.
+If another device changes the draft, save your edits as a separate copy.
+Review the exact text in Companion before copying it or opening X.
+Only the user can publish from X.
 
 Only install packages from sources you trust. Installation applies to the
 gateway. Uninstall removes the package but keeps the state. A package with
@@ -20,27 +24,52 @@ the same id can read that state. Installing over a live package requires the
 current digest. The new implementation must read existing state unchanged.
 
 Agent access starts disabled. Press **Agent** in an idle session. In a Python
-session try `print(await kanban.read())` or
-`await kanban.add(title="Review the release")`. Keep the session visible.
+session try `print(await tweets.read())` or
+`await tweets.add(text="Review the release")`. Keep the session visible.
 Press **Agent** again to revoke access. Switching session, gateway or package
 revokes the grant. Browser control shares the client extension slot.
 
 ## Build and test
 
-Use Node.js 24 or later in this directory.
+Use Node.js 24.15 or a supported newer release in this directory.
 
 ```sh
+npm --prefix ../apps/vis-companion ci
 npm ci
 npm test
 ```
 
-The test command rebuilds Kanban, checks types and runs the tests. Run
-`npm run build` for the package alone. These dependencies are separate from
-the gateway and Companion builds.
+The test command rebuilds Tweets, checks types and runs the tests. Run
+`npm run build` for the package alone. The older [Kanban](kanban/) example
+can be built separately with `node sdk/build.mjs kanban`.
+
+## Use Companion components
+
+The local `vis` dependency links to Companion. Import the component by
+name in `web.tsx`. Go to definition opens the current TypeScript source.
+
+```tsx
+import 'vis/styles.css';
+import type { ComponentProps } from 'react';
+import { Button } from 'vis/components/Button';
+import { cn } from 'vis/lib/utils';
+
+type Props = ComponentProps<typeof Button>;
+
+export function Save({ className, ...props }: Props) {
+  return <Button className={cn('shrink-0', className)} {...props} />;
+}
+```
+
+Use `vis/lib/<name>` and `vis/hooks/<name>` for helpers and hooks.
+Only use code that can run in a sandboxed frame. Imports do not grant
+access to host services. The build bundles the selected code, styles
+and fonts. Rebuild and reinstall the package to pick up source changes.
+The host sends theme changes to running plugins.
 
 ## Create another plugin
 
-Copy the Kanban directory and change its source files. For an app in
+Start with the contract, backend and view in [Tweets](tweets/). For an app in
 `notes/`, run `node sdk/build.mjs notes` and distribute `notes/notes.visplugin`.
 
 - In `contract.json`, change the id constant in `$defs.invocation`, title,
@@ -50,10 +79,10 @@ Copy the Kanban directory and change its source files. For an app in
   actions. Keep the read variant first in `request.oneOf`. The generator
   supports closed objects with required fields, strings, string enums, safe
   integers, arrays and local references. Tool arguments are required strings.
-- In `server.ts`, return initial state at revision zero. Each mutation returns
-  a new state at the next revision. In `worker.ts`, handle requests and
-  delegate writes to the reducer. In `plugin.ts`, default-export the result
-  of `definePlugin`. Keep the backend synchronous. The gateway runs each
+- In `plugin.ts`, default-export the result of `definePlugin`. Return initial
+  state at revision zero. Handle requests in the worker and delegate writes
+  to the reducer. Each mutation returns a new state at the next revision.
+  Keep the backend synchronous. The gateway runs each
   invocation in fresh QuickJS with no Node APIs or host bindings. Ordinary
   snapshot reads use stored state directly.
 - In `web.tsx`, default-export a React view with the generated props

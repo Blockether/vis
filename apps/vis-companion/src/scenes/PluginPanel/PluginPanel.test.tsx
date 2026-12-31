@@ -36,7 +36,8 @@ function connect(source: Window | null) {
   fireEvent(window, Object.assign(new Event('message'), {
     source, origin: 'null', data: { kind: 'ready' }, ports: [channel.port1],
   }));
-  return { responses, send: (action: object) => channel.port2.postMessage({ kind: 'dispatch', id: 1, action }) };
+  return { responses, review: (text: string) => channel.port2.postMessage({ kind: 'review', text, destination: 'x' }),
+    send: (action: object) => channel.port2.postMessage({ kind: 'dispatch', id: 1, action }) };
 }
 
 function click(name: string) {
@@ -117,4 +118,46 @@ it('ignores a pending read when a later dispatch succeeds', async () => {
   await waitFor(() => expect(responses).toContainEqual(expect.objectContaining({ kind: 'render', state: edited.state })));
   await act(async () => resolve(installed));
   expect(responses.filter(message => message.kind === 'render').at(-1)?.state).toEqual(edited.state);
+});
+
+it('keeps X handoff in the host and requires a press on the exact text reviewed', async () => {
+  mockGateway({ pluginPackage: pkg, runPlugin: installed });
+  const external = vi.spyOn(window, 'open').mockReturnValue(null);
+  try {
+    open();
+    const frame = await screen.findByTitle<HTMLIFrameElement>('Notes');
+    frame.focus();
+    const { review } = connect(frame.contentWindow);
+    const text = 'Vis & X? #one\nZażółć';
+    review(text);
+    expect(await screen.findByRole('dialog')).toBeTruthy();
+    review('Replace it');
+    await act(async () => new Promise(resolve => setTimeout(resolve, 10)));
+    expect(external).not.toHaveBeenCalled();
+    expect(screen.getByRole('dialog').textContent).toContain(text);
+    click('Open in X');
+    expect(external).toHaveBeenCalledTimes(1);
+    const link = new URL(String(external.mock.calls[0][0]));
+    expect(link.origin + link.pathname).toBe('https://x.com/intent/tweet');
+    expect(link.searchParams.get('text')).toBe(text);
+  } finally {
+    external.mockRestore();
+  }
+});
+
+it('allows embedded fonts and keeps the selected appearance in the isolated view', async () => {
+  mockGateway({ pluginPackage: pkg, runPlugin: installed });
+  open();
+  const frame = await screen.findByTitle<HTMLIFrameElement>('Notes');
+  expect(frame.srcdoc).toContain('font-src data:;');
+  expect(frame.sandbox?.value ?? frame.getAttribute('sandbox')).toBe('allow-scripts');
+  const { responses } = connect(frame.contentWindow);
+  const old = document.documentElement.dataset.style;
+  try {
+    document.documentElement.dataset.style = 'modern';
+    await waitFor(() => expect(responses).toContainEqual(expect.objectContaining({ kind: 'render', style: 'modern' })));
+  } finally {
+    if (old) document.documentElement.dataset.style = old;
+    else delete document.documentElement.dataset.style;
+  }
 });

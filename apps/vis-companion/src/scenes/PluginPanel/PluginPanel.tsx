@@ -1,14 +1,15 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { CloseIcon, FullScreenIcon, MoreIcon, RefreshIcon, TrashIcon } from '@/components/Icons/Icons';
+import { ArrowOutIcon, CloseIcon, FullScreenIcon, MoreIcon, RefreshIcon, TrashIcon } from '@/components/Icons/Icons';
 import { PanelLoading } from '@/components/PanelLoading/PanelLoading';
 import { Alert } from '@/components/Alert/Alert';
 import { Button } from '@/components/Button/Button';
+import { openExternalUrl } from '@/lib/desktop';
 import { iconSize } from '@/lib/ui/classes';
 import { Dialog, DialogContent } from '@/components/Dialog/Dialog';
 import { DropdownMenu } from '@/components/DropdownMenu/DropdownMenu';
 import type { GatewayClient } from '@/lib/gateway';
 import type { PluginManifest } from '@/lib/wire.generated';
-import { pluginClient, type PluginState, type PluginAction } from '@/plugins/client';
+import { pluginClient, type PluginState, type PluginAction, type Review } from '@/plugins/client';
 import { PluginAgent } from '@/scenes/PluginAgent/PluginAgent';
 import { PluginFrame } from '@/components/PluginFrame/PluginFrame';
 
@@ -28,6 +29,7 @@ export function PluginPanel({ client, sid, manifest, active, onUninstalled }: Pr
   const [attempt, retry] = useState(0);
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
+  const [review, setReview] = useState<Review>();
   const [confirm, setConfirm] = useState(false);
   const panel = useRef<HTMLElement>(null);
   const reading = useRef<AbortController | null>(null);
@@ -131,9 +133,26 @@ export function PluginPanel({ client, sid, manifest, active, onUninstalled }: Pr
     {error && <Alert role="alert" variant="destructive" dismiss={{ label: 'Dismiss', onClick: () => setError('') }}>
       {error}
     </Alert>}
-    {state && web ? <PluginFrame manifest={manifest} state={state} web={web} busy={busy} dispatch={dispatch} />
+    {state && web ? <PluginFrame manifest={manifest} state={state} web={web} busy={busy} dispatch={dispatch}
+        onReview={draft => { if (active) setReview(current => current ?? draft); }} />
       : error ? <Button variant="outline" onClick={() => { setError(''); refresh(); retry(value => value + 1); }}>Retry</Button>
       : <PanelLoading label={'Loading ' + manifest.title + '…'} />}
+    {active && review && <Dialog variant="fit" onOpenChange={open => { if (!open) setReview(undefined); }}>
+      <DialogContent title="Review draft" onClose={() => setReview(undefined)} manageFocus>
+        <div className="flex min-w-0 flex-col gap-(--layout-md) p-(--layout-edge) type-body">
+          <p className="max-h-[50dvh] overflow-auto whitespace-pre-wrap wrap-anywhere select-text">{review.text}</p>
+          <div className="flex flex-wrap justify-end gap-(--layout-sm)">
+            <Button copy={review.text} label="Copy draft">Copy</Button>
+            {review.destination === 'x' && <Button trailingIcon={<ArrowOutIcon className={iconSize.row} />} onClick={() => {
+              const url = new URL('https://x.com/intent/tweet');
+              url.searchParams.set('text', review.text);
+              openExternalUrl(url.href);
+              setReview(undefined);
+            }}>Open in X</Button>}
+          </div>
+        </div>
+      </DialogContent>
+    </Dialog>}
     {confirm && <Dialog variant="fit" onOpenChange={open => { if (!busy) setConfirm(open); }}>
       <DialogContent title={'Uninstall ' + manifest.title + '?'} onClose={busy ? undefined : () => setConfirm(false)} manageFocus>
         <div className="flex flex-col gap-(--layout-md) p-(--layout-gutter) type-ui">

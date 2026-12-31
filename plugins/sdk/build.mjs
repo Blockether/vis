@@ -1,6 +1,6 @@
 import { readFileSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
-import { createRequire } from 'node:module';
+import { pluginView } from '../../apps/vis-companion/scripts/plugin-view.mjs';
 import { rolldown } from 'rolldown';
 
 if (!process.argv[2]) throw Error('Usage: node sdk/build.mjs <app-directory>');
@@ -131,10 +131,10 @@ export interface ${prefix}ViewProps {
 
 ${validators.join('\n\n')}`);
 
-async function bundle(name, source) {
-  const entry = join(directory, name + '.entry.ts');
+async function bundleBackend(source) {
+  const entry = join(directory, 'backend.entry.ts');
   const build = await rolldown({
-    cwd: directory, input: entry, platform: name === 'web' ? 'browser' : 'neutral',
+    cwd: directory, input: entry, platform: 'neutral',
     resolve: { modules: ['node_modules', join(import.meta.dirname, '../node_modules')] },
     transform: { define: { 'process.env.NODE_ENV': '"production"' },
       jsx: { runtime: 'automatic' } },
@@ -150,29 +150,21 @@ async function bundle(name, source) {
   });
   try {
     const { output } = await build.generate({ format: 'iife', minify: true });
-    let css = '';
-    let script = '';
-    for (const item of output) {
-      if (item.type === 'chunk' && item.isEntry) script = item.code;
-      else if (name === 'web' && item.fileName.endsWith('.css')) css += item.source;
-      else throw Error('Unexpected asset: ' + item.fileName);
-    }
-    const styles = css ? 'const style=document.createElement("style");style.textContent='
-      + quote(css) + ';document.head.append(style);' : '';
-    if (name === 'backend') return script;
-    const license = readFileSync(join(createRequire(import.meta.url).resolve('react/package.json'), '../LICENSE'), 'utf8');
-    return '/*! React, React DOM and scheduler\n' + license + '*/\n' + styles + script;
+    if (output.length !== 1 || output[0].type !== 'chunk') throw Error('Expected one backend script.');
+    return output[0].code;
   } finally {
     await build.close();
   }
 }
 
-const backend = await bundle('backend', `
+const backend = await bundleBackend(`
   import plugin from './plugin.ts';
   globalThis.invoke = plugin.invoke;`);
-const web = await bundle('web', `
+const web = await pluginView(directory, `
   import { mount } from ${quote(join(import.meta.dirname, 'frame.tsx'))};
   import View from './web.tsx';
   import { is${title(state)}, isAction } from './contract.ts';
   mount(View, is${title(state)}, isAction);`);
+if (Buffer.byteLength(web) > 2 * 1024 * 1024) throw Error('Plugin view exceeds 2 MiB.');
+if (Buffer.byteLength(backend) > 512 * 1024) throw Error('Plugin backend exceeds 512 KiB.');
 write(id + '.visplugin', quote({ manifest, backend, web }));

@@ -2,13 +2,13 @@ import { useEffect, useEffectEvent, useLayoutEffect, useMemo, useRef } from 'rea
 import { themeBindings } from '../../../../../plugins/sdk/theme';
 import { randomUuid } from '@/lib/uuid';
 import type { PluginManifest } from '@/lib/wire.generated';
-import type { FrameMessage, HostMessage, PluginAction, PluginState } from '@/plugins/client';
+import type { FrameMessage, HostMessage, PluginAction, PluginState, Review } from '@/plugins/client';
 
 // The outer sandbox owns frame-src. A plugin cannot navigate its own frame
 // to a remote URL, and never receives a handle to the gateway.
 function frameDocument(web: string) {
   const nonce = randomUuid();
-  const head = `<!doctype html><meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'nonce-${nonce}'; style-src 'unsafe-inline'; img-src data:; frame-src 'none'; base-uri 'none'; form-action 'none'">
+  const head = `<!doctype html><meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'nonce-${nonce}'; style-src 'unsafe-inline'; img-src data:; font-src data:; frame-src 'none'; base-uri 'none'; form-action 'none'">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <style>html,body,#root,iframe{border:0;margin:0;height:100%;width:100%;display:block}body{overflow:hidden;background:var(--palette-bg,transparent);color:var(--palette-fg);font-family:var(--font-app)}</style>
 <script nonce="${nonce}">
@@ -59,15 +59,23 @@ type Props = {
   state: PluginState;
   busy: boolean;
   dispatch: (action: PluginAction) => Promise<void>;
+  onReview?: (draft: Review) => void;
 };
 
-export function PluginFrame({ manifest, web, state, busy, dispatch }: Props) {
+export function PluginFrame({ manifest, web, state, busy, dispatch, onReview }: Props) {
   const frame = useRef<HTMLIFrameElement>(null);
   const port = useRef<MessagePort | null>(null);
   const theme = useRef<Record<string, string>>({});
   const html = useMemo(() => frameDocument(web), [web]);
   const send = useEffectEvent(() => {
-    port.current?.postMessage({ kind: 'render', state, busy, theme: theme.current } satisfies HostMessage);
+    const { theme: palette, style } = document.documentElement.dataset;
+    port.current?.postMessage({ kind: 'render', state, busy, theme: theme.current, palette, style } satisfies HostMessage);
+  });
+  const review = useEffectEvent((request: Review) => {
+    if (document.activeElement !== frame.current || document.hidden) return;
+    if (typeof request.text !== 'string' || request.text.length > 8000 || !request.text.trim()) return;
+    if (request.destination !== 'copy' && request.destination !== 'x') return;
+    onReview?.(request);
   });
   const accept = useEffectEvent((action: PluginAction) => allowed(manifest, action));
   const apply = useEffectEvent((action: PluginAction) => dispatch(action));
@@ -94,7 +102,9 @@ export function PluginFrame({ manifest, web, state, busy, dispatch }: Props) {
       let start = 0;
       let count = 0;
       channel.onmessage = async ({ data }: MessageEvent<FrameMessage>) => {
-        if (channel !== port.current || data?.kind !== 'dispatch' || !Number.isSafeInteger(data.id)) return;
+        if (channel !== port.current) return;
+        if (data?.kind === 'review') return review(data);
+        if (data?.kind !== 'dispatch' || !Number.isSafeInteger(data.id)) return;
         const now = performance.now();
         if (now - start > 1000) { start = now; count = 0; }
         let error: string | undefined;

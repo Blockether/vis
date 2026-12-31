@@ -1,0 +1,42 @@
+{
+  "id": "tweets",
+  "title": "Tweets",
+  "description": "Write, preview and save tweet drafts. Only you can open a draft in X.",
+  "version": "1.0.0",
+  "icon": "notes",
+  "surfaces": [
+    "sidebar",
+    "fullscreen"
+  ],
+  "actions": [
+    {
+      "kind": "read",
+      "params": [],
+      "description": "Read saved tweet drafts with their ids and versions. Unsaved text stays in the editor."
+    },
+    {
+      "kind": "add",
+      "params": [
+        "text"
+      ],
+      "description": "Save a tweet draft. This never publishes a post."
+    },
+    {
+      "kind": "edit",
+      "params": [
+        "id",
+        "version",
+        "text"
+      ],
+      "description": "Update a saved draft using its id and version from read."
+    },
+    {
+      "kind": "delete",
+      "params": [
+        "id",
+        "version"
+      ],
+      "description": "Delete one saved draft using its id and version from read."
+    }
+  ]
+}

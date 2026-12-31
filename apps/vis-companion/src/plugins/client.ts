@@ -5,9 +5,10 @@ import { parsePluginCall } from './symbols';
 
 export type PluginState = { revision: number } & { [key: string]: JsonValue };
 export type PluginAction = NonNullable<PluginCommand['action']>;
-export type FrameMessage = { kind: 'ready' } | { kind: 'dispatch'; id: number; action: PluginAction };
+export type Review = { kind: 'review'; text: string; destination: 'copy' | 'x' };
+export type FrameMessage = Review | { kind: 'ready' } | { kind: 'dispatch'; id: number; action: PluginAction };
 export type HostMessage =
-  | { kind: 'render'; state: PluginState; busy: boolean; theme: Record<string, string> }
+  | { kind: 'render'; state: PluginState; busy: boolean; theme: Record<string, string>; palette?: string; style?: string }
   | { kind: 'result'; id: number; error?: string };
 
 // This is an early file-picker check. The gateway validates all package limits before storing it.

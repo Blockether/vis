@@ -92,7 +92,9 @@ The gallery and plugin SDK share `themeLayers` in `src/design/properties.ts`. On
 and `src/lib/themes.generated.css` supply public properties. Use scoped selectors for local changes.
 Keep the two layers disjoint and the total
 between 150 and 200. Run `npm run gen:plugin-theme` after changing the shared sheets.
-Run `npm test` in `plugins/` to rebuild and test the distributed Kanban.
+Plugins import current sources by name, e.g. `vis/components/Button` and `vis/lib/utils`.
+See the [plugin guide](../../plugins/README.md) for setup. Run `npm test` in `plugins/`
+to rebuild and test the distributed Tweets package.
 
 ## Theme typography
 
