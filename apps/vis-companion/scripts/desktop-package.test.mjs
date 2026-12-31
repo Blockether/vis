@@ -296,7 +296,7 @@ describe('desktop package', () => {
     const fresh = readFileSync.getMockImplementation();
     readFileSync.mockImplementation((path, ...rest) => {
       if (String(path).endsWith('window.rs')) {
-        const earlier = TRAFFIC_LIGHTS.replace('26.0', '9.0');
+        const earlier = TRAFFIC_LIGHTS.replace('16.0', '26.0');
         return `let mut window_builder = WebviewWindowBuilder::new(app, label, url)\n        .title(effective_title);\n    {\n        ${TITLE_BAR_STYLE}\n        ${earlier}\n    }\n`;
       }
       return fresh(path, ...rest);
@@ -306,6 +306,7 @@ describe('desktop package', () => {
       prepareDesktopHost({ npmCli: '/npm-cli.js', toolsDir: '/tools', env: process.env });
       const [, source] = writeFileSync.mock.calls.find(([path]) => String(path).endsWith('window.rs'));
       expect(source).toContain(`    {\n        ${TITLE_BAR_STYLE}\n        ${TRAFFIC_LIGHTS}\n    }\n`);
+      expect(source).toContain('traffic_light_position(tauri::LogicalPosition::new(18.0, 16.0))');
       expect(source.match(/traffic_light_position/g)).toHaveLength(1);
       const [, capability] = writeFileSync.mock.calls.find(([path]) =>
         String(path).endsWith('default.json'),

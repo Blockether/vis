@@ -182,13 +182,13 @@ export const TITLE_BAR_STYLE = 'window_builder = window_builder.title_bar_style(
 
 /**
  * The overlay title bar keeps the window title out of the app bar, and puts the traffic
- * lights on the vertical centre of the bar's 48px row. macOS measures `y` to the buttons'
- * container, not to their top edge: 26 puts their centre at 24px.
+ * lights on the vertical centre of the bar's 28px row. macOS measures `y` to the buttons'
+ * container, not to their top edge: 16 puts their centre at 14px.
  */
 export const TRAFFIC_LIGHTS = `if window_config.hide_title_bar {
             window_builder = window_builder
                 .hidden_title(true)
-                .traffic_light_position(tauri::LogicalPosition::new(18.0, 26.0));
+                .traffic_light_position(tauri::LogicalPosition::new(18.0, 16.0));
         }`;
 
 /**

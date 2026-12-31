@@ -182,7 +182,6 @@
   --rail-band: var(--height-lg);
 
   @variant window-top {
-    --rail-band: max(var(--layout-touch), var(--layout-header));
     --rail-leading: --spacing(22);
   }
 }

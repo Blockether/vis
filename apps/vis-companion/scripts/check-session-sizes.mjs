@@ -147,6 +147,8 @@ export async function checkSessionSizes(browser, base) {
       await page.locator('[data-session-header]').waitFor();
       await page.evaluate(() => document.fonts.ready);
       await page.setViewportSize({ width: 1440, height: 900 });
+      // The macOS title bar shares the same row as the adjacent workspace tabs.
+      if (!touch) await page.evaluate(() => { document.documentElement.dataset.titlebar = 'overlay'; });
       const actions = page.locator('[data-session-title] button[aria-label="Session actions"]');
       await actions.click();
       const menu = page.getByRole('dialog', { name: 'Session actions' });

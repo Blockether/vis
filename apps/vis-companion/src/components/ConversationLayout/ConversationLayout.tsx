@@ -49,7 +49,7 @@ export function ConversationHeader({ navigation, title, actions, children }: {
 }) {
   return (
     <header data-session-header data-tauri-drag-region
-      className={`z-10 pane-header-height gap-0 window-top:min-h-(--layout-touch) ${sessionBarClass()}`}>
+      className={`z-10 pane-header-height gap-0 ${sessionBarClass()}`}>
       {navigation}
       <div className="flex min-w-0 flex-1 items-center gap-(--layout-xs) px-(--layout-md)">
         {title}

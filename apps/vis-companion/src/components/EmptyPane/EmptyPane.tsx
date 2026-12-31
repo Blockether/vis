@@ -15,7 +15,7 @@ export function EmptyPane({ navigation }: { navigation: ReactNode }) {
       aria-label="No session open"
       className="flex h-full min-h-0 min-w-0 flex-1 flex-col transition-[opacity,transform,translate,scale,rotate] duration-(--sheet-duration) starting:translate-y-2 starting:opacity-0 motion-reduce:transition-none"
     >
-      <header data-session-header data-tauri-drag-region className={`pane-header-height gap-0 window-top:min-h-(--layout-touch) ${sessionBarClass()}`}>
+      <header data-session-header data-tauri-drag-region className={`pane-header-height gap-0 ${sessionBarClass()}`}>
         {navigation}
         <h1 className="self-center pl-(--layout-lg) first:edge-start type-pane-heading emphasis-heading text-white">Chat</h1>
       </header>
