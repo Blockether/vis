@@ -65,7 +65,7 @@ vis-docs/                        # optional pinned manual
 
 ## Install with vis-agent
 
-`crates/gateway/vis-agent` builds the engine, installer and updater in one binary. Archives name it `vis-agent-native`. The scripts download the verified bootstrap and run `vis-agent install` for the latest stable release.
+`crates/gateway/vis-agent` builds the engine, installer and updater in one binary. Archives name it `vis-agent-native`. The scripts download and verify the archive of the latest stable release, unpack this binary and run `vis-agent install`, which installs from the same archive (`VIS_AGENT_ARCHIVE`). It downloads another archive only for another version or track. Without `tar`, `install.sh` downloads `vis-agent-<target>` alone.
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/Blockether/vis/main/install.sh | sh
@@ -75,7 +75,7 @@ curl -fsSL https://raw.githubusercontent.com/Blockether/vis/main/install.sh | sh
 irm https://raw.githubusercontent.com/Blockether/vis/main/install.ps1 | iex
 ```
 
-Scripts forward arguments to `vis-agent install`. Set `VIS_AGENT_TAG` to pick the bootstrap release, or download `vis-agent-<target>` and run the command yourself. The scripts verify it against the release's `SHA256SUMS`.
+Scripts forward arguments to `vis-agent install`. Set `VIS_AGENT_TAG` to pick the bootstrap release, or download `vis-agent-<target>` and run the command yourself. The scripts verify the archive against the release's `SHA256SUMS`.
 
 | Command | Result |
 | --- | --- |

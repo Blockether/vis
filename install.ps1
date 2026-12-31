@@ -1,6 +1,6 @@
-# Install Vis on Windows: download the vis-agent binary of the newest release,
-# check it against the SHA256SUMS of that release, then run `vis-agent install`
-# with the arguments of this script. `vis-agent install` also installs the
+# Install Vis on Windows: download the archive of the newest release, check it
+# against the SHA256SUMS of that release, unpack vis-agent, then run `vis-agent
+# install` with the arguments of this script. `vis-agent install` also installs the
 # PowerShell completion and loads it from your PowerShell profiles.
 # --no-modify-path keeps the profiles unchanged.
 #
@@ -18,7 +18,6 @@ switch ([System.Runtime.InteropServices.RuntimeInformation]::OSArchitecture) {
     'Arm64' { $target = 'aarch64-pc-windows-msvc' }
     default { throw "install.ps1: no Vis release for Windows $_" }
 }
-$asset = "vis-agent-$target.exe"
 $slug = if ($env:VIS_REPO_SLUG) { $env:VIS_REPO_SLUG } else { 'Blockether/vis' }
 $tag = $env:VIS_AGENT_TAG
 
@@ -45,20 +44,29 @@ try {
     $sums = Join-Path $tmp 'SHA256SUMS'
     $exe = Join-Path $tmp 'vis-agent.exe'
     Get-ReleaseFile 'SHA256SUMS' $sums
-    Get-ReleaseFile $asset $exe
-    $want = $null
+    # One release archive holds the program and all that it installs.
+    $asset = $null
     foreach ($line in Get-Content $sums) {
-        $parts = $line -split '\s+', 2
-        if ($parts.Count -eq 2 -and $parts[1].TrimStart('*') -eq $asset) { $want = $parts[0].ToLowerInvariant() }
+        if ($line -match "^([0-9A-Fa-f]{64})\s+\*?(vis-[0-9][0-9A-Za-z.-]*-$target\.zip)\s*$") {
+            $want = $Matches[1].ToLowerInvariant()
+            $asset = $Matches[2]
+        }
     }
-    if (-not $want) { throw "install.ps1: SHA256SUMS has no line for $asset" }
+    if (-not $asset) { throw "install.ps1: SHA256SUMS has no archive for $target" }
+    $archive = Join-Path $tmp $asset
+    Get-ReleaseFile $asset $archive
     # Get-FileHash is missing when Windows PowerShell inherits the module path of PowerShell 7.
     $sha = [System.Security.Cryptography.SHA256]::Create()
-    $stream = [System.IO.File]::OpenRead($exe)
+    $stream = [System.IO.File]::OpenRead($archive)
     try { $got = (-join ($sha.ComputeHash($stream) | ForEach-Object { $_.ToString('x2') })) } finally { $stream.Dispose(); $sha.Dispose() }
     if ($got -ne $want) { throw "install.ps1: checksum mismatch for ${asset}: expected $want, got $got" }
+    Add-Type -AssemblyName System.IO.Compression.FileSystem
+    $zip = [System.IO.Compression.ZipFile]::OpenRead($archive)
+    try { [System.IO.Compression.ZipFileExtensions]::ExtractToFile($zip.GetEntry('vis-agent-native.exe'), $exe) } finally { $zip.Dispose() }
+    $env:VIS_AGENT_ARCHIVE = $archive
     & $exe install @args
     if ($LASTEXITCODE -ne 0) { throw "install.ps1: vis-agent install failed ($LASTEXITCODE)" }
 } finally {
+    Remove-Item Env:VIS_AGENT_ARCHIVE -ErrorAction SilentlyContinue
     Remove-Item -Recurse -Force $tmp -ErrorAction SilentlyContinue
 }

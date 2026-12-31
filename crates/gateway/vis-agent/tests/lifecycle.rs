@@ -166,7 +166,7 @@ fn build_release(root: &Path, tag: &str, version: &str, commit: &str, track: &st
         assert!(gzip.success());
     }
     assert!(tar.wait().unwrap().success());
-    // The installer scripts download this binary alone.
+    // install.sh downloads this binary alone when the system has no tar.
     let standalone = exe(&format!("vis-agent-{}", target()));
     fs::write(out.join(&standalone), engine(version)).unwrap();
     fs::write(
@@ -512,7 +512,7 @@ fn keep_data_uninstall_and_a_fresh_path_entry() {
     world.release("v0.1.0", "0.1.0", COMMIT_A, "release");
     fs::write(world.releases.join("latest"), "v0.1.0\n").unwrap();
     let _ = bootstrap;
-    // The bootstrap script downloads and checks the binary, then runs `install`.
+    // The bootstrap script downloads and checks one archive, then runs `install` from it.
     let script = workspace::current_workspace().unwrap();
     let mut install = vec!["--runtimes", "none"];
     if cfg!(windows) && env::var_os("VIS_AGENT_TEST_USER_PATH").is_none() {
@@ -538,19 +538,20 @@ fn keep_data_uninstall_and_a_fresh_path_entry() {
     };
     args.extend(install.iter().map(|arg| (*arg).to_owned()));
     let args: Vec<&str> = args.iter().map(String::as_str).collect();
+    let release = world.releases.join("v0.1.0");
+    fs::remove_file(release.join(exe(&format!("vis-agent-{}", target())))).unwrap();
     let text = world.ok(&shell, &args);
     assert!(text.contains("installed"), "{text}");
-    // A changed binary is refused before it runs.
-    let standalone = world
-        .releases
-        .join("v0.1.0")
-        .join(exe(&format!("vis-agent-{}", target())));
-    let good = fs::read(&standalone).unwrap();
-    fs::write(&standalone, b"changed").unwrap();
+    assert!(!text.contains("downloading vis-"), "{text}");
+    // A changed archive is refused before its program runs.
+    let extension = if cfg!(windows) { "zip" } else { "tar.gz" };
+    let archive = release.join(format!("vis-0.1.0-{}.{extension}", target()));
+    let good = fs::read(&archive).unwrap();
+    fs::write(&archive, b"changed").unwrap();
     let output = world.run(&shell, &args);
     assert!(!output.status.success());
     assert!(String::from_utf8_lossy(&output.stderr).contains("checksum mismatch"));
-    fs::write(&standalone, good).unwrap();
+    fs::write(&archive, good).unwrap();
     assert!(!world.vis_home().join("runtimes").exists());
     let profile = world.home().join(if cfg!(target_os = "macos") {
         ".bash_profile"
@@ -578,6 +579,51 @@ fn keep_data_uninstall_and_a_fresh_path_entry() {
     if cfg!(unix) {
         assert_eq!(fs::read_to_string(&profile).unwrap(), "");
     }
+}
+
+/// Without tar, install.sh gets the program alone, and the program downloads the archive.
+/// With tar, a version that is not the newest one is downloaded by the program too.
+#[cfg(unix)]
+#[test]
+fn install_sh_leaves_the_archive_to_the_program() {
+    let world = World::new("no-tar");
+    let newest = world.build_later("v0.2.0", "0.2.0", COMMIT_B, "release");
+    world.release("v0.1.0", "0.1.0", COMMIT_A, "release");
+    world.publish(newest.join().unwrap());
+    fs::write(world.releases.join("latest"), "v0.2.0\n").unwrap();
+    let script = workspace::current_workspace().unwrap().join("install.sh");
+    let script = script.to_string_lossy();
+    let sh = Path::new("/bin/sh");
+    let args = [&*script, "--runtimes", "none", "--no-modify-path"];
+    let text = world.ok(sh, &[&args[..], &["--version", "v0.1.0"]].concat());
+    assert!(text.contains("downloading vis-0.1.0"), "{text}");
+    assert_eq!(world.command_marker(), "0.1.0");
+    let tools = world.root.join("tools");
+    fs::create_dir_all(&tools).unwrap();
+    let path = env::var_os("PATH").unwrap();
+    for name in [
+        "awk",
+        "cat",
+        "chmod",
+        "cp",
+        "mktemp",
+        "mv",
+        "perl",
+        "rm",
+        "sha256sum",
+        "shasum",
+        "uname",
+    ] {
+        let found = env::split_paths(&path).map(|dir| dir.join(name));
+        if let Some(program) = found.into_iter().find(|file| file.is_file()) {
+            std::os::unix::fs::symlink(program, tools.join(name)).unwrap();
+        }
+    }
+    let output = world.run_with(sh, &args, &[("PATH", &tools)]);
+    let text = String::from_utf8_lossy(&output.stdout);
+    assert!(output.status.success(), "{text}");
+    assert!(text.contains("downloading vis-0.2.0"), "{text}");
+    assert_eq!(world.command_marker(), "0.2.0");
 }
 
 /// Run install.sh as if on a Mac with an x86_64 `uname -m`. `arm64` is what

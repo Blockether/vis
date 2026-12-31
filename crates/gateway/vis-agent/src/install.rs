@@ -175,6 +175,13 @@ fn download_checked(
     Ok(())
 }
 
+/// The archive that the installer script took the running program from. The script picks the
+/// newest release, so another version or track needs another archive.
+fn handed_over(sums: &Sums, asset: &str, archive: &Path) -> bool {
+    archive.file_name().is_some_and(|name| name == asset)
+        && sums::verify(sums, asset, archive).is_ok()
+}
+
 /// Install the release or beta build that `choice` names.
 pub(crate) fn release(ctx: &Ctx, source: &Source, choice: &Choice) -> io::Result<Stamp> {
     let target = paths::host_target()
@@ -198,11 +205,19 @@ pub(crate) fn release(ctx: &Ctx, source: &Source, choice: &Choice) -> io::Result
     }
     let (sums, asset) = find_archive(source, &tag, &choice.edition, target)?;
     let staging = Staging::new(&ctx.layout)?;
-    let archive = staging.path().join(&asset);
-    download_checked(ctx, source, &tag, &sums, &asset, &archive)?;
     let bundle = staging.path().join("bundle");
-    let extracted = archive::extract(&archive, &bundle)?;
-    fs::remove_file(&archive)?;
+    let given = ctx.env.get(Var::AgentArchive).map(PathBuf::from);
+    let given = given.filter(|archive| handed_over(&sums, &asset, archive));
+    let extracted = if let Some(archive) = given {
+        ctx.say(&format!("verified {asset} against SHA256SUMS"));
+        archive::extract(&archive, &bundle)?
+    } else {
+        let archive = staging.path().join(&asset);
+        download_checked(ctx, source, &tag, &sums, &asset, &archive)?;
+        let extracted = archive::extract(&archive, &bundle)?;
+        fs::remove_file(&archive)?;
+        extracted
+    };
     let stamp = check_bundle(
         &bundle,
         &extracted.files,
@@ -845,6 +860,25 @@ pub(crate) fn rollback(ctx: &Ctx) -> io::Result<Stamp> {
 
 #[cfg(test)]
 mod tests {
+    /// Only the archive with the name and the hash of the release replaces its download.
+    #[test]
+    fn handed_over_archive_is_the_one_of_the_release() {
+        let dir = std::env::temp_dir().join(format!("vis-agent-handed-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        let (new, old) = ("vis-0.2.0-t.tar.gz", "vis-0.1.0-t.tar.gz");
+        let file = dir.join(new);
+        fs::write(&file, "archive").unwrap();
+        let hash = sums::sha256_file(&file).unwrap();
+        let sums = Sums::parse(&format!("{hash}  {new}\n{hash}  {old}\n"));
+        assert!(handed_over(&sums, new, &file));
+        assert!(!handed_over(&sums, old, &file), "another version");
+        assert!(!handed_over(&sums, new, &dir.join("missing").join(new)));
+        fs::write(&file, "changed").unwrap();
+        assert!(!handed_over(&sums, new, &file), "other bytes");
+        fs::remove_dir_all(dir).unwrap();
+    }
+
     /// A file that another process holds open blocks the folder rename only for a while.
     #[cfg(windows)]
     #[test]

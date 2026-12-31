@@ -251,7 +251,7 @@ def release(args):
         if "-apple-" in target and native:
             run("tools/release/sign-macos-release", executable)
         size = executable.stat().st_size
-        # The installer scripts download this binary alone; it installs the archives.
+        # For a system without tar, and for a person who runs `vis-agent install`.
         standalone = work / f"vis-agent-{target}{'.exe' if windows else ''}"
         shutil.copy2(executable, standalone)
         (root / "vis-agent-native.build").write_bytes(f"{version} {commit} {stamp} {instant}\n".encode())

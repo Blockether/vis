@@ -16,8 +16,8 @@ On Windows, run the installer in PowerShell. Windows 11 on Arm uses the x64 buil
 irm https://raw.githubusercontent.com/Blockether/vis/main/install.ps1 | iex
 ```
 
-The script checks the newest `vis-agent` binary against `SHA256SUMS`, then passes your
-arguments to `vis-agent install`. It puts the command in `~/.local/bin` or
+The script downloads the archive of the newest release, checks it against `SHA256SUMS`, then
+passes your arguments to `vis-agent install`. It puts the command in `~/.local/bin` or
 `%LOCALAPPDATA%\Vis\bin`.
 
 Pass options after `sh -s --`.

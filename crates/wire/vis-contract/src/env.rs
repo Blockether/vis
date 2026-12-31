@@ -525,6 +525,8 @@ variables! {
     AgentReleases => "VIS_AGENT_RELEASES",
     /// The GitHub repository of those releases.
     AgentRepoSlug => "VIS_REPO_SLUG",
+    /// The release archive that the installer script already has on disk.
+    AgentArchive => "VIS_AGENT_ARCHIVE",
     /// The address with the releases of the desktop application.
     DesktopReleases => "VIS_DESKTOP_RELEASES",
     /// The GitHub repository of those releases.

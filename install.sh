@@ -1,6 +1,6 @@
 #!/bin/sh
-# Install Vis on macOS or Linux: download the vis-agent binary of the newest
-# release, check it against the SHA256SUMS of that release, then run
+# Install Vis on macOS or Linux: download the archive of the newest release,
+# check it against the SHA256SUMS of that release, unpack vis-agent, then run
 # `vis-agent install` with the arguments of this script. `vis-agent install`
 # also installs shell completion: bash (bash-completion folder), zsh
 # (site-functions or ~/.zfunc) and fish. --no-modify-path keeps the shell
@@ -32,7 +32,6 @@ case "$(uname -s)/$(uname -m)" in
     Linux/aarch64 | Linux/arm64) target=aarch64-unknown-linux-gnu ;;
     *) die "no Vis release for $(uname -s) $(uname -m)" ;;
 esac
-asset="vis-agent-$target"
 slug="${VIS_REPO_SLUG:-Blockether/vis}"
 tag="${VIS_AGENT_TAG:-}"
 
@@ -61,17 +60,34 @@ fetch() { # fetch <name> <file>
     fi
 }
 
+# One release archive holds the program and all that it installs. Without tar, get the
+# program alone. It then downloads the archive itself.
 fetch SHA256SUMS "$tmp/SHA256SUMS"
-fetch "$asset" "$tmp/vis-agent"
+program="vis-agent-$target"
+asset=$program
+if command -v tar >/dev/null 2>&1 && command -v gzip >/dev/null 2>&1; then
+    asset=$(awk -v target="$target" '
+        { sub(/^\*/, "", $2) }
+        $2 ~ ("^vis-[0-9][0-9A-Za-z.-]*-" target "\\.tar\\.gz$") { print $2; exit }
+    ' "$tmp/SHA256SUMS")
+    [ -n "$asset" ] || die "SHA256SUMS has no archive for $target"
+fi
+fetch "$asset" "$tmp/$asset"
 want=$(awk -v name="$asset" '$2 == name || $2 == "*" name { print $1; exit }' "$tmp/SHA256SUMS")
 [ -n "$want" ] || die "SHA256SUMS has no line for $asset"
 if command -v sha256sum >/dev/null 2>&1; then
-    got=$(sha256sum "$tmp/vis-agent" | awk '{ print $1 }')
+    got=$(sha256sum "$tmp/$asset" | awk '{ print $1 }')
 elif command -v shasum >/dev/null 2>&1; then
-    got=$(shasum -a 256 "$tmp/vis-agent" | awk '{ print $1 }')
+    got=$(shasum -a 256 "$tmp/$asset" | awk '{ print $1 }')
 else
     die "install sha256sum or shasum first"
 fi
 [ "$got" = "$want" ] || die "checksum mismatch for $asset: expected $want, got $got"
+if [ "$asset" != "$program" ]; then
+    tar -xzf "$tmp/$asset" -C "$tmp" vis-agent-native || die "cannot unpack $asset"
+    program=vis-agent-native
+    export VIS_AGENT_ARCHIVE="$tmp/$asset"
+fi
+mv "$tmp/$program" "$tmp/vis-agent"
 chmod 755 "$tmp/vis-agent"
 "$tmp/vis-agent" install "$@"
