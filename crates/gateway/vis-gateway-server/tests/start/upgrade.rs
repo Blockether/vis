@@ -428,8 +428,10 @@ fn check_legacy_restart(prior: Option<&Path>) {
         .unwrap()
         .unwrap();
     assert_eq!(head.current, saved);
+    let id = saved.unwrap().id;
+    assert!(store.session_checkpoint_lines(sid, id).is_err());
     let lines = store
-        .session_checkpoint_lines(sid, saved.unwrap().id)
+        .session_checkpoint_lines(&identity.session, id)
         .unwrap();
     assert_eq!(lines, [b"original line"]);
     settings::unchanged(&project);
