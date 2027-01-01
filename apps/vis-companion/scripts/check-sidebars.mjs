@@ -309,13 +309,17 @@ async function checkAnnotations(page, panel, base, touch) {
   }
   const bar = panel.getByRole('group', { name: 'Annotations' });
   await bar.waitFor();
+  const label = bar.getByText('Annotating', { exact: true });
+  assert.ok(await label.evaluate(node =>
+    node.getBoundingClientRect().left - node.parentElement.getBoundingClientRect().left <= 8
+  ), 'Align the label next to the drag handle');
   const barHeight = await bar.evaluate(node => node.offsetHeight);
   assert.ok(barHeight <= (touch ? 32 : 28));
   await pick('#save');
   await comment.fill('Update button');
   assert.ok(await bar.isVisible());
   assert.equal(await bar.evaluate(node => node.offsetHeight), barHeight);
-  assert.ok(await bar.getByRole('button', { name: 'Add to chat' }).isEnabled());
+  assert.ok(await bar.getByRole('button', { name: 'Accept' }).isEnabled());
   await pick('h2');
   await frame.locator('vis-pick-pin').nth(1).waitFor();
   assert.equal(await comment.inputValue(), '');
@@ -332,7 +336,13 @@ async function checkAnnotations(page, panel, base, touch) {
   await click('Cancel comment');
   await click('Review 3 annotations');
   await panel.getByText('2. News · Update title').waitFor();
-  await click('Stop annotating');
+  await click('Accept');
+  await page.locator('[role="textbox"][contenteditable="true"]:focus').waitFor();
+  if (touch) {
+    await panel.waitFor({ state: 'hidden' });
+    await page.getByRole('button', { name: 'Right sidebar', exact: true }).click();
+  }
+  await panel.waitFor();
   await frame.locator('vis-pick').waitFor({ state: 'detached' });
   assert.equal(await frame.locator('#save').evaluate(node => node.style.width), '');
 }

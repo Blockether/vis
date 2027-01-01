@@ -41,7 +41,7 @@ it('keeps only the annotation controls and the count between selections', () => 
 
 it('adds an independent chat chip per target without URL secrets or CSS', () => {
   const { prepare, close } = setup();
-  fireEvent.click(button('Add to chat'));
+  fireEvent.click(button('Accept'));
   expect(prepare.mock.calls).toEqual([
     ['Browser feedback\n- "https://example.org/form" "Save" "form > button#save"\n  Comment: "Shorten this"', 'Save', 'Browser'],
     ['Browser feedback\n- "https://example.org/form" "Logo" "img"\n  Comment: "Move this up"', 'Logo', 'Browser'],
@@ -72,11 +72,11 @@ it('explains the area fallback without showing raw viewport coordinates', () => 
   expect(screen.getByText('HTML unavailable')).toBeVisible();
 });
 
-it('keeps the annotation bar while editing and adds the current text from the chat icon', () => {
+it('keeps the annotation bar while editing and adds the current text when accepted', () => {
   const { prepare, change } = setup({ ...selected, comment: 'Updated' });
   expect(button('Stop annotating')).toBeVisible();
-  const add = button('Add to chat');
-  expect(add).toHaveAttribute('title', 'Add to chat');
+  const add = button('Accept');
+  expect(add).toHaveAttribute('title', 'Accept');
   expect(add.querySelector('svg')).not.toBeNull();
   expect(add.textContent).toBe('');
   fireEvent.click(add);

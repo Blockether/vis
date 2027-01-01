@@ -122,7 +122,7 @@ it('uses the active gateway route in the desktop view and hides it on tab change
   expect(screen.getByRole('textbox', { name: 'Comment' })).toHaveValue('Change the label');
   fireEvent.change(screen.getByRole('textbox', { name: 'Comment' }), { target: { value: 'Rename it' } });
   click('Save comment');
-  click('Add to chat');
+  click('Accept');
   expect(prepare).toHaveBeenCalledWith(expect.stringContaining('button#save'), expect.stringContaining('Save'), 'Browser');
   expect(prepare).toHaveBeenCalledTimes(3);
   expect(prepare.mock.calls[0][0]).not.toContain('img#icon');

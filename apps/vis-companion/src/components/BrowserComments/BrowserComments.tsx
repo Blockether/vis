@@ -1,7 +1,7 @@
 import { useContext, useRef, useState } from 'react';
 import { Button } from '@/components/Button/Button';
 import { DraftSubmit } from '@/components/DraftActions/DraftActions';
-import { MessageIcon, TrashIcon, VisibilityIcon } from '@/components/Icons/Icons';
+import { CheckIcon, TrashIcon, VisibilityIcon } from '@/components/Icons/Icons';
 import { Input } from '@/components/Input/Input';
 import type { Selection } from '@/lib/browser-annotations';
 import { isSubmitEnter } from '@/lib/keyboard';
@@ -90,7 +90,7 @@ export function BrowserComments({ notes, edit, onEdit, onChange, onClose, expand
         </div>
       )}
       <div role="group" aria-label="Annotations" className="flex h-(--height-md) shrink-0 items-center icon-row pe-(--layout-sm)">
-        <Button size="inline" variant="ghost" className="min-w-0 flex-1 gap-(--layout-sm) truncate type-ui"
+        <Button size="inline" variant="ghost" className="min-w-0 flex-1 justify-start gap-(--layout-sm) ps-(--layout-xs) truncate type-ui"
           aria-label={review} aria-expanded={!!expanded} disabled={!notes.length || !!edit} onClick={onReview}>
           <span className="truncate">Annotating</span><span className="figures-table text-accent-ink">{pending.length}</span>
         </Button>
@@ -98,12 +98,12 @@ export function BrowserComments({ notes, edit, onEdit, onChange, onClose, expand
           onClick={onToggleMarkers}><VisibilityIcon shown={!!markersHidden} /></Button>
         <Button size="icon" variant="ghost" aria-label="Clear all" title="Clear all" disabled={!notes.length || !!edit}
           onClick={() => onChange([])}><TrashIcon /></Button>
-        {prepare && <Button size="icon" variant="ghost" aria-label="Add to chat" title="Add to chat"
+        {prepare && <Button size="icon" variant="ghost" aria-label="Accept" title="Accept"
           className="enabled:text-accent-ink" disabled={busy || !pending.length} onClick={() => {
             if (pending !== notes) onChange(pending);
             for (const note of pending) prepare(describe(note), note.label, 'Browser');
             onClose();
-          }}><MessageIcon /></Button>}
+          }}><CheckIcon /></Button>}
         <Button variant="close" aria-label="Stop annotating" title="Stop annotating" onClick={onClose} />
       </div>
     </div>

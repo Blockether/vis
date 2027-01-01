@@ -12,7 +12,7 @@ export function useSessionFiles({
   sessionNotices: { setError },
   artifacts: { closeArtifacts },
   draftAttachments: { setPastes },
-  appViews: { panelKey, setSideTab, setPanelChoice },
+  appViews: { docksPanel, panelKey, setSideTab, setPanelChoice },
   appPicker: { setPickedAppId },
 }: Pick<SessionParts,
   'conversation' | 'draft' | 'sessionNotices' | 'artifacts' | 'draftAttachments' | 'appViews' |
@@ -69,8 +69,16 @@ export function useSessionFiles({
     setPastes(current => new Map(current).set(annotation.id, annotation));
     setPrompt(current => current.trim() === text ? annotation.token :
       [current.trimEnd(), annotation.token].filter(Boolean).join(' '));
-    requestAnimationFrame(() => returnFocus(composerRef.current));
-  }, [closeArtifacts, setPrompt, setPastes, composerRef]);
+    if (source === 'Browser') {
+      if (!docksPanel) setPanelChoice(false);
+      requestAnimationFrame(() => {
+        const editor = composerRef.current;
+        if (!editor) return;
+        editor.focus({ preventScroll: true });
+        editor.setSelectionRange(editor.value.length, editor.value.length);
+      });
+    } else requestAnimationFrame(() => returnFocus(composerRef.current));
+  }, [closeArtifacts, setPrompt, setPastes, composerRef, docksPanel, setPanelChoice]);
 
   return {
     sessionRoots, openFiles, setOpenFiles, activeFile, setActiveFile, openPath,
