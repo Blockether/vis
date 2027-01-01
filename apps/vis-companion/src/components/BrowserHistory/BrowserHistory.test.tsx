@@ -60,6 +60,7 @@ it('uses the saved title and icon, then tries the site icon before falling back 
   }]));
   render(<Panel scope="art" />);
   const link = screen.getByText('World news').closest('button')!;
+  expect(link).toHaveTextContent('World news (news.example)');
   expect(link.querySelector('img')).toHaveAttribute('src', 'https://news.example/assets/site.png');
   fireEvent.error(link.querySelector('img')!);
   expect(link.querySelector('img')).toHaveAttribute('src', 'https://news.example/favicon.ico');

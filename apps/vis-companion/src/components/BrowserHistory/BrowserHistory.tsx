@@ -100,7 +100,7 @@ export function BrowserHistory({ recent, open, close }: {
         {!matches.length && <p className="edge-start edge-end py-(--layout-md) text-dialog-hint">{search ? 'No search results' : 'No history yet'}</p>}
         {matches.map(([heading, pages]) => (
           <section key={heading}>
-            <h2 aria-label={heading} className="flex items-center gap-(--layout-sm) bg-panel-2 edge-start edge-end py-(--layout-compact) type-control-caption text-dialog-hint">
+            <h2 aria-label={heading} className="flex items-center gap-(--layout-compact) bg-panel-2 edge-start edge-end py-(--layout-compact) type-control-caption text-dialog-hint">
               <span className="truncate emphasis-heading">{heading}</span>
               <span>({pages.length})</span>
             </h2>
@@ -109,8 +109,8 @@ export function BrowserHistory({ recent, open, close }: {
               const checked = selected.includes(page);
               return (
                 <div key={page.visitedAt + ':' + page.url} data-selected={checked}
-                  className="flex min-h-(--layout-action-row) items-center icon-row edge-start edge-end hover:bg-hover data-[selected=true]:bg-hover">
-                  <Checkbox aria-label={'Select ' + page.url} checked={checked}
+                  className="flex min-h-(--layout-action-row) items-center gap-(--layout-sm) edge-start edge-end hover:bg-hover data-[selected=true]:bg-hover">
+                  <Checkbox className="-mx-(--layout-sm) mouse:-mx-(--layout-compact)" aria-label={'Select ' + page.url} checked={checked}
                     onCheckedChange={on => { setConfirm(false); select(on ? [...selected, page] : selected.filter(item => item !== page)); }} />
                   <span className="min-w-[5ch] shrink-0 type-control-caption text-dialog-hint tabular-nums"
                     title={page.visitedAt === null ? undefined : date.format(page.visitedAt)}>
@@ -119,8 +119,12 @@ export function BrowserHistory({ recent, open, close }: {
                   <ButtonBase type="button" className="flex min-w-0 flex-1 items-center gap-(--layout-sm) self-stretch text-left hover:text-accent-ink"
                     title={page.url} onClick={() => open(page.url)}>
                     <SiteIcon page={page} />
-                    <span className="truncate">{page.title || page.url}</span>
-                    {page.title && <span className="hidden max-w-[36%] shrink-0 truncate text-dialog-hint @min-[440px]/history:block">{host}</span>}
+                    <span className="flex min-w-0 flex-1 items-baseline gap-(--layout-compact)">
+                      <span className="truncate">{page.title || page.url}</span>
+                      {page.title && <span className="hidden max-w-[40%] shrink-0 text-dialog-hint @min-[360px]/history:flex">
+                        {' ('}<span className="truncate">{host}</span>)
+                      </span>}
+                    </span>
                   </ButtonBase>
                   <DropdownMenu label={'More actions for ' + page.url} hint="More actions" icon={<MoreIcon />} align="end"
                     items={[{ id: 'site', label: 'More from this site' }, { id: 'remove', label: 'Remove from history' }]}
