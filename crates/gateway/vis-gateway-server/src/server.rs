@@ -385,6 +385,31 @@ impl SessionHost for NativeSessionHost {
         ),
         all(windows, any(target_arch = "x86_64", target_arch = "aarch64"))
     ))]
+    fn run_tool(
+        &self,
+        session: vis_gateway_core::store::SessionFacts,
+        activation: String,
+        call: vis_contract::extensions::SessionToolRequest,
+    ) -> ApiFuture<'_, serde_json::Value> {
+        Box::pin(async move {
+            let runtime = self.runtime.as_ref().ok_or_else(|| {
+                vis_gateway_core::ApiError::new(
+                    503,
+                    "runtime-unavailable",
+                    "Select an available session runtime.",
+                )
+            })?;
+            Box::pin(runtime.run_tool(session, activation, call)).await
+        })
+    }
+
+    #[cfg(any(
+        all(
+            any(target_os = "macos", target_os = "linux"),
+            any(target_arch = "aarch64", target_arch = "x86_64")
+        ),
+        all(windows, any(target_arch = "x86_64", target_arch = "aarch64"))
+    ))]
     fn run_block(
         &self,
         session: vis_gateway_core::store::SessionFacts,

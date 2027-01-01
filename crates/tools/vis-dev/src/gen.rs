@@ -29,6 +29,7 @@ mod attach;
 mod config_schema;
 mod contract_form;
 mod contract_rules;
+mod session_tools;
 mod shapes;
 mod speech_catalog;
 mod time_names;
@@ -268,6 +269,7 @@ fn generate(root: &Path, check: bool) -> std::io::Result<()> {
             asset("crates/gateway/vis-llm-providers/src/models.dev.json")?,
         ),
     ];
+    outputs.extend(session_tools::generate(root)?);
     for (path, source) in shapes::generate(root)? {
         outputs.push((root.join(path), source.into_bytes()));
     }

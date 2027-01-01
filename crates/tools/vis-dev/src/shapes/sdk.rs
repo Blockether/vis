@@ -43,6 +43,7 @@ const NAMED: &[(&str, &str)] = &[
     (GATEWAY, "/$defs/bus_signal"),
     (GATEWAY, "/$defs/decision_request"),
     (GATEWAY, "/$defs/client_call_result"),
+    (GATEWAY, "/$defs/session_tool_request"),
     (GATEWAY, "/$defs/hook_block"),
     (GATEWAY, "/$defs/hook_env"),
     (GATEWAY, "/$defs/hook_repair"),

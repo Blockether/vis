@@ -241,7 +241,7 @@ async fn a_direct_block_drops_pending_work_when_its_project_changes() {
         .facts;
     let (started, running) = oneshot::channel();
     let (release, held) = oneshot::channel::<()>();
-    let block = direct_block(&facts, async move {
+    let block = direct_block::<(String, bool)>(&facts, async move {
         started.send(()).unwrap();
         held.await.unwrap();
         Ok(("old output".into(), false))
@@ -300,7 +300,7 @@ async fn a_direct_block_acknowledges_cleanup_before_the_project_is_archived() {
     let (started, running) = oneshot::channel();
     let (release, held) = oneshot::channel::<()>();
     {
-        let mut block = std::pin::pin!(direct_block(&facts, async move {
+        let mut block = std::pin::pin!(direct_block::<(String, bool)>(&facts, async move {
             started.send(()).unwrap();
             held.await.unwrap();
             Ok(("old output".into(), false))
@@ -395,14 +395,15 @@ async fn a_direct_block_discards_output_that_finishes_with_an_old_project_genera
         .await
         .unwrap()
         .facts;
-    let result = direct_block(&facts, async {
+    let result = direct_block::<(String, bool)>(&facts, async {
         drop(Fence::close(vec![facts.session.id.clone()]).unwrap());
         Ok(("old output".into(), false))
     })
     .await;
     assert_eq!(result.unwrap_err().kind(), "session/project-changed");
     let fresh = store.session_get(facts.session.id).await.unwrap().unwrap();
-    let response = direct_block(&fresh, async { Ok(("new output".into(), false)) }).await;
+    let response =
+        direct_block::<(String, bool)>(&fresh, async { Ok(("new output".into(), false)) }).await;
     assert_eq!(response.unwrap(), ("new output".into(), false));
     drop(store);
     worker.join().unwrap();
@@ -1521,4 +1522,133 @@ async fn a_member_session_needs_an_open_project() {
     drop(store);
     worker.join().unwrap();
     let _ = std::fs::remove_dir_all(&base);
+}
+
+#[cfg(unix)]
+#[tokio::test]
+#[ignore = "Needs the staged session package and jail resources"]
+async fn sdk_dispatches_through_the_installed_session_catalog() {
+    let path = |name| PathBuf::from(env::var_os(name).expect("Set the session proof paths"));
+    let scratch = Scratch(env::temp_dir().join(NativeRandom.uuid().unwrap()));
+    let home = scratch.0.join("state");
+    let root = scratch.0.join("project");
+    let runtime = installed_package(&path("VIS_TEST_SESSION_PACKAGE"), &home);
+    disable_compiler_workers(&home, &[]);
+    fs::create_dir_all(&root).unwrap();
+    fs::write(root.join("probe.txt"), "exact parity marker").unwrap();
+    let (store, opened, worker) = NativeStore::start(":memory:".into(), home.clone()).unwrap();
+    opened.await.unwrap().unwrap();
+    let gateway = Arc::new(vis_gateway_core::Gateway::with_services(
+        Default::default(),
+        vis_gateway_core::Ports {
+            clock: Arc::new(crate::server::NativeClock(Instant::now())),
+            random: Arc::new(NativeRandom),
+            spawner: Arc::new(crate::server::NativeSpawner),
+        },
+        vis_gateway_core::ports::Readiness::Ready,
+        vis_gateway_core::services::Services {
+            store: Arc::new(store.clone()),
+
+            ..Default::default()
+        },
+    ));
+    let id = runtime.descriptor().id.clone();
+    let mut host = Installed {
+        home,
+        store: store.clone(),
+        configuration: Default::default(),
+        packages: vec![runtime],
+        _runtime_store: None,
+        resources: Some(path("VIS_GATEWAY_RESOURCES")),
+        resources_error: None,
+        active_prompts: Default::default(),
+        setting_catalogs: Default::default(),
+        shell_states: Default::default(),
+        skill_gates: Default::default(),
+        prompt_cache: Default::default(),
+        prompt_counter: Default::default(),
+        shells: Default::default(),
+        shell_context: Default::default(),
+        shell_news: Default::default(),
+        resource_cache: Default::default(),
+        gateway: Lock::new(Arc::downgrade(&gateway)),
+        provider_scopes: Default::default(),
+        automation_runtimes: Default::default(),
+        extension_reload: Default::default(),
+        extension_scopes: Default::default(),
+        retained: Default::default(),
+    };
+    if let Some(executable) = env::var_os("VIS_TEST_SESSION_INTERPRETER") {
+        let path = PathBuf::from(executable).canonicalize().unwrap();
+        host.configuration.files = Arc::new(crate::config::NativeConfigFiles::default());
+        host.configuration.paths.home = host.home.to_string_lossy().into_owned();
+        fs::write(
+            host.home.join("config.yml"),
+            format!(
+                "runtime_settings:\n  {id}:\n    interpreter: {}\n",
+                vis_codec::json::to_string(&path).unwrap()
+            ),
+        )
+        .unwrap();
+    }
+    let host = Arc::new(host);
+    let facts = store
+        .session_create(NewSession {
+            runtime_id: Some(id),
+            root: Some(root.to_string_lossy().into_owned()),
+            ..Default::default()
+        })
+        .await
+        .unwrap()
+        .facts;
+
+    let tool = |name: &str, args: Vec<Value>| vis_contract::extensions::SessionToolRequest {
+        name: name.to_owned(),
+        args,
+        kwargs: Default::default(),
+    };
+    let result = host
+        .run_tool(
+            facts.clone(),
+            NativeRandom.uuid().unwrap(),
+            tool("grep", vec!["parity marker".into()]),
+        )
+        .await
+        .unwrap();
+    assert!(result.to_string().contains("probe.txt"), "{result:?}");
+    let result = host
+        .run_tool(
+            facts.clone(),
+            NativeRandom.uuid().unwrap(),
+            tool("show", vec!["probe.txt".into()]),
+        )
+        .await
+        .unwrap();
+    assert!(
+        result.to_string().contains("exact parity marker"),
+        "{result:?}"
+    );
+    let missing = host
+        .run_tool(
+            facts.clone(),
+            NativeRandom.uuid().unwrap(),
+            tool("show", vec!["does-not-exist.txt".into()]),
+        )
+        .await;
+    assert_eq!(host.retained.idle(), 1);
+    assert_eq!(missing.unwrap_err().kind(), "tool-failed");
+    let refusal = host
+        .run_tool(
+            facts,
+            NativeRandom.uuid().unwrap(),
+            tool("missing.tool", vec![]),
+        )
+        .await
+        .unwrap_err();
+    assert_eq!(refusal.status, 403);
+    drop(host);
+    drop(gateway);
+    drop(store);
+    crate::server::stop_detached().await;
+    worker.join().unwrap();
 }

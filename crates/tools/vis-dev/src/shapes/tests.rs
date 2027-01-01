@@ -1190,6 +1190,8 @@ const OPEN: &[(&str, &[&str])] = &[
             "gateway.json/$defs/decision_question/oneOf/2/properties/instructions",
             "gateway.json/$defs/decision_request/properties/state",
             "gateway.json/$defs/sdk_state_entries/properties/value",
+            "gateway.json/$defs/session_tool_request/properties/args/items",
+            "gateway.json/$defs/session_tool_request/properties/kwargs",
             "gateway.json/$defs/sdk_state_entry/properties/value",
             "gateway.json/$defs/sdk_value/properties/value",
             "gateway.json/$defs/sdk_view_close/properties/selection_snapshots",

@@ -53,6 +53,8 @@
 //   gateway.json/$defs/sdk_view_open/properties/nodes/items
 //   gateway.json/$defs/sdk_view_update/oneOf/0/properties/nodes/items
 //   gateway.json/$defs/sdk_view_update/oneOf/1/properties/ops/items/anyOf/1/properties/node_spec
+//   gateway.json/$defs/session_tool_request/properties/args/items
+//   gateway.json/$defs/session_tool_request/properties/kwargs
 //   gateway.json/$defs/setting/properties/own_value
 //   gateway.json/$defs/setting_value
 //   gateway.json/$defs/setting_value/items
@@ -1645,20 +1647,24 @@ export type ClientCallResult =
       };
     };
 
-export interface BrowserCommand {
-  method:
-    | 'start'
-    | 'stop'
-    | 'tabs.open'
-    | 'tabs.list'
-    | 'tabs.close'
-    | 'profiles.list'
-    | 'profiles.create'
-    | 'profiles.use'
-    | 'scan_x';
-  engine?: 'webkit' | 'chrome' | 'firefox';
-  tab?: string;
-  profile?: string;
+export type BrowserMethod =
+  | 'start'
+  | 'stop'
+  | 'tabs.open'
+  | 'tabs.list'
+  | 'tabs.close'
+  | 'profiles.list'
+  | 'profiles.create'
+  | 'profiles.use'
+  | 'scan_x';
+
+export type BrowserEngine = 'webkit' | 'chrome' | 'firefox';
+
+export interface SessionToolRequest {
+  name: string;
+  args: JsonValue[];
+  /** The caller chooses these arguments of the tool, by name. */
+  kwargs: { [key: string]: JsonValue };
 }
 
 export interface ClientCalls {
@@ -10285,7 +10291,7 @@ export interface GatewayJsonRoutes {
   'POST /v1/notifications': { body: SdkNotificationRequest; response: EmptyObject };
   'DELETE /v1/sessions/:sid/client-plugins': { response: EmptyObject };
   'PUT /v1/sessions/:sid/client-plugins': { body: ClientExtensions; response: EmptyObject };
-  'POST /v1/sessions/:sid/browser/tools': { body: BrowserCommand; response: ClientCallResult };
+  'POST /v1/sessions/:sid/tools': { body: SessionToolRequest; response: ClientCallResult };
   'GET /v1/sessions/:sid/client-calls': { response: ClientCalls };
   'POST /v1/sessions/:sid/client-calls/:call_id/result': { body: ClientCallResult; response: EmptyObject };
   'POST /v1/sessions/:sid/client-calls/:call_id/activity': { body: ActivityPresentation; response: EmptyObject };

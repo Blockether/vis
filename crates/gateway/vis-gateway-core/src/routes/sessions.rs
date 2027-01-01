@@ -1328,3 +1328,141 @@ async fn seed_first_sight<'a>(
             .await;
     }
 }
+
+/// Use the same activation and project fences as a direct block. No source is evaluated.
+pub(super) fn session_tool<'a>(
+    g: &'a Gateway,
+    r: &'a Request,
+    p: Params<'a>,
+) -> ApiFuture<'a, Response> {
+    use crate::{extensions::client, rules::Shape};
+    use vis_contract::extensions::{
+        BrowserEngine, BrowserMethod, ClientCall, ClientCallError, ClientCallResult,
+        ClientCallResultFailure, ClientCallResultSuccess, SessionToolRequest,
+    };
+    Box::pin(async move {
+        if !matches!(
+            r.admission,
+            Some(
+                crate::Admission::Private
+                    | crate::Admission::Host
+                    | crate::Admission::Gateway { .. }
+            )
+        ) || r.member().is_some()
+            || r.agent_session().is_some()
+        {
+            return Err(crate::unauthorized());
+        }
+        let facts = block_session(g, &path_id(p, Param::Sid), false).await?;
+        if facts.session.owner_id.is_some() {
+            return Err(crate::unauthorized());
+        }
+        let call: SessionToolRequest = r.checked(Shape::SessionToolRequest).await?;
+        let sid = &facts.session.id;
+        let registry = &g.services().client_extensions;
+        let id = g
+            .ports()
+            .random
+            .uuid()
+            .ok_or_else(|| ApiError::new(500, "internal-error", "Cannot make a tool ID."))?;
+        if let Some(method) = call
+            .name
+            .strip_prefix("browser.")
+            .and_then(BrowserMethod::from_wire)
+        {
+            if matches!(method, BrowserMethod::Start | BrowserMethod::Stop) {
+                if !call.args.is_empty() {
+                    return Err(invalid("Browser lifecycle calls take named options."));
+                }
+                #[derive(serde::Deserialize)]
+                #[serde(deny_unknown_fields)]
+                struct Options {
+                    engine: Option<BrowserEngine>,
+                }
+                let Options { engine } = serde_json::from_value(Value::Object(call.kwargs))
+                    .map_err(|_| invalid("Invalid browser options."))?;
+                let host = &g.services().extensions;
+                let names = host.names(&facts).await?;
+                if g.services().events.working(sid) {
+                    return Err(client::public(
+                        409,
+                        "client_extension_busy",
+                        "Browser binding cannot change during a turn.",
+                    ));
+                }
+                if method == BrowserMethod::Start {
+                    let browser = host.browser(sid, engine.unwrap_or(BrowserEngine::Webkit))?;
+                    registry.start_browser(sid, browser, &names)?;
+                } else {
+                    if engine.is_some() {
+                        return Err(invalid("Stop takes no arguments."));
+                    }
+                    registry.stop_browser(sid).await?;
+                }
+                return answer(
+                    200,
+                    ClientCallResult::Success(ClientCallResultSuccess::new(None)),
+                );
+            }
+            if let Some(browser) = registry.binding(sid).and_then(|b| registry.browser(&b)) {
+                let specs = registry.declarations(sid);
+                let symbol = specs
+                    .iter()
+                    .flat_map(|x| &x.symbols)
+                    .find(|s| s.name == call.name)
+                    .ok_or_else(|| invalid("Unknown browser tool."))?;
+                let mut kwargs = call.kwargs;
+                if call.args.len() > symbol.params.len() {
+                    return Err(invalid("Too many arguments."));
+                }
+                for (key, value) in symbol.params.iter().zip(call.args) {
+                    if kwargs.insert(key.clone(), value).is_some() {
+                        return Err(invalid("Duplicate argument."));
+                    }
+                }
+                return answer(
+                    200,
+                    browser
+                        .execute(ClientCall {
+                            id,
+                            name: call.name,
+                            args: Vec::new(),
+                            kwargs,
+                        })
+                        .await?,
+                );
+            }
+            if registry.binding(sid).is_none() {
+                return Err(client::public(
+                    409,
+                    "browser_inactive",
+                    "Start this session's background browser first.",
+                ));
+            }
+        }
+        let turns = g.services().turns.as_ref();
+        let sid = sid.clone();
+        turns.begin_block(&sid, &id, facts.project_epoch);
+        let _held = BlockHold {
+            turns,
+            sid: &sid,
+            activation: &id,
+        };
+        let result = match g
+            .services()
+            .sessions
+            .run_tool(facts, id.clone(), call)
+            .await
+        {
+            Ok(value) => ClientCallResult::Success(ClientCallResultSuccess::new(Some(value))),
+            Err(error) if error.kind() == "tool-failed" => {
+                ClientCallResult::Failure(ClientCallResultFailure::new(ClientCallError {
+                    r#type: "ToolError".into(),
+                    message: error.message().chars().take(8192).collect(),
+                }))
+            }
+            Err(error) => return Err(error),
+        };
+        answer(200, result)
+    })
+}

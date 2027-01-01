@@ -2611,3 +2611,36 @@ def test_async_client_close_releases_a_reading_stream():
 
     with endpoint(respond) as (url, _):
         asyncio.run(exercise(url))
+
+
+def test_bound_tools_send_data_and_preserve_host_errors():
+    from blockether import vis
+
+    def respond(method, path, body):
+        if result := compatible(method, path, body):
+            return result
+        assert (method, path) == ("POST", "/v1/sessions/session-a/tools")
+        request = json.loads(body)
+        if request["name"] == "browser.tabs.list":
+            return 200, {
+                "status": "failure",
+                "error": {"type": "BrowserError", "message": "offline"},
+            }
+        assert request == {
+            "name": "grep",
+            "args": [],
+            "kwargs": {"query": "hello", "context": 1},
+        }
+        return 200, {"status": "success", "result": "line"}
+
+    async def parallel(url):
+        async with AsyncClient.gateway(url) as client:
+            async with client.bind(session="session-a"):
+                assert await aio.tools.grep(query="hello", context=1) == "line"
+
+    with endpoint(respond) as (url, _):
+        with Client.gateway(url) as client, client.bind(session="session-a"):
+            assert vis.tools.grep(query="hello", context=1) == "line"
+            with pytest.raises(RuntimeError, match="offline"):
+                vis.tools.browser.tabs.list()
+        asyncio.run(parallel(url))

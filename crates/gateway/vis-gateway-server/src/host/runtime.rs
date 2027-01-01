@@ -143,10 +143,10 @@ fn check_project_generation(facts: &SessionFacts) -> Result<(), ApiError> {
         .ok_or_else(project_changed)
 }
 
-async fn direct_block(
+async fn direct_block<T>(
     facts: &SessionFacts,
-    work: impl Future<Output = Result<(String, bool), ApiError>>,
-) -> Result<(String, bool), ApiError> {
+    work: impl Future<Output = Result<T, ApiError>>,
+) -> Result<T, ApiError> {
     let _active = project_work::DirectBlock::begin(facts).ok_or_else(project_changed)?;
     // The select owns the work, so it drops before the acknowledgement.
     let result = tokio::select! {
@@ -722,6 +722,96 @@ impl Installed {
         direct_block(&facts, self.evaluate_block(&facts, id, source)).await
     }
 
+    fn direct_invocation(
+        facts: &SessionFacts,
+        id: String,
+        source: String,
+        name: String,
+    ) -> Invocation {
+        Invocation {
+            run: Run {
+                session_id: facts.session.id.clone(),
+                turn_id: id.clone(),
+                run_id: id.clone(),
+            }
+            .into(),
+            iteration: 0,
+            index: 0,
+            call: vis_llm_providers::canonical::ToolCall {
+                id,
+                name: name,
+                input: Value::Null,
+            },
+            source,
+            provider: None,
+        }
+    }
+
+    pub(crate) async fn run_tool(
+        self: &Arc<Self>,
+        facts: SessionFacts,
+        id: String,
+        request: vis_contract::extensions::SessionToolRequest,
+    ) -> Result<Value, ApiError> {
+        Box::pin(direct_block(&facts, async {
+            let worker = self
+                .worker(&facts, &id, None, None)
+                .await?
+                .ok_or_else(|| runtime_unavailable(&facts.session.runtime_id))?;
+            let source = vis_codec::json::to_string(&request).map_err(|_| {
+                ApiError::new(400, "invalid-arguments", "Cannot encode tool input.")
+            })?;
+            let mut invocation =
+                Self::direct_invocation(&facts, id, source, worker.tool_name.clone());
+            let mut slot = worker.worker.lock().await;
+            let Admitted { op, mut hook, hold } = worker
+                .prepare_evaluation(&mut slot, &mut invocation)
+                .await
+                .map_err(|result| {
+                    ApiError::new(
+                        409,
+                        "tool-refused",
+                        result.error.unwrap_or_else(|| "Tool unavailable.".into()),
+                    )
+                })?;
+            let active = slot
+                .as_mut()
+                .ok_or_else(|| runtime_unavailable(&facts.session.runtime_id))?;
+            let peer = active
+                .peer
+                .as_ref()
+                .ok_or_else(|| runtime_unavailable(&facts.session.runtime_id))?
+                .peer
+                .clone();
+            let own = active.link.owner.clone();
+            let attachments = worker.attachment_owner();
+            let owner = (own.begin(&invocation), attachments.begin(&invocation));
+            let result = active
+                .session
+                .with_tool_lease(&invocation, |block| peer.sdk_tool(block, request))
+                .await;
+            // Direct tools never mutate the guest checkpoint.
+            active.saved = !active.is_stopped();
+            drop(owner);
+            if let Some(payload) = &mut hook {
+                let output = ToolResult {
+                    stdout: result
+                        .as_ref()
+                        .ok()
+                        .and_then(|v| vis_codec::json::to_string(v).ok()),
+                    error: result.as_ref().err().map(|e| e.message().to_owned()),
+                    ..Default::default()
+                };
+                hook_result(payload, &output);
+                worker.extensions().after_op(&op, payload).await;
+            }
+            drop(hold);
+            worker.close_retired_views();
+            result
+        }))
+        .await
+    }
+
     async fn evaluate_block(
         self: &Arc<Self>,
         facts: &SessionFacts,
@@ -737,23 +827,7 @@ impl Installed {
         })?;
         let result = worker
             .evaluate(
-                Invocation {
-                    run: vis_engine::driver::Run {
-                        session_id: facts.session.id.clone(),
-                        turn_id: id.clone(),
-                        run_id: id.clone(),
-                    }
-                    .into(),
-                    iteration: 0,
-                    index: 0,
-                    call: vis_llm_providers::canonical::ToolCall {
-                        id,
-                        name: worker.tool_name.clone(),
-                        input: Value::Null,
-                    },
-                    source,
-                    provider: None,
-                },
+                Self::direct_invocation(facts, id, source, worker.tool_name.clone()),
                 None,
             )
             .await;

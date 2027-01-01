@@ -1728,20 +1728,20 @@
         "post": {
           "request": "json",
           "response": "json",
-          "request_schema": "browser_command",
+          "request_schema": "session_tool_request",
           "response_schema": "client_call_result",
           "tag": "mutation",
-          "summary": "Run a background browser tool",
-          "description": "Start or stop the session browser, manage tabs and profiles, or search X. Browser tools stay available until the browser stops or the session ends.",
+          "summary": "Call a session tool",
+          "description": "Pass positional and named arguments as data to a tool in the active session catalog.",
           "section": "Plugins",
           "statuses": {
             "200": {
-              "description": "The browser tool result."
+              "description": "The session tool result."
             }
           }
         }
       },
-      "path": "/v1/sessions/:sid/browser/tools"
+      "path": "/v1/sessions/:sid/tools"
     },
     {
       "audience": "sdk",
@@ -14738,45 +14738,49 @@
         }
       ]
     },
-    "browser_command": {
+    "browser_method": {
+      "type": "string",
+      "enum": [
+        "start",
+        "stop",
+        "tabs.open",
+        "tabs.list",
+        "tabs.close",
+        "profiles.list",
+        "profiles.create",
+        "profiles.use",
+        "scan_x"
+      ]
+    },
+    "browser_engine": {
+      "type": "string",
+      "enum": [
+        "webkit",
+        "chrome",
+        "firefox"
+      ]
+    },
+    "session_tool_request": {
       "type": "object",
       "additionalProperties": false,
       "properties": {
-        "method": {
-          "type": "string",
-          "enum": [
-            "start",
-            "stop",
-            "tabs.open",
-            "tabs.list",
-            "tabs.close",
-            "profiles.list",
-            "profiles.create",
-            "profiles.use",
-            "scan_x"
-          ]
-        },
-        "engine": {
-          "type": "string",
-          "enum": [
-            "webkit",
-            "chrome",
-            "firefox"
-          ]
-        },
-        "tab": {
+        "name": {
           "type": "string",
           "minLength": 1,
-          "maxLength": 128
+          "maxLength": 128,
+          "pattern": "^[A-Za-z][A-Za-z0-9_-]*([./][A-Za-z][A-Za-z0-9_-]*)*$"
         },
-        "profile": {
-          "type": "string",
-          "minLength": 1,
-          "maxLength": 96
+        "args": {
+          "type":"array","items":{"description":"The caller chooses these arguments of the tool, by position."}
+        },
+        "kwargs": {
+          "description":"The caller chooses these arguments of the tool, by name.","type":"object","additionalProperties":true
         }
       },
       "required": [
-        "method"
+        "name",
+        "args",
+        "kwargs"
       ]
     },
     "client_calls": {

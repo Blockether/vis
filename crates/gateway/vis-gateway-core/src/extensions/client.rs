@@ -247,6 +247,64 @@ fn check_names(
     Ok(())
 }
 
+fn background_manifest() -> vis_contract::extensions::ClientExtensions {
+    use vis_contract::{
+        extensions::{Callable, CallableParameter, ClientExtension, ClientExtensions, ClientTool},
+        open::Object,
+        runtime::ParameterKind,
+    };
+    let symbol = |&(name, fields, tag): &(&str, &[&str], vis_contract::extensions::ToolTag)| {
+        let scalar = Object::from_iter([
+            ("kind".into(), "scalar".into()),
+            ("name".into(), "str".into()),
+        ]);
+        let parameters = fields
+            .iter()
+            .map(|&field| CallableParameter {
+                name: field.into(),
+                r#type: scalar.clone(),
+                required: true,
+                has_default: false,
+                default_is_none: false,
+                default_source: None,
+                kind: ParameterKind::PositionalOrKeyword,
+            })
+            .collect();
+        let contract = Callable {
+            version: 1,
+            name: name.into(),
+            tag,
+            description: name.into(),
+            signature: format!("({})", fields.join(", ")),
+            parameters,
+            returns: Object::from_iter([
+                ("kind".into(), "any".into()),
+                ("name".into(), "Any".into()),
+            ]),
+        };
+        ClientTool::new(
+            name.into(),
+            contract.tag,
+            false,
+            name.into(),
+            contract,
+            fields.iter().map(|&field| field.into()).collect(),
+            false,
+        )
+    };
+    ClientExtensions {
+        extensions: vec![ClientExtension::new(
+            "browser".into(),
+            "Browser".into(),
+            "browser".into(),
+            vis_contract::services::BROWSER_TOOLS
+                .iter()
+                .map(symbol)
+                .collect(),
+        )],
+    }
+}
+
 impl Registry {
     pub(crate) fn start_browser(
         &self,
@@ -254,7 +312,7 @@ impl Registry {
         browser: Arc<dyn Browser>,
         existing: &Names,
     ) -> Result<(), ApiError> {
-        let wire = serde_json::from_str(include_str!("browser.json"))
+        let wire = serde_json::to_value(background_manifest())
             .map_err(|_| public(500, "browser_manifest", "Invalid browser tools."))?;
         let manifest = Manifest::check(wire)?;
         manifest.fits(existing)?;

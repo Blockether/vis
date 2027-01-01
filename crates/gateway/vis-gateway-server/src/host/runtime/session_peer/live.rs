@@ -281,6 +281,108 @@ fn may_answer(lease: &crate::host::runtime::retained::Lease, owner: Option<&str>
     lease.current() && crate::turns::has_access(owner)
 }
 
+struct SdkReply {
+    sender: tokio::sync::oneshot::Sender<Result<Value, vis_gateway_core::ApiError>>,
+    native: bool,
+}
+
+impl callbacks::Reply for SdkReply {
+    fn whole_attachments(&self) -> bool {
+        true
+    }
+    fn live(&self) -> bool {
+        !self.sender.is_closed()
+    }
+    fn waiting(&self, _: bool) {}
+    fn finish(self: Box<Self>, result: Result<callbacks::Output, vis_gateway_core::ApiError>) {
+        use serde::Deserialize;
+        drop(self.sender.send(result.and_then(|out| match out {
+            callbacks::Output::Value(value) => {
+                if self.native
+                    && value.is_object()
+                    && let Ok(fault) = vis_contract::runtime::FileErrorEnvelope::deserialize(&value)
+                {
+                    return Err(vis_gateway_core::ApiError::new(
+                        400,
+                        "tool-failed",
+                        fault.vis_file_error__.message,
+                    ));
+                }
+                Ok(value)
+            }
+            callbacks::Output::Prepared(_) => Err(vis_gateway_core::ApiError::new(
+                500,
+                "internal-error",
+                "Unexpected encoded reply.",
+            )),
+        })));
+    }
+}
+
+struct PendingSdk {
+    bridge: Arc<callbacks::Bridge>,
+    ticket: callbacks::Ticket,
+}
+impl Drop for PendingSdk {
+    fn drop(&mut self) {
+        self.bridge.cancel(self.ticket, 1);
+    }
+}
+
+impl Peer {
+    /// A direct call gets a distinct generation. No guest receives this ticket.
+    pub(in super::super) async fn sdk_tool(
+        &self,
+        block: CallId,
+        call: vis_contract::extensions::SessionToolRequest,
+    ) -> Result<Value, vis_gateway_core::ApiError> {
+        let missing = || {
+            vis_gateway_core::ApiError::new(
+                409,
+                "inactive-session",
+                "The session tool binding expired.",
+            )
+        };
+        let binding = self.binding.lock().clone().ok_or_else(missing)?;
+        let bridge = self.relay.current().ok_or_else(missing)?;
+        let ticket = callbacks::Ticket {
+            generation: NEXT_GENERATION.fetch_add(1, Ordering::SeqCst),
+            eval: 0,
+            revision: self.revision.load(Ordering::SeqCst),
+        };
+        let _guard = ScopeGuard(binding.scope.clone());
+        binding.scope.set(Some(callbacks::EvalScope {
+            ticket,
+            block,
+            catalog: binding.catalog,
+            current: binding.current,
+            stopped: Arc::new(|| false),
+        }));
+        let pending = PendingSdk { bridge, ticket };
+        let (sender, receiver) = tokio::sync::oneshot::channel();
+        let native = vis_contract::services::Service::named(&call.name).is_some();
+        pending.bridge.invoke(
+            callbacks::Invoke {
+                ticket,
+                id: 1,
+                tool: call.name,
+                args: vis_contract::services::Arguments {
+                    positional: call.args,
+                    named: call.kwargs,
+                },
+                fold_span: None,
+            },
+            Box::new(SdkReply { sender, native }),
+        );
+        tokio::time::timeout(FOREGROUND, receiver)
+            .await
+            .map_err(|_| {
+                vis_gateway_core::ApiError::new(408, "tool-timeout", "Session tool timed out.")
+            })?
+            .map_err(|_| missing())?
+    }
+}
+
 impl Peer {
     pub(in super::super) fn interrupt(&self) {
         self.interrupt_requested.store(true, Ordering::SeqCst);

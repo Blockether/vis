@@ -7465,6 +7465,12 @@ DecisionRequest: TypeAlias = (
 )
 
 
+class SessionToolRequest(TypedDict):
+    name: str
+    args: list[JSONValue]
+    kwargs: dict[str, JSONValue]
+
+
 class HookBlock(TypedDict):
     marker: Literal["block"]
     reason: str
@@ -10912,7 +10918,6 @@ RESPONSE_TYPES: dict[str, str] = {
     "POST /v1/sessions/:sid/agents/answer": "AgentRecords",
     "POST /v1/sessions/:sid/agents/run": "SubagentTasks",
     "POST /v1/sessions/:sid/attachments": "Upload",
-    "POST /v1/sessions/:sid/browser/tools": "ClientCallResult",
     "POST /v1/sessions/:sid/cancel-current": "TurnCancel",
     "POST /v1/sessions/:sid/client-calls/:call_id/activity": "EmptyObject",
     "POST /v1/sessions/:sid/client-calls/:call_id/result": "EmptyObject",
@@ -10951,6 +10956,7 @@ RESPONSE_TYPES: dict[str, str] = {
     "POST /v1/sessions/:sid/speech": "VoiceJob",
     "POST /v1/sessions/:sid/tasks/:task-id/acknowledge": "TaskAcknowledgement",
     "POST /v1/sessions/:sid/tasks/:task-id/cancel": "TaskCancel",
+    "POST /v1/sessions/:sid/tools": "ClientCallResult",
     "POST /v1/sessions/:sid/turns": "TurnRecord",
     "POST /v1/sessions/:sid/turns/:tid/cancel": "TurnCancel",
     "POST /v1/sessions/:sid/views/:view-id/actions": "ViewOutcome",

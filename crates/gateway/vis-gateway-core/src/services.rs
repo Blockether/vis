@@ -404,6 +404,21 @@ pub trait SessionHost: Send + Sync {
         Box::pin(async { Ok(Vec::new()) })
     }
 
+    fn run_tool(
+        &self,
+        _session: SessionFacts,
+        _activation: String,
+        _call: vis_contract::extensions::SessionToolRequest,
+    ) -> ApiFuture<'_, Value> {
+        Box::pin(async {
+            Err(ApiError::new(
+                503,
+                "runtime-unavailable",
+                "No session runtime.",
+            ))
+        })
+    }
+
     /// Run one block in the approved session guest without calling a model.
     /// `activation` is the block's activation; the caller holds it while the block runs.
     fn run_block(

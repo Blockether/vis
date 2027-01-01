@@ -880,6 +880,28 @@ impl Session {
         Ok(lease)
     }
 
+    /// One SDK call owns a fresh lease, exactly like a guest block.
+    pub async fn with_tool_lease<F: Future<Output = Result<Value, ApiError>>>(
+        &self,
+        invocation: &Invocation,
+        run: impl FnOnce(CallId) -> F,
+    ) -> Result<Value, ApiError> {
+        if let Some(error) = self.preflight(invocation) {
+            return Err(ApiError::new(403, "permission-denied", error));
+        }
+        let lease = self
+            .admit(invocation)
+            .map_err(|(why, _)| ApiError::new(409, "session-busy", why))?;
+        let mut guard = InvocationGuard {
+            session: self,
+            lease: lease.clone(),
+            finished: false,
+        };
+        let result = run(lease.id.clone()).await;
+        guard.finished = true;
+        result
+    }
+
     pub fn run_with_activity<'a>(
         &'a self,
         invocation: Invocation,

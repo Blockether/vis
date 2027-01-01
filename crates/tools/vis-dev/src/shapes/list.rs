@@ -1703,17 +1703,13 @@ pub(super) const SHAPES: &[Shape] = &[
         "/$defs/history_shell/properties/state",
         "HistoryShellState",
     ),
-    gateway("extensions", "/$defs/browser_command", "BrowserCommand"),
     gateway(
         "extensions",
-        "/$defs/browser_command/properties/method",
-        "BrowserMethod",
+        "/$defs/session_tool_request",
+        "SessionToolRequest",
     ),
-    gateway(
-        "extensions",
-        "/$defs/browser_command/properties/engine",
-        "BrowserEngine",
-    ),
+    gateway("extensions", "/$defs/browser_method", "BrowserMethod"),
+    gateway("extensions", "/$defs/browser_engine", "BrowserEngine"),
     gateway("extensions", "/$defs/client_calls", "ClientCalls"),
     gateway(
         "extensions",

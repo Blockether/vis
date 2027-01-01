@@ -131,106 +131,7 @@ struct Declaration {
     summary: &'static str,
 }
 
-const DECLARATIONS: [Declaration; 15] = [
-    Declaration {
-        service: Service::Ls,
-        name: "ls",
-        parameters: &[may("paths"), may("options")],
-        summary: "List files and folders at the given path.",
-    },
-    Declaration {
-        service: Service::Show,
-        name: "show",
-        parameters: &[needs("path"), may("start"), may("end"), may("limit")],
-        summary: "Read numbered lines from path. Optional start and end are 1-based and inclusive; limit defaults to 250.",
-    },
-    Declaration {
-        service: Service::Edit,
-        name: "edit",
-        parameters: &[needs("path"), needs("old"), may("new"), may("verbose")],
-        summary: "Edit an existing file. Pass path, old, new or path and a list of (old, new) pairs. Returns a diffstat and @@ hunk ranges. Set verbose to true for a full unified diff with three context lines. Each old text must be nonempty and match exactly once.",
-    },
-    Declaration {
-        service: Service::Doc,
-        name: "doc",
-        parameters: &[needs("facts"), needs("target"), may("live")],
-        summary: "Read a tool, guide or skill by name.",
-    },
-    Declaration {
-        service: Service::Apropos,
-        name: "apropos",
-        parameters: &[needs("facts"), needs("pattern")],
-        summary: "Search tools, guides and skills by regex.",
-    },
-    Declaration {
-        service: Service::Attach,
-        name: "attach",
-        parameters: &[
-            needs("source"),
-            may("options"),
-            named("filename"),
-            named("kind"),
-            named("media_type"),
-            named("label"),
-            named("audience"),
-        ],
-        summary: "Attach a file, bytes or a figure to the reply.\n\nGive each option by its name or in the options map. label is a caption. audience is both, user or model.",
-    },
-    Declaration {
-        service: Service::Visualize,
-        name: "visualize",
-        parameters: &[needs("html"), may("name")],
-        summary: include_str!("visualize.md"),
-    },
-    Declaration {
-        service: Service::ListAttachments,
-        name: "list_attachments",
-        parameters: &[may("filename")],
-        summary: "List the attachments of this session.",
-    },
-    Declaration {
-        service: Service::GetAttachment,
-        name: "get_attachment",
-        parameters: &[needs("target"), may("version")],
-        summary: "Read the metadata of one attachment.",
-    },
-    Declaration {
-        service: Service::ReadAttachment,
-        name: "read_attachment",
-        parameters: &[needs("target"), may("version")],
-        summary: "Read the bytes of one attachment.",
-    },
-    Declaration {
-        service: Service::ShowAttachment,
-        name: "show_attachment",
-        parameters: &[needs("target"), may("version")],
-        summary: "Read the id, name, media type and size of one attachment.",
-    },
-    Declaration {
-        service: Service::Grep,
-        name: "grep",
-        parameters: &[may("query"), others("spec")],
-        summary: GREP_DOC,
-    },
-    Declaration {
-        service: Service::Shell,
-        name: SHELL,
-        parameters: &[needs("options")],
-        summary: "Start a confined shell process or attach to a live alias.",
-    },
-    Declaration {
-        service: Service::ShellOperation,
-        name: SHELL_OPERATION,
-        parameters: &[may("handle"), needs("operation"), may("options")],
-        summary: "List, get, remove, read, cancel or send to a shell task. Only a started task takes a handle.",
-    },
-    Declaration {
-        service: Service::ShellWait,
-        name: SHELL_WAIT,
-        parameters: &[needs("handles"), needs("timeout"), may("steerable")],
-        summary: "Wait for the first shell to exit. Do not stop pending shells.",
-    },
-];
+include!("session_tools_gen.rs");
 
 impl Declaration {
     fn binding(&self) -> ToolBinding {
@@ -448,7 +349,7 @@ mod tests {
         };
         let all = names(true);
         assert_eq!(all.len(), DECLARATIONS.len());
-        for (name, row) in all.iter().zip(&DECLARATIONS) {
+        for (name, row) in all.iter().zip(DECLARATIONS) {
             assert_eq!(Service::named(name), Some(row.service));
         }
         let left: Vec<_> = all

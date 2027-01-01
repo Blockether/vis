@@ -346,6 +346,10 @@ impl Services {
                 if data.len() > CHUNK && data.len().saturating_add(used) > CACHE_BYTES {
                     return Err(overloaded());
                 }
+                // A gateway call ends its scope with the response. No cursor can outlive it.
+                if request.reply.whole_attachments() {
+                    return Ok(Output::Value(Value::String(data)));
+                }
                 (data, 0)
             }
             Err(error) => return self.refuse(request, service, error).await,

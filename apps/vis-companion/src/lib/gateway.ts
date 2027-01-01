@@ -2344,8 +2344,12 @@ export class GatewayClient {
     return this.sdk.plugin(command, signal);
   }
 
+  tools(sid: string) {
+    return this.sdk.session(sid).tools;
+  }
+
   browser(sid: string) {
-    return { ...this.sdk.browser(sid), ...this.clientExtensions(sid, browserExtensions) };
+    return this.clientExtensions(sid, browserExtensions);
   }
 
   clientExtensions(sid: string, extensions: ClientExtensions): BrowserClient {

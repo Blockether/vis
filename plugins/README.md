@@ -26,7 +26,6 @@ The map reads repository files only. It never opens your installed plugins.
 | Import | Purpose |
 | --- | --- |
 | `vis-sdk-ts` | Typed gateway client for host applications. |
-| `vis-sdk-ts/browser` | Session browser for trusted gateway clients. |
 | `vis-sdk-ts/contract` | Generated Vis wire types shared by the client and plugin helpers. |
 | `vis-sdk-ts/components/Button`, `vis-sdk-ts/lib/utils`, `vis-sdk-ts/hooks/…` | Companion source and TypeScript types for the app view. |
 | `vis-sdk-ts/styles.css` | Companion typography, tokens and utility styles. |
@@ -303,31 +302,62 @@ Build the package again and install it over the existing plugin with the same id
 Keep the state shape unchanged. Existing packages still receive the same transport keys for
 shared properties. They need a rebuild if they depend on removed overrides without fallbacks.
 
+## Session tools
+
+Bind a trusted client to an idle session. Each call uses the owner's existing
+permissions. A tool can still be unavailable in the selected runtime.
+
+```ts
+const { tools } = vis.session(sid);
+await tools.grep({ query: 'marker' });
+await tools.show({ path: 'README.md' });
+await tools.get('board.read')(['42'], { preview: true });
+```
+
+```py
+from blockether import vis
+with vis.Client.gateway(url) as client, client.bind(session=sid):
+    vis.tools.grep(query="marker")
+```
+
+For `vis.session`, put `plugins/sdk` and the installed runtime on the classpath.
+
+```clj
+(require '[vis :as vis] '[vis.session :as session])
+(session/with-tools client sid #(vis/call-tool! "grep" [] {"query" "marker"}))
+```
+
+Edit `x-vis-session-tools` in `contract/schema/session-services.json`.
+Run `cargo run --bin vis-gen` to update the Rust catalog and TypeScript methods.
+The other two SDKs resolve tool names dynamically. CI replays each entry
+through all three clients against one loopback server and compares requests,
+results and failures. The server tests cover execution separately.
+
 ## Background Vis Browser
 
 Use the same session ID in Companion and in a trusted SDK host. A sandboxed
 panel dispatches a request to its host. It never needs a gateway token.
 
 ```ts
-const browser = vis.browser(sid);
-await browser.start('webkit');
+const { browser } = vis.session(sid).tools;
+await browser.start({ engine: 'webkit' });
 const first = await browser.tabs.open();
-const tab = await browser.profiles.use(first.id, 'X');
+const tab = await browser.profiles.use({ tab: first.id, profile: 'X' });
 try {
-  const posts = await browser.scanX(tab.id);
+  const posts = await browser.scan_x({ tab: tab.id });
   console.log(posts);
 } finally {
   await browser.stop();
 }
 ```
 
-Start once on an idle session. Other clients use `vis.browser(sid)` directly.
+Start once on an idle session. Other clients use `vis.session(sid).tools.browser` directly.
 Code running in that session can use `await browser.tabs.list()` and
 `await browser.profiles.use(tab, 'X')`. A switch retires the old handle.
-Use `browser.profiles.create(name)` to add profiles. Stop releases all tabs
+Use `browser.profiles.create({ profile: name })` to add profiles. Stop releases all tabs
 and the session binding. A foreground client grant prevents background use.
 
-The Rust gateway handles `POST /v1/sessions/:sid/browser/tools` directly.
+The Rust gateway handles `POST /v1/sessions/:sid/tools` directly.
 The separate client call queue serves foreground tools. Background tabs
 do not mirror an existing desktop window. The engine adapter needs Node
 and Companion's Playwright dependency. Debug builds use the checkout.

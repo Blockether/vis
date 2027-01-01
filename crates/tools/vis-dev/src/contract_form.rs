@@ -143,6 +143,7 @@ const EXTENSIONS: &[&str] = &[
     "x-vis-routes",
     "x-vis-runtime",
     "x-vis-sdk",
+    "x-vis-session-tools",
     "x-vis-services",
     "x-vis-source",
     "x-vis-sse-frame-max-bytes",

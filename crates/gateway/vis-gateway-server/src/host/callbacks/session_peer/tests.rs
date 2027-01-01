@@ -143,8 +143,11 @@ enum Event {
     Park(u64, bool),
     End(u64, Answer),
 }
-struct FakeReply(u64, mpsc::UnboundedSender<Event>);
+struct FakeReply(u64, mpsc::UnboundedSender<Event>, bool);
 impl Reply for FakeReply {
+    fn whole_attachments(&self) -> bool {
+        self.2
+    }
     fn live(&self) -> bool {
         true
     }
@@ -179,7 +182,7 @@ fn send(bridge: &Bridge, tx: &mpsc::UnboundedSender<Event>, id: u64, tool: &str,
             args: arguments(args),
             fold_span: None,
         },
-        Box::new(FakeReply(id, tx.clone())),
+        Box::new(FakeReply(id, tx.clone(), false)),
     );
 }
 
@@ -564,6 +567,19 @@ async fn attachment_chunks_fit_the_wire_and_read_the_file_once() {
         }
         assert_eq!(data, "YWJj".repeat(566_092));
         assert_eq!(running.try_recv().unwrap(), "large.wav");
+        bridge.invoke(
+            Invoke {
+                ticket: TICKET,
+                id: 11,
+                tool: "read_attachment".into(),
+                args: arguments(json!({"target":"large.wav"})),
+                fold_span: None,
+            },
+            Box::new(FakeReply(11, tx.clone(), true)),
+        );
+        let whole = finish(&mut rx).await.1.unwrap();
+        assert_eq!(whole.as_str(), Some(data.as_str()));
+        assert_eq!(running.try_recv().unwrap(), "large.wav");
         assert!(running.try_recv().is_err());
         send(
             &bridge,
@@ -650,6 +666,14 @@ async fn replacing_eval_scope_does_not_adopt_an_in_flight_result() {
 // The store maps the upload route's UUID to this worker's canonical test session.
 struct BrowserStore;
 impl Store for BrowserStore {
+    fn space_list(
+        &self,
+        _: Option<String>,
+        _: vis_gateway_core::store::ArchiveFilter,
+    ) -> StoreFuture<'_, Vec<vis_gateway_core::store::Space>> {
+        Box::pin(async { Ok(Vec::new()) })
+    }
+
     fn session_get(&self, _: String) -> StoreFuture<'_, Option<SessionFacts>> {
         use vis_gateway_core::store::SessionRecord;
         Box::pin(async {
@@ -1205,7 +1229,7 @@ async fn real_input_credits_park_and_closes_on_interrupt() {
 #[ignore = "requires Node and the installed Playwright engines"]
 async fn background_browser_shares_gateway_and_runtime_handles() {
     use vis_contract::extensions::{
-        BrowserCommand, BrowserEngine, BrowserMethod, ClientCallResult,
+        BrowserEngine, BrowserMethod, ClientCallResult, SessionToolRequest,
     };
     use vis_gateway_core::{
         Body, Request,
@@ -1217,10 +1241,17 @@ async fn background_browser_shares_gateway_and_runtime_handles() {
             crate::host::extensions::browser::start(self.0.clone(), engine)
         }
     }
-    async fn command(gw: &Gateway, cmd: BrowserCommand) -> Value {
+    fn tool(method: BrowserMethod) -> SessionToolRequest {
+        SessionToolRequest {
+            name: format!("browser.{}", method.wire()),
+            args: vec![],
+            kwargs: Default::default(),
+        }
+    }
+    async fn command(gw: &Gateway, cmd: SessionToolRequest) -> Value {
         let mut request = Request::new(
             "POST",
-            "/v1/sessions/245ade54-9f62-4e8d-ae2b-7ca1c8b53758/browser/tools",
+            "/v1/sessions/245ade54-9f62-4e8d-ae2b-7ca1c8b53758/tools",
         )
         .with_body(vis_codec::json::to_vec(&cmd).unwrap())
         .with_owner_login();
@@ -1251,15 +1282,15 @@ async fn background_browser_shares_gateway_and_runtime_handles() {
         BrowserEngine::Chrome,
         BrowserEngine::Firefox,
     ] {
-        let mut start = BrowserCommand::new(BrowserMethod::Start);
-        start.engine = Some(engine);
+        let mut start = tool(BrowserMethod::Start);
+        start.kwargs.insert("engine".into(), engine.wire().into());
         command(&gw, start).await;
         if engine == BrowserEngine::Webkit {
-            let mut create = BrowserCommand::new(BrowserMethod::ProfilesCreate);
-            create.profile = Some("Work".into());
+            let mut create = tool(BrowserMethod::ProfilesCreate);
+            create.args.push("Work".into());
             command(&gw, create).await;
         }
-        let profiles = command(&gw, BrowserCommand::new(BrowserMethod::ProfilesList)).await;
+        let profiles = command(&gw, tool(BrowserMethod::ProfilesList)).await;
         assert!(
             profiles
                 .as_array()
@@ -1267,8 +1298,13 @@ async fn background_browser_shares_gateway_and_runtime_handles() {
                 .iter()
                 .any(|name| name == "Work")
         );
-        let tab = command(&gw, BrowserCommand::new(BrowserMethod::TabsOpen)).await;
+        let tab = command(&gw, tool(BrowserMethod::TabsOpen)).await;
         let binding = gw.services().client_extensions.binding("session").unwrap();
+        let mut switch = tool(BrowserMethod::ProfilesUse);
+        switch.args.push(tab.get("id").unwrap().clone());
+        switch.kwargs.insert("profile".into(), "X".into());
+        let next = command(&gw, switch).await;
+        assert_ne!(tab, next);
         let list = crate::host::extensions::call_observed(
             &gw,
             Some(&binding),
@@ -1278,13 +1314,8 @@ async fn background_browser_shares_gateway_and_runtime_handles() {
         )
         .await
         .unwrap();
-        assert_eq!(list.result, Some(Value::Array(vec![tab.clone()])));
-        let mut switch = BrowserCommand::new(BrowserMethod::ProfilesUse);
-        switch.tab = Some(tab.get("id").unwrap().as_str().unwrap().to_owned());
-        switch.profile = Some("X".into());
-        let next = command(&gw, switch).await;
-        assert_ne!(tab, next);
-        command(&gw, BrowserCommand::new(BrowserMethod::Stop)).await;
+        assert_eq!(list.result, Some(Value::Array(vec![next])));
+        command(&gw, tool(BrowserMethod::Stop)).await;
         assert!(!gw.services().client_extensions.is_current(&binding));
     }
     std::fs::remove_dir_all(root).unwrap();

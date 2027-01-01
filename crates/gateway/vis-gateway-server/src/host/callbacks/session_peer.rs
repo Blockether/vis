@@ -36,6 +36,9 @@ pub(in crate::host) enum Output {
 }
 
 pub(in crate::host) trait Reply: Send + Sync {
+    fn whole_attachments(&self) -> bool {
+        false
+    }
     #[cfg(any(target_os = "macos", target_os = "linux", windows))]
     fn encoder(&self) -> Option<ReplyEncoder> {
         None
