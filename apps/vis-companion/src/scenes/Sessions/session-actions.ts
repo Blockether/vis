@@ -115,7 +115,7 @@ export function useProjectUpdates(
       try {
         const idempotencyKey = createAttempt(createKeysRef.current, at);
         setCreating({ at, label: 'Creating...' });
-        const session = await client.createSession({ root, projectId, spaceId, idempotencyKey });
+        const session = await client.createSession({ root: root || undefined, projectId, spaceId, idempotencyKey });
         createKeysRef.current.delete(at);
         // Open before refreshing the fleet. The full list walk is background work,
         // while the session the reader just requested is their immediate destination.

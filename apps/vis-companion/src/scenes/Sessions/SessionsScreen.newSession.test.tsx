@@ -166,6 +166,23 @@ describe('where "New session" lives', () => {
     expect(named(/newer session/)).toHaveLength(0);
   });
 
+  it('creates a projectless session from the No project plus', async () => {
+    const opened: string[] = [];
+    const view = renderSessionsScreen({
+      machines: [{ label: 'alpha', sessions: [listSession({ root: undefined })] }],
+      onOpen: (_conn, sid) => opened.push(sid),
+    });
+    restore = view.restore;
+
+    await startSession('No project');
+
+    expect(view.requests.find(isCreate)?.body).toEqual({
+      channel: 'web',
+      idempotency_key: expect.stringMatching(/^companion:/),
+    });
+    await waitFor(() => expect(opened).toEqual([expect.stringMatching(/^created-/)]));
+  });
+
   it('sends the canonical session root, never the home-shortened display path', async () => {
     const view = renderSessionsScreen({ machines: alpha() });
     restore = view.restore;
