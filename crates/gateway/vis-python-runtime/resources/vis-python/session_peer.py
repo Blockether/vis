@@ -755,6 +755,7 @@ class Peer:
         self.injected: Namespace = dict(self.namespace)
         self.definitions: evaluation.Tracked = {}
         self.bound: state.Bound = {}
+        self.kept: state.Kept = {}
         self.fresh = True
         self.owner = threading.get_ident()
 
@@ -1227,6 +1228,7 @@ class Peer:
                     self.wire.limits["metadata_bytes"],
                     definitions=self.definitions,
                     bound=self.bound,
+                    kept=self.kept,
                 )
                 self.wire.send_bulk(frame["id"], chunks, sink["max_bytes"])
                 self.wire.send({"id": frame["id"], "value": {"omissions": omissions}})

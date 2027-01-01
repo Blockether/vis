@@ -5,6 +5,7 @@ import collections
 import datetime
 import decimal
 import fractions
+import random
 import re
 import sys
 import types
@@ -264,6 +265,181 @@ class CheckpointTest(unittest.TestCase):
         self.assertEqual(
             list(session_state.restore(data, set())[0]), ["old", "n", "new"]
         )
+
+    def test_an_unchanged_value_is_not_encoded_again(self):
+        row = {"path": "a", "tags": ["x"]}
+        namespace = {"rows": [row, (1, [2])], "same": {"k": {1, 2}}, "n": 0}
+        kept = {}
+
+        def save():
+            with mock.patch.object(
+                session_state, "encode", wraps=session_state.encode
+            ) as encode:
+                lines = list(
+                    session_state.capture(namespace, set(), 4096, [], 4096, kept=kept)
+                )
+            fresh = session_state.capture(namespace, set(), 4096, [], 4096)
+            self.assertEqual(lines, list(fresh))
+            return encode.call_count
+
+        self.assertGreater(save(), 10)
+        self.assertEqual(save(), 0)
+        namespace["n"] = 1
+        self.assertEqual(save(), 1)
+        # A change below the value itself, and one that keeps the sizes.
+        row["tags"].append("y")
+        self.assertGreater(save(), 1)
+        row["path"] = "b"
+        self.assertGreater(save(), 1)
+        # An earlier line has the list of a later one now.
+        namespace["n"] = namespace["same"]
+        namespace["rows"].append(namespace["same"])
+        save()
+        del namespace["rows"]
+        save()
+        namespace["n"] = lambda: 1
+        list(session_state.capture(namespace, {"same"}, 4096, [], 4096, kept=kept))
+        self.assertEqual(kept, {})
+
+    def test_a_kept_line_ends_when_its_class_gets_a_name(self):
+        class Result(dict):
+            """A class of a library: its items are plain data until the session names it."""
+
+        namespace, kept = {"r": Result(exit=0)}, {}
+        tracked = {"Result": ("import", "from lib import Result", lambda: Result)}
+        for _ in range(2):
+            lines = list(
+                session_state.capture(namespace, set(), 4096, [], 4096, kept=kept)
+            )
+            self.assertEqual(lines, [b'["r",["dict",[["exit",0]]]]\n'])
+        namespace["Result"] = Result
+        _, line = session_state.capture(
+            namespace, set(), 4096, [], 4096, tracked, kept=kept
+        )
+        self.assertIn(b"pickle", line)
+
+    def test_a_kept_value_that_cannot_be_read_costs_only_its_own_name(self):
+        class Rows(list):
+            closed = False
+
+            def __iter__(self):
+                if self.closed:
+                    raise ValueError("closed")
+                return super().__iter__()
+
+        namespace, kept = {"rows": Rows([1]), "n": 1}, {}
+        list(session_state.capture(namespace, set(), 4096, [], 4096, kept=kept))
+        namespace["rows"].closed = True
+        omissions = []
+        lines = list(
+            session_state.capture(namespace, set(), 4096, omissions, 4096, kept=kept)
+        )
+        self.assertEqual(lines, [b'["n",1]\n'])
+        self.assertEqual(omissions, [{"name": "rows", "reason": "closed"}])
+
+    def test_a_container_over_a_limit_is_not_copied(self):
+        long = {"zeros": [0] * 5000, "map": dict.fromkeys(range(5000))}
+        many = {"zeros": [0] * 1000, "map": dict.fromkeys(range(600))}
+        for namespace, nodes in ((long, session_state.NODES), (many, 500)):
+            with (
+                mock.patch.object(session_state, "_items") as items,
+                mock.patch.object(session_state, "NODES", nodes),
+            ):
+                _, omissions = round_trip(namespace)
+            self.assertEqual([item["name"] for item in omissions], ["zeros", "map"])
+            items.assert_not_called()
+
+    def test_a_mapping_with_its_own_items_is_saved_by_them(self):
+        class First(dict):
+            def items(self):
+                return [(key, value[0]) for key, value in super().items()]
+
+        (values, _), _ = round_trip({"x": First(a=[1, 2])})
+        self.assertEqual(values, {"x": {"a": 1}})
+
+    def test_a_long_text_has_no_second_copy(self):
+        kept = {}
+        with mock.patch.object(session_state, "TEXT_BYTES", 20):
+            namespace = {"text": "x" * 20, "rows": ["x" * 20], "n": 1}
+            list(session_state.capture(namespace, set(), 4096, [], 4096, kept=kept))
+        self.assertEqual(list(kept), ["rows", "n"])
+
+    def test_kept_lines_give_the_same_state_as_a_new_capture(self):
+        module = {"__name__": "guest"}
+        source = "class Box:\n    pass\n\n\nclass Rows(list):\n    pass\n"
+        exec(source, module)
+        module["Pair"] = collections.namedtuple("Pair", "a b", module="guest")
+        lib = {
+            name: type(name, (base,), {}) for name, base in (("L", list), ("D", dict))
+        }
+        tracked = {
+            name: ("import", f"from lib import {name}", lambda kind=kind: kind)
+            for name, kind in lib.items()
+        }
+        plain = [None, True, 1, 1.5, 2**70, "a", b"x", "\udc80", float("nan")]
+
+        def make(chance, pool, depth=0):
+            kind = chance.randrange(16)
+            if depth > 5 or kind < 4:
+                return chance.choice([*plain, re.compile("x"), module["Pair"]])
+            if kind < 7 and pool:
+                return chance.choice(pool)
+            items = [make(chance, pool, depth + 1) for _ in range(chance.randrange(4))]
+            if kind == 13:
+                # Around the depth limit, where plain data becomes a pickle.
+                for _ in range(chance.choice([3, 22, 26])):
+                    items = [items]
+            value = {
+                8: lambda: dict(zip(["k", 1, (1, 2)], items, strict=False)),
+                9: lambda: tuple(items),
+                10: lambda: {1, chance.choice("abc")},
+                11: lambda: module["Rows"](items),
+                12: lambda: module["Pair"](items, 1),
+                14: lambda: lib["L"](items),
+                15: lambda: lib["D"](enumerate(items)),
+            }.get(kind, lambda: items)()
+            pool.append(value)
+            return value
+
+        def change(chance, namespace, pool):
+            value = make(chance, pool)
+            target = chance.choice([namespace, *pool])
+            if target is namespace:
+                namespace[chance.choice("abcdefgh")] = value
+            elif isinstance(target, dict):
+                target[chance.choice(["k", 1])] = value
+            elif isinstance(target, set):
+                target ^= {chance.choice("abc")}
+            elif isinstance(target, list):
+                target[: chance.randrange(2)] = [value]
+
+        for seed in range(300):
+            chance = random.Random(seed)
+            limit = chance.choice([1 << 20, 600])
+            namespace, pool, kept, bounds = {"__name__": "guest"}, [], {}, ({}, {})
+            for step in range(8):
+                for _ in range(chance.randrange(4)):
+                    change(chance, namespace, pool)
+                namespace.pop(chance.choice("abcdefghijklmnop"), None)
+                if chance.randrange(4) == 0:
+                    name = chance.choice("LD")
+                    if namespace.pop(name, None) is None:
+                        namespace[name] = lib[name]
+                results = []
+                for bound, lines in zip(bounds, ({}, kept), strict=True):
+                    omissions = []
+                    state = session_state.capture(
+                        namespace,
+                        set(),
+                        limit,
+                        omissions,
+                        1 << 20,
+                        tracked,
+                        bound,
+                        lines,
+                    )
+                    results.append((list(state), omissions))
+                self.assertEqual(results[0], results[1], (seed, step))
 
     def test_live_resources_are_omitted(self):
         with open(__file__, encoding="utf-8") as handle:

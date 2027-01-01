@@ -6,9 +6,11 @@ import base64
 import io
 import json
 import math
+import operator
 import pickle
 import re
 import types
+from itertools import islice
 from pathlib import Path
 
 from session_source import (
@@ -39,8 +41,13 @@ if TYPE_CHECKING:
     Omission: TypeAlias = _types.RuntimeSessionCaptureReplyValueOmissionsItem
     Definitions: TypeAlias = Mapping[str, tuple[str, str, Callable[[], object]]]
     """The kind, the source and the live value of each declaration by its name."""
-    Seen: TypeAlias = dict[str, dict[int, tuple[int, object]]]
-    """The number of each container that the encoder met, by its tag and its id()."""
+    Items: TypeAlias = dict[GuestValue, GuestValue] | Collection[GuestValue]
+    Numbered: TypeAlias = dict[int, tuple[int, object, Items]]
+    """The number, the value and the items of each container, by its id()."""
+    Seen: TypeAlias = dict[str, Numbered]
+    """The containers by their tag."""
+    Kept: TypeAlias = dict[str, tuple[bytes, GuestValue, tuple[int, int], Seen]]
+    """The line, the value, the cost and the containers of each variable, by its name."""
     Row: TypeAlias = tuple[str, GuestValue]
     Bound: TypeAlias = dict[str, tuple[int, int]]
     """The id() of each value and the capture that saw it first, by its name."""
@@ -53,6 +60,10 @@ NODES = 1_000_000
 #: A value over a limit is not saved, never cut.
 PICKLE_BYTES = 1 << 20
 PICKLES_BYTES = 4 << 20
+#: A longer text is encoded again each time: 4 ms for each MB, and no second copy of it.
+TEXT_BYTES = 8 << 20
+PLAIN = (list, dict, set, tuple, frozenset)
+PATH = type(Path())
 
 
 class TooDeep(ValueError):
@@ -76,6 +87,8 @@ class Budget:
         self.failed: set[tuple[str, int]] = set()
         self.broken = False
         """The current row has a value that could not be read back."""
+        self.alone = True
+        """The current line names nothing outside of it, so it can serve again."""
 
     def charge(self, size: int) -> None:
         self.remaining -= size
@@ -126,6 +139,7 @@ class _Sink(io.BytesIO):
 
 def _pickled(item: GuestValue, budget: Budget, memo: Seen) -> JSONValue:
     """A value that is not plain data. Shared containers and declarations go by reference."""
+    budget.alone = False
     seen = memo["objref"]
     if id(item) in seen:
         budget.charge(20)
@@ -164,7 +178,7 @@ def _pickled(item: GuestValue, budget: Budget, memo: Seen) -> JSONValue:
     data = base64.b64encode(sink.getvalue()).decode("ascii")
     budget.charge(len(data) + 13)
     budget.pickles -= sink.tell()
-    seen[id(item)] = (len(seen), item)
+    seen[id(item)] = (len(seen), item, ())
     return ["pickle", data]
 
 
@@ -205,6 +219,23 @@ def _has_surrogate(text: str) -> bool:
     return False
 
 
+def _items(item: GuestValue) -> Items:
+    """What a container holds now. Another thread cannot change a built-in one halfway."""
+    if not isinstance(item, dict):
+        return tuple(item)
+    kind = type(item)
+    if kind.items is dict.items and kind.__iter__ is dict.__iter__:
+        return dict.copy(item)
+    return dict(item.items())
+
+
+def _is_object(kind: type, budget: Budget) -> bool:
+    """True for a Counter, or a container class of the session: more than its items."""
+    return kind not in PLAIN and (
+        kind.__module__ in ("collections", budget.module) or id(kind) in budget.names
+    )
+
+
 def encode(
     item: GuestValue, budget: Budget, depth: int = 0, memo: Seen | None = None
 ) -> JSONValue:
@@ -236,6 +267,8 @@ def encode(
         if _has_surrogate(name):
             return _pickled(item, budget, memo)
         budget.charge(10)
+        # A subclass can have another text next time.
+        budget.alone &= kind is PATH
         return ["path", encode(name, budget, depth + 1)]
     # A read that prints as a summary is bytes all the same.
     if isinstance(item, bytes) and len(item) <= budget.maximum * 3 // 4:
@@ -245,6 +278,7 @@ def encode(
         raise ValueError("State value exceeds the capture limit.")
     if isinstance(item, tuple) and is_namedtuple(kind) and id(kind) in budget.names:
         # The class has a name, so its rows stay plain data.
+        budget.alone = False
         name = budget.names[id(kind)]
         budget.charge(17 + len(name.encode()) + len(item))
         return ["named", [name, [encode(v, budget, depth + 1, memo) for v in item]]]
@@ -252,53 +286,63 @@ def encode(
         hasattr(kind, "_fields") or hasattr(kind, "n_fields")
     ):
         return _pickled(item, budget, memo)
-    if isinstance(item, (list, dict, set, tuple, frozenset)) and (
-        kind.__module__ in ("collections", budget.module) or id(kind) in budget.names
-    ):
-        # A Counter, or a class of the session, is more than its items.
+    if isinstance(item, PLAIN) and _is_object(kind, budget):
         return _pickled(item, budget, memo)
     if id(item) in memo["objref"]:
         # A deep value of an earlier row is a pickle.
         return _pickled(item, budget, memo)
+    held: Items = ()
     if isinstance(item, (list, dict, set)):
         # Number mutable containers before their children, across all data rows.
         tag = "setref" if isinstance(item, set) else "ref"
         seen = memo[tag]
         if id(item) in seen:
-            index, _ = seen[id(item)]
+            budget.alone = False
+            index = seen[id(item)][0]
             budget.charge(len(tag) + 5 + len(str(index)))
             return [tag, index]
+        # Refuse a container that is too long, or read it in place: no copy of it.
+        if isinstance(item, dict):
+            budget.charge(11 + len(item) * 4)
+        else:
+            budget.charge((11 if isinstance(item, set) else 12) + len(item))
         # Keep even transient values from custom iterators alive to prevent id reuse.
-        seen[id(item)] = (len(seen), item)
-    if isinstance(item, dict):
+        held = _items(item) if len(item) <= budget.nodes else item
+        seen[id(item)] = (len(seen), item, held)
+    if isinstance(held, dict):
         # A mapping that prints as a summary holds data only, so a checkpoint
         # keeps it as the mapping it is.
-        budget.charge(11 + len(item) * 4)
         return [
             "dict",
             [
                 [encode(k, budget, depth + 1, memo), encode(v, budget, depth + 1, memo)]
-                for k, v in item.items()
+                for k, v in held.items()
             ],
         ]
     for plain in (list, tuple, set, frozenset):
         if isinstance(item, plain):
             # A list that prints as a summary holds data only, so a checkpoint
             # keeps it as the plain list, tuple or set it is.
-            budget.charge(len(plain.__name__) + 8 + len(item))
             frozen = memo["frozenref"]
             immutable = plain in (tuple, frozenset)
-            if immutable and id(item) in frozen:
-                budget.charge(16)
-                return ["frozenref", frozen[id(item)][0]]
-            children = [encode(v, budget, depth + 1, memo) for v in item]
+            if immutable:
+                budget.charge(len(plain.__name__) + 8 + len(item))
+                if id(item) in frozen:
+                    budget.alone = False
+                    budget.charge(16)
+                    return ["frozenref", frozen[id(item)][0]]
+                held = _items(item)
+                # Only the built-in types are sure to hold the same items next time.
+                budget.alone &= kind is plain
+            children = [encode(v, budget, depth + 1, memo) for v in held]
             if immutable:
                 # A child list can finish this tuple first. Keep its encoded
                 # children so the decoder registers their mutable references.
                 if id(item) in frozen:
+                    budget.alone = False
                     budget.charge(24)
                     return ["revisit", [children, frozen[id(item)][0]]]
-                frozen[id(item)] = (len(frozen), item)
+                frozen[id(item)] = (len(frozen), item, ())
             return [plain.__name__, children]
     if kind is types.FunctionType and item.__dict__:
         raise ValueError("Function attributes cannot be restored from source.")
@@ -468,12 +512,72 @@ def _entry(value: GuestValue, budget: Budget, memo: Seen) -> JSONValue:
         return _pickled(value, budget, memo)
 
 
+def _holds(item: GuestValue, held: Items) -> bool:
+    """True if a container has the same objects in the same order as before."""
+    now = _items(item)
+    if len(now) != len(held) or not all(map(operator.is_, now, held)):
+        return False
+    if isinstance(now, dict) and isinstance(held, dict):
+        return all(map(operator.is_, now.values(), held.values()))
+    return True
+
+
+def _unchanged(row: Row, kept: Kept, budget: Budget, memo: Seen) -> bytes | None:
+    """The line of the last capture, if it still says what the value holds."""
+    name, value = row
+    if name not in kept:
+        return None
+    line, before, (size, nodes), parts = kept[name]
+    if before is not value or size > budget.remaining or nodes > budget.nodes:
+        return None
+    for tag, entries in parts.items():
+        # An earlier line can have a container of this one now. Two key views: Python
+        # then walks over the shorter one.
+        if not entries.keys().isdisjoint(memo[tag].keys()):
+            return None
+        try:
+            if tag != "frozenref" and not all(
+                _holds(item, held) and not _is_object(type(item), budget)
+                for _, item, held in entries.values()
+            ):
+                return None
+        except (ValueError, RecursionError):
+            # A class of a library can refuse to be read. Then only its name is omitted.
+            return None
+    budget.remaining -= size
+    budget.nodes -= nodes
+    for tag, entries in parts.items():
+        seen = memo[tag]
+        if next(iter(entries.values()))[0] != len(seen):
+            # An earlier line has more or fewer containers than before.
+            entries = parts[tag] = {
+                key: (index, item, held)
+                for index, (key, (_, item, held)) in enumerate(
+                    entries.items(), len(seen)
+                )
+            }
+        seen.update(entries)
+    return line
+
+
+def _added(seen: Numbered, count: int) -> Numbered:
+    """What came after the first `count` containers, without a walk over those."""
+    added = list(islice(reversed(seen.items()), len(seen) - count))
+    added.reverse()
+    return dict(added)
+
+
 def _encoded(
-    rows: list[Row], budget: Budget, encoder: json.JSONEncoder
+    rows: list[Row], budget: Budget, encoder: json.JSONEncoder, kept: Kept
 ) -> Iterator[tuple[str, bytes | str]]:
     """The line of each value, or the reason that it has none."""
     memo = _seen()
     for name, value in rows:
+        if line := _unchanged((name, value), kept, budget, memo):
+            yield name, line
+            continue
+        kept.pop(name, None)
+        budget.alone = True
         before = budget.remaining, budget.nodes, budget.pickles
         sizes = {tag: len(seen) for tag, seen in memo.items()}
         try:
@@ -489,7 +593,16 @@ def _encoded(
             yield name, str(error)
             continue
         # One text for each variable: json writes it in C, but iterencode does not.
-        yield name, encoder.encode([name, entry]).encode("utf-8") + b"\n"
+        line = encoder.encode([name, entry]).encode("utf-8") + b"\n"
+        parts = {
+            tag: _added(seen, sizes[tag])
+            for tag, seen in memo.items()
+            if len(seen) > sizes[tag]
+        }
+        if budget.alone and (parts or len(line) <= TEXT_BYTES):
+            cost = before[0] - budget.remaining, before[1] - budget.nodes
+            kept[name] = line, value, cost, parts
+        yield name, line
 
 
 def capture(
@@ -500,10 +613,12 @@ def capture(
     max_metadata: int,
     definitions: Definitions | tuple[()] = (),
     bound: Bound | None = None,
+    kept: Kept | None = None,
 ) -> Iterator[bytes]:
     """The declarations, then one line for each value.
 
-    If not all values fit, the ones set last stay.
+    If not all values fit, the ones set last stay. `kept` has the lines of the last
+    capture: a value that did not change is not encoded again.
     """
     budget = Budget(maximum)
     budget.module = str(namespace.get("__name__", ""))
@@ -524,15 +639,18 @@ def capture(
         and not (type(name) is str and name.startswith("__"))
     ]
     newest = _newest(rows, namespace, {} if bound is None else bound)
+    kept = {} if kept is None else kept
+    for name in kept.keys() - {name for name, _ in rows}:
+        del kept[name]
     room = budget.remaining, budget.nodes, budget.pickles
-    lines = dict(_encoded(rows, budget, encoder))
+    lines = dict(_encoded(rows, budget, encoder, kept))
     if budget.short:
         # Choose by age, then save in the usual order: that keeps shared parts shared.
         budget.remaining, budget.nodes, budget.pickles = room
-        lines = dict(_encoded(newest, budget, encoder))
+        lines = dict(_encoded(newest, budget, encoder, kept))
         chosen = [row for row in rows if type(lines[row[0]]) is bytes]
         budget.remaining, budget.nodes, budget.pickles = room
-        lines |= dict(_encoded(chosen, budget, encoder))
+        lines |= dict(_encoded(chosen, budget, encoder, kept))
     omission_bytes = 24
     for name, _ in rows:
         line = lines[name]
