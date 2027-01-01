@@ -2,9 +2,10 @@
 import { act, cleanup, fireEvent, render, renderHook, waitFor, within } from '@testing-library/react';
 import { createRef } from 'react';
 import { afterEach, expect, it, vi } from 'vitest';
+import { BrowserContext, browserTabs } from '@/lib/browser-control';
 import { browserProfile } from '@/lib/browser-profile';
 import { desktopInvoke } from '@/lib/desktop';
-import { DesktopPage, type PageHandle } from '@/components/DesktopPage/DesktopPage';
+import { DesktopPage, type PageHandle } from '@/components/DesktopPage';
 import { SessionSidebar } from '@/scenes/SessionSidebar/SessionSidebar';
 import { useProfileAction } from '@/lib/useProfileAction';
 
@@ -193,4 +194,45 @@ it('cannot carry a tab into another Space when its scope changes', async () => {
   expect(before.action?.profile).not.toEqual(after.action?.profile);
   expect(before.panel).not.toEqual(after.panel);
   expect(restored).toEqual(before);
+});
+
+it('switches named profiles without sharing site data and restores the default', async () => {
+  const { opened } = desktop();
+  const view = render(sidebar('profile-choice', ['named']));
+  const ui = within(document.body);
+  function profiles() {
+    fireEvent.click(ui.getByRole('button', { name: 'Browser options' }));
+    fireEvent.click(ui.getByRole('menuitem', { name: /Browser profiles/ }));
+  }
+  navigate(view.container, 'https://x.com/');
+  await waitFor(() => expect(opened()).toHaveLength(1));
+  profiles();
+  fireEvent.change(ui.getByRole('textbox', { name: 'Profile name' }), { target: { value: 'Work X' } });
+  fireEvent.click(ui.getByRole('button', { name: 'Create profile' }));
+  expect(ui.getByRole('textbox', { name: 'Address' })).toHaveValue('');
+  navigate(view.container, 'https://x.com/');
+  await waitFor(() => expect(opened()).toHaveLength(2));
+  expect(opened()[1].profile).not.toEqual(opened()[0].profile);
+  profiles();
+  fireEvent.click(ui.getByRole('button', { name: 'Default' }));
+  await waitFor(() => expect(opened().at(-1)?.profile).toEqual(opened()[0].profile));
+  profiles();
+  fireEvent.click(ui.getByRole('button', { name: 'Work X' }));
+  await waitFor(() => expect(opened().at(-1)?.profile).toEqual(opened()[1].profile));
+
+  const tabs = browserTabs();
+  view.rerender(<BrowserContext.Provider value={{ tabs, enabled: true, visible: true, status: '', error: '', toggle: vi.fn() }}>
+    {sidebar('profile-choice', ['named'])}
+  </BrowserContext.Provider>);
+  const signal = new AbortController().signal;
+  await waitFor(() => expect(tabs.xTabs()).toHaveLength(1));
+  const tab = tabs.xTabs()[0].id;
+  expect(await tabs.run({ kind: 'profiles.list', tab }, vi.fn(), signal)).toEqual(['Work X', 'Default']);
+  await act(async () => {
+    const next = await tabs.run({ kind: 'profiles.use', tab, profile: 'Default' }, vi.fn(), signal);
+    expect(next).toMatchObject({ id: expect.any(String), focused: true });
+    expect(next).not.toMatchObject({ id: tab });
+  });
+  await expect(tabs.run({ kind: 'profiles.list', tab }, vi.fn(), signal)).rejects.toThrow();
+  await waitFor(() => expect(opened().at(-1)?.profile).toEqual(opened()[0].profile));
 });

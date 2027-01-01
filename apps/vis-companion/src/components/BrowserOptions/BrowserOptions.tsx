@@ -1,14 +1,14 @@
 import { useContext, type ReactNode } from 'react';
 import { OpenBrowserSettings } from '@/lib/open-settings';
 import { viewports } from '@/lib/browser-viewport';
-import type { Viewport } from '@/components/PageSurface/PageSurface';
+import type { Viewport } from '@/components/PageSurface';
 import type { BrowserHost } from '@/lib/useProfileAction';
 import {
   AccountKeyIcon, AppIcon, CameraIcon, DeviceIcon, DownloadIcon, MinusIcon, MoreIcon, PlusIcon, PrintIcon,
   RefreshIcon, SearchIcon, SettingsIcon, SignInIcon, TrashIcon, UploadIcon, ZoomIcon,
-} from '@/components/Icons/Icons';
-import { Button } from '@/components/Button/Button';
-import { DropdownMenu } from '@/components/DropdownMenu/DropdownMenu';
+} from '@/components/Icons';
+import { Button } from '@/components/Button';
+import { DropdownMenu } from '@/components/DropdownMenu';
 
 function Zoom({ zoom, change, ready }: { zoom: number; change: (value: number) => void; ready: boolean }) {
   function step(label: string, value: number, icon: ReactNode) {
@@ -35,6 +35,7 @@ function Zoom({ zoom, change, ready }: { zoom: number; change: (value: number) =
 }
 
 type Props = {
+  profileName?: string;
   ready: boolean;
   host: BrowserHost;
   autofill: boolean;
@@ -46,7 +47,7 @@ type Props = {
   onSelect: (id: string) => void;
 };
 
-export function BrowserOptions({ ready, host, autofill, zoom, changeZoom, devices, device, choose, onSelect }: Props) {
+export function BrowserOptions({ profileName, ready, host, autofill, zoom, changeZoom, devices, device, choose, onSelect }: Props) {
   const settings = useContext(OpenBrowserSettings);
   const selected = !devices ? 'off' : device === 'width' ? 'width' : device?.id ?? 'responsive';
   return <DropdownMenu label="Browser options" icon={<MoreIcon />} align="end" spacious onSelect={id => {
@@ -69,6 +70,7 @@ export function BrowserOptions({ ready, host, autofill, zoom, changeZoom, device
     ].map(row => ({ ...row, indicator: 'radio', checked: selected === row.id })) },
     { id: 'capture', icon: <CameraIcon />, label: 'Take a screenshot', disabled: !ready },
     { id: 'before-profile', label: '', isSeparator: true },
+    { id: 'profiles', icon: <AccountKeyIcon />, label: profileName && host !== 'web' ? 'Browser profiles · ' + profileName : 'Browser profiles' },
     { id: 'import', icon: <UploadIcon />, label: 'Import from browser…' },
     { id: 'credentials', icon: <AccountKeyIcon />, label: 'Passwords and autofill', children: [
       ...(host === 'web' ? [] : [{ id: 'autofill', icon: <SignInIcon />, label: 'AutoFill login…', disabled: !autofill }]),

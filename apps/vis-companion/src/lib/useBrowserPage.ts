@@ -1,14 +1,16 @@
+import type { BrowserProfiles } from './browser-profiles';
 import type { BrowserUiCommand } from './browser-command';
 import { useCallback, useContext, useLayoutEffect, useRef, useState, type RefObject } from 'react';
 import { flushSync } from 'react-dom';
 import { isPrivateLink } from './private-links';
 import { browserCovered, BrowserContext, type BrowserAction } from './browser-control';
 import { randomUuid } from './uuid';
-import type { BrowserReply, PageHandle } from '@/components/DesktopPage/DesktopPage';
+import type { BrowserReply, PageHandle } from '@/components/DesktopPage';
 
 export type Diagnostic = 'snapshot' | 'console' | 'network.list' | 'trace.start' | 'trace.stop' | 'trace.analyze' | 'heap.snapshot';
 
 type Page = {
+  profiles?: BrowserProfiles;
   inspecting: boolean;
   focused: boolean;
   url: string;
@@ -180,7 +182,26 @@ export function useBrowserPage(slot: string, native: RefObject<PageHandle | null
       });
     }
     channel.current = run;
-    const detach = tabs?.attach(slot, { info, run });
+    function availableProfiles() {
+      const { profiles, focused, obstructed } = current.current;
+      if (!profiles || !focused || obstructed || document.hidden || browserCovered()) throw new Error('Focus an unprotected Browser tab first.');
+      return profiles;
+    }
+    const detach = tabs?.attach(slot, { info, run, canRead: () => grant.current,
+      ...(current.current.profiles && {
+        profile: current.current.profiles.current.name,
+        profiles: () => {
+          const { current: selected, rows } = availableProfiles();
+          return [selected.name, ...rows.filter(row => row.id !== selected.id).map(row => row.name)];
+        },
+        switchProfile: (name: string) => {
+          const profiles = availableProfiles();
+          const row = profiles.rows.find(item => item.name === name);
+          if (!row) throw new Error('Unknown profile.');
+          profiles.select(row.id);
+        },
+      }),
+    });
     return () => {
       closed = true;
       channel.current = null;

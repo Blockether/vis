@@ -3,7 +3,7 @@ import { browserCovered } from '@/lib/browser-control';
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
 import { BrowserPanel } from '@/scenes/BrowserPanel/BrowserPanel';
-import type { PageEvent } from '@/components/DesktopPage/DesktopPage';
+import type { PageEvent } from '@/components/DesktopPage';
 
 afterEach(() => {
   cleanup();
@@ -79,7 +79,7 @@ it('groups Browser commands and adjusts zoom in place without navigating', () =>
   }
   const commands = within(menu).getAllByRole('menuitem').map(el => el.textContent).filter(Boolean);
   expect(commands).toEqual(['Find in page', 'Print', 'Device toolbar', 'Take a screenshot',
-    'Import from browser…', 'Passwords and autofill', 'Downloads', 'History', 'Clear browsing data', 'Browser settings']);
+    'Browser profiles', 'Import from browser…', 'Passwords and autofill', 'Downloads', 'History', 'Clear browsing data', 'Browser settings']);
   item('Zoom in');
   expect(screen.getByText('125%')).toBeVisible();
   expect(frame.style.transform).toBe('scale(1.25)');

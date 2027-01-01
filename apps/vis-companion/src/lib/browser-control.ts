@@ -18,16 +18,17 @@ export interface BrowserClient {
 
 type Navigation = { kind: 'navigate'; url: string } | { kind: 'back' } | { kind: 'forward' } | { kind: 'reload' };
 export type BrowserAction = PageCommand | Navigation;
-type Command = { kind: 'tabs.list' } | { kind: 'tabs.open'; url: string }
+type Command = { kind: 'profiles.list'; tab: string } | { kind: 'profiles.use'; tab: string; profile: string }
+  | { kind: 'tabs.list' } | { kind: 'tabs.open'; url: string }
   | { kind: 'tabs.focus'; tab: string } | { kind: 'tabs.close'; tab: string }
   | { kind: 'page'; tab: string; action: BrowserAction };
 type Declaration = ClientExtensions['extensions'][number]['symbols'][number];
 type Method = Exclude<Command['kind'] | BrowserAction['kind'], 'page' | 'detach'>;
-type Parameter = 'tab' | 'url' | 'ref' | 'id' | 'text' | 'key' | 'direction' | 'expression' | 'filter';
+type Parameter = 'profile' | 'tab' | 'url' | 'ref' | 'id' | 'text' | 'key' | 'direction' | 'expression' | 'filter';
 
 function action(method: Method, params: Parameter[], tag: Declaration['tag'], doc: string) {
   const name = 'browser.' + method;
-  const tabResult = method.startsWith('tabs.') && method !== 'tabs.close';
+  const tabResult = method.startsWith('profiles.') || (method.startsWith('tabs.') && method !== 'tabs.close');
   const optional = method === 'network.list' ? 'filter' : undefined;
   const symbol: Declaration = {
     name, tag, doc, hidden: false, params, varargs: false,
@@ -45,6 +46,11 @@ function action(method: Method, params: Parameter[], tag: Declaration['tag'], do
 
 // apropos shows the first line. doc returns the full example and signature.
 const operations = [
+  action('profiles.list', ['tab'], 'observation',
+    'List profile names available to this focused Vis Browser tab on Mac. The first is active.'),
+  action('profiles.use', ['tab', 'profile'], 'mutation',
+    'Switch the focused tab to a named profile on Mac. Use the returned tab id for subsequent commands.\n' +
+    'names = await browser.profiles.list(tab)\ntab = (await browser.profiles.use(tab, names[-1]))["id"]'),
   action('tabs.list', [], 'observation',
     'List Browser tabs in this session. Each record has id, address, focused and loading. Reuse an existing tab by id.'),
   action('tabs.open', ['url'], 'external',
@@ -119,9 +125,11 @@ export const browserExtensions: ClientExtensions = {
 
 const encoder = new TextEncoder();
 
-
 function validate(key: Parameter, value: string, method: Method) {
   switch (key) {
+    case 'profile':
+      if (value.trim() === value && value.length > 0 && value.length <= 40 && !/[\r\n\t]/.test(value) && !value.includes('\0')) return value;
+      break;
     case 'url': {
       if (!/^https?:\/\//.test(value) || /[\s\\]/.test(value) || encoder.encode(value).length > 4096 || !URL.canParse(value)) break;
       const url = new URL(value);
@@ -164,6 +172,8 @@ export function parseCall({ name, kwargs, args }: ClientCalls['calls'][number]):
   const tab = field('tab');
   const page = (action: BrowserAction): Command => ({ kind: 'page', tab, action });
   switch (kind) {
+    case 'profiles.list': return { kind, tab };
+    case 'profiles.use': return { kind, tab, profile: field('profile') };
     case 'tabs.focus': case 'tabs.close': return { kind, tab };
     case 'navigate': return page({ kind, url: field('url') });
     case 'click': return page({ kind, ref: field('ref') });
@@ -191,6 +201,10 @@ export function parseCall({ name, kwargs, args }: ClientCalls['calls'][number]):
 
 type TabState = { address: string; focused: boolean; loading: boolean };
 type Page = {
+  profile?: string;
+  profiles?: () => string[];
+  switchProfile?: (profile: string) => void;
+  canRead?: () => boolean;
   info(): TabState;
   run(action: BrowserAction, signal: AbortSignal): Promise<string>;
 };
@@ -247,9 +261,30 @@ export function browserTabs() {
       return 'Closed.';
     }
     if (!tab.info().focused) throw new Error('Tab is hidden. Call browser.tabs.focus(tab) first.');
+    if (command.kind === 'profiles.list' || command.kind === 'profiles.use') {
+      signal.throwIfAborted();
+      if (!tab.profiles || !tab.switchProfile) throw new Error('Use Vis Browser on Mac for profiles.');
+      const names = tab.profiles();
+      if (command.kind === 'profiles.list') return names;
+      if (!names.includes(command.profile)) throw new Error('Unknown profile. Call browser.profiles.list(tab).');
+      if (tab.profile === command.profile) return info(tab);
+      const change = tab.switchProfile;
+      flushSync(() => change(command.profile));
+      const next = [...tabs.values()].find(item => item.slot === tab.slot && item.profile === command.profile);
+      if (!next) throw new Error('Could not switch Browser profiles.');
+      return info(next);
+    }
     return tab.run(command.action, signal);
   }
-  return { attach, bind, run };
+  // Profile names are local UI data. They never enter the agent's tab list.
+  function xTabs() {
+    return [...tabs.values()].flatMap(tab => {
+      const { address } = tab.info();
+      return tab.profile && address.startsWith('https://x.com/') ? [{ id: tab.id, profile: tab.profile }] : [];
+    });
+  }
+  function canRead(id: string) { return !!tabs.get(id)?.canRead?.(); }
+  return { attach, bind, run, xTabs, canRead };
 }
 
 export const BrowserContext = createContext<{

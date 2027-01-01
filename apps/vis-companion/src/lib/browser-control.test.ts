@@ -12,7 +12,7 @@ function page(method: string) {
 
 it('gives apropos a complete first line and doc the callable help for every Browser operation', () => {
   const sample = new Map([
-    ['tab', 'tab-2'], ['url', 'https://example.test/'], ['id', 'r2'], ['ref', 'control_5'],
+    ['profile', 'Work X'], ['tab', 'tab-2'], ['url', 'https://example.test/'], ['id', 'r2'], ['ref', 'control_5'],
     ['expression', 'document.title'], ['filter', 'fetch.json'], ['text', 'Gdańsk'], ['key', 'Enter'], ['direction', 'down'],
   ]);
   for (const symbol of symbols) {
@@ -87,4 +87,43 @@ it('matches only network categories and accepts an omitted list filter', () => {
     expect(() => parseCall({ ...args, kwargs: { filter } })).toThrow();
   }
   expect(page('network.wait')).toContain('trace.start');
+});
+
+it('keeps X profile labels local and does not select other sites or stale tabs', async () => {
+  const tabs = browserTabs();
+  const page = { profile: 'Work X', info: () => ({ focused: true, loading: false, address: 'https://x.com/home' }), run: async () => '' };
+  const remove = tabs.attach('x', page);
+  tabs.attach('other', { ...page, info: () => ({ ...page.info(), address: 'https://x.com.example.org/' }) });
+  expect(tabs.xTabs()).toEqual([{ id: expect.any(String), profile: 'Work X' }]);
+  const list = await tabs.run({ kind: 'tabs.list' }, () => {}, new AbortController().signal);
+  expect(JSON.stringify(list)).not.toContain('Work X');
+  remove();
+  expect(tabs.xTabs()).toEqual([]);
+});
+
+it('routes browser.profiles.list and use to the focused tab and returns its fresh handle', async () => {
+  const tabs = browserTabs();
+  tabs.bind({ open() {}, close() {}, focus() {} });
+  const signal = new AbortController().signal;
+  const invoke = (method: string, args: string[]) => tabs.run(parseCall({
+    id: 'profiles', name: 'browser.profiles.' + method, args, kwargs: {},
+  }), () => {}, signal);
+  const info = () => ({ focused: true, loading: false, address: '' });
+  const next = { info, run: async () => '', profile: 'Work X' };
+  const disconnect = tabs.attach('page', {
+    ...next, profile: 'Default',
+    profiles: () => ['Default', 'Work X'],
+    switchProfile: () => { disconnect(); tabs.attach('page', next); },
+  });
+  const rows = await tabs.run({ kind: 'tabs.list' }, () => {}, signal);
+  if (!Array.isArray(rows) || !rows[0] || typeof rows[0] === 'string') throw Error('Missing tab');
+  const id = rows[0].id;
+  expect(await invoke('list', [id])).toEqual(['Default', 'Work X']);
+  await expect(invoke('use', [id, 'Unknown'])).rejects.toThrow('Unknown profile');
+  for (const invalid of [' Work X', 'a\0b', '', 'x'.repeat(41)]) {
+    expect(() => invoke('use', [id, invalid])).toThrow('Invalid browser argument profile');
+  }
+  const switched = await invoke('use', [id, 'Work X']);
+  expect(switched).toMatchObject({ id: expect.not.stringMatching(id), focused: true });
+  await expect(invoke('list', [id])).rejects.toThrow('Unknown tab');
 });

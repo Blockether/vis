@@ -1,8 +1,8 @@
 import { useWorkspaceDrag } from './use-workspace-drag';
 import { randomUuid } from '@/lib/uuid';
 import { change, dock, initial, position, groups, layout, isPanelTool, isPlugin, remove, restore, titles, visible, type Edge, type Group, type Kind, type Tab, type Tree } from '@/lib/workspace';
-import { DropdownMenu } from '@/components/DropdownMenu/DropdownMenu';
-import { WorkspaceDivider } from '@/components/WorkspaceDivider/WorkspaceDivider';
+import { DropdownMenu } from '@/components/DropdownMenu';
+import { WorkspaceDivider } from '@/components/WorkspaceDivider';
 
 import { PluginNavigation } from '@/lib/open-settings';
 import { BrowserContext } from '@/lib/browser-control';
@@ -11,17 +11,17 @@ import { browserScope } from '@/lib/browser-profile';
 import { lazy, Suspense, useContext, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from 'react';
 import type { GatewayClient } from '@/lib/gateway';
 import { cn } from '@/lib/utils';
-import { CloseIcon, MoreIcon, PluginIcon, SettingsIcon, UploadIcon, SideBySideIcon, SidebarTabIcon, StackedIcon } from '@/components/Icons/Icons';
+import { CloseIcon, MoreIcon, PluginIcon, SettingsIcon, UploadIcon, SideBySideIcon, SidebarTabIcon, StackedIcon } from '@/components/Icons';
 import { iconSize } from '@/lib/ui/classes';
 import { BrowserPanel } from '@/scenes/BrowserPanel/BrowserPanel';
 import { FileFinder } from '@/scenes/FileFinder/FileFinder';
-import { PanelLoading } from '@/components/PanelLoading/PanelLoading';
-import { Button } from '@/components/Button/Button';
-import { ConversationSidebar } from '@/components/ConversationSidebar/ConversationSidebar';
-import { ConversationTabs } from '@/components/ConversationTabs/ConversationTabs';
+import { PanelLoading } from '@/components/PanelLoading';
+import { Button } from '@/components/Button';
+import { ConversationSidebar } from '@/components/ConversationSidebar';
+import { ConversationTabs } from '@/components/ConversationTabs';
 
 import { usePluginCatalog } from '@/plugins/use-plugin-catalog';
-import { PluginInstaller } from '@/components/PluginInstaller/PluginInstaller';
+import { PluginInstaller } from '@/components/PluginInstaller';
 
 const PluginPanel = lazy(() => import('@/scenes/PluginPanel/PluginPanel').then(module => ({ default: module.PluginPanel })));
 
@@ -298,7 +298,7 @@ function Workspace({ fileGroup, plugins, storage, scope, sid, kinds: builtins, s
           {isPlugin(tab.kind) ? (
             <Suspense fallback={<PanelLoading label={'Loading ' + title(tab.kind) + '…'} />}>
               {plugins && <PluginPanel active={active} key={catalog.entries.get(tab.kind)!.digest} client={plugins} sid={sid}
-                manifest={catalog.entries.get(tab.kind)!} onUninstalled={catalog.remove} />}
+                returnToPanel={() => activate(tree, tab.id)} manifest={catalog.entries.get(tab.kind)!} onUninstalled={catalog.remove} />}
             </Suspense>
           )
             : scope === null ? <PanelLoading label="Loading Browser…" /> : (

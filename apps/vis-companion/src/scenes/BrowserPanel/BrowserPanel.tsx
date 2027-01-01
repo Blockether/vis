@@ -1,13 +1,14 @@
+import { useBrowserProfiles, type BrowserProfiles } from '@/lib/browser-profiles';
 import { readSelection, type ParentAction } from '@/lib/browser-annotations';
 import { useAnnotations } from './useAnnotations';
 import { captureBrowserPage } from '@/lib/browser-capture';
 import { useBrowserPreferences, type BrowserPreferences } from '@/lib/browser-preferences';
-import { BrowserOptions } from '@/components/BrowserOptions/BrowserOptions';
-import { BrowserFind } from '@/components/BrowserFind/BrowserFind';
-import { BrowserData, type BrowserSheet } from '@/components/BrowserData/BrowserData';
-import { ClearBrowsingData } from '@/components/ClearBrowsingData/ClearBrowsingData';
+import { BrowserOptions } from '@/components/BrowserOptions';
+import { BrowserFind } from '@/components/BrowserFind';
+import { BrowserData, type BrowserSheet } from '@/components/BrowserData';
+import { ClearBrowsingData } from '@/components/ClearBrowsingData';
 import { browserError, useProfileAction } from '@/lib/useProfileAction';
-import { BrowserTools } from '@/components/BrowserTools/BrowserTools';
+import { BrowserTools } from '@/components/BrowserTools';
 import { useBrowserPage } from '@/lib/useBrowserPage';
 import { useCallback, useContext, useMemo, useEffect, useRef, useState } from 'react';
 import { desktopInvoke, openExternalUrl } from '@/lib/desktop';
@@ -20,20 +21,20 @@ import { isPrivateLink, openPrivateLink } from '@/lib/private-links';
 import { proxied, proxyVisit, type PageLayout } from '@/lib/browser-proxy';
 import { useVisitState } from '@/lib/review-memory';
 import { useBrowserHistory } from '@/lib/browser-history';
-import { BrowserHistory } from '@/components/BrowserHistory/BrowserHistory';
+import { BrowserHistory } from '@/components/BrowserHistory';
 import { saveNote } from '@/components/BrowserComments/feedback';
-import { BrowserComments, type BrowserComment } from '@/components/BrowserComments/BrowserComments';
-import { PageSurface, type Viewport } from '@/components/PageSurface/PageSurface';
-import { BrowserRegion } from '@/components/BrowserRegion/BrowserRegion';
-import { DesktopPage, type PageEvent, type PageHandle, type Selection } from '@/components/DesktopPage/DesktopPage';
+import { BrowserComments, type BrowserComment } from '@/components/BrowserComments';
+import { PageSurface, type Viewport } from '@/components/PageSurface';
+import { BrowserRegion } from '@/components/BrowserRegion';
+import { DesktopPage, type PageEvent, type PageHandle, type Selection } from '@/components/DesktopPage';
 import {
   AgentIcon, AppIcon, ArrowOutIcon, CodeIcon, CopyIcon, DeviceIcon, KeyArrowIcon, PlusIcon, RefreshIcon,
   SelectIcon, WebLinkIcon,
-} from '@/components/Icons/Icons';
-import { Button } from '@/components/Button/Button';
+} from '@/components/Icons';
+import { Button } from '@/components/Button';
 import { iconSize } from '@/lib/ui/classes';
-import { DropdownMenu } from '@/components/DropdownMenu/DropdownMenu';
-import { Input } from '@/components/Input/Input';
+import { DropdownMenu } from '@/components/DropdownMenu';
+import { Input } from '@/components/Input';
 
 const engines = {
   google: { name: 'Google', url: 'https://www.google.com/search?' },
@@ -81,7 +82,14 @@ function visit(history: History, url: string): History {
   return { pages, index: pages.length - 1 };
 }
 
-export function BrowserPanel({ slot, active, session, scope, focused = true }: { slot: string; focused?: boolean; active: boolean; session: string; scope: string }) {
+type BrowserProps = { slot: string; focused?: boolean; active: boolean; session: string; scope: string };
+
+export function BrowserPanel(props: BrowserProps) {
+  const profiles = useBrowserProfiles(props.scope, props.session, !!desktopInvoke());
+  return <ProfilePage key={profiles.session} {...props} profiles={profiles} session={profiles.session} scope={profiles.scope} />;
+}
+
+function ProfilePage({ slot, active, session, scope, focused = true, profiles }: BrowserProps & { profiles: BrowserProfiles }) {
   const invoke = desktopInvoke();
   const [prefs] = useBrowserPreferences();
   const profile = useProfileAction(session, scope, invoke, () => menu('new'));
@@ -214,6 +222,7 @@ export function BrowserPanel({ slot, active, session, scope, focused = true }: {
   }
 
   const { control, frame, searchFrame, inspect, disconnect, javascript, allowJavascript, reply } = useBrowserPage(slot, native, {
+    profiles: invoke ? profiles : undefined,
     inspecting: tools || finding,
     focused: active && focused, back: history.pages[history.index - 1], forward: history.pages[history.index + 1],
     url, proxy, loading, error, desktop: !!invoke, obstructed: picking || showHistory || !!sheet || privatePage, go,
@@ -379,7 +388,7 @@ export function BrowserPanel({ slot, active, session, scope, focused = true }: {
       if (picking) annotate(false);
       showTools(false);
     }
-    if (id === 'downloads' || id === 'clear' || id === 'import') setSheet(id);
+    if (id === 'downloads' || id === 'clear' || id === 'profiles' || id === 'import') setSheet(id);
     if (id === 'passwords' || id === 'autofillSettings') {
       if (host === 'mac') void profile({ kind: id }).catch(reason => reportInspector(browserError(reason)));
       if (host === 'web') setSheet(id);
@@ -501,13 +510,13 @@ export function BrowserPanel({ slot, active, session, scope, focused = true }: {
           { id: 'open', label: 'Open in browser', icon: <ArrowOutIcon />, disabled: !url },
           { id: 'copy', label: 'Copy URL', icon: <CopyIcon />, disabled: !url },
         ]} />
-        <BrowserOptions host={host} autofill={canFill} ready={ready} zoom={zoom} changeZoom={setZoom} devices={hasPage && devices} device={device}
+        <BrowserOptions profileName={profiles.current.name} host={host} autofill={canFill} ready={ready} zoom={zoom} changeZoom={setZoom} devices={hasPage && devices} device={device}
           choose={(next, enabled) => { chooseDevice(next); showDevices(enabled); }} onSelect={menu} />
       </form>
       {finding && ready && active && focused && <BrowserFind native={native} searchFrame={searchFrame} close={() => find(false)} />}
       {clearing && <ClearBrowsingData key={scope} host={host} call={profile} recent={recent}
         close={() => { setSheet(null); field.current?.focus(); }} />}
-      {sheet && !clearing && <BrowserData key={scope} sheet={sheet} host={host} call={profile} canDownload={ready}
+      {sheet && !clearing && <BrowserData profiles={profiles} key={scope} sheet={sheet} host={host} call={profile} canDownload={ready}
         downloads={downloads} revision={revision} toggleDownloads={() => {
           setSheet(null);
           allowDownloads(!downloads);

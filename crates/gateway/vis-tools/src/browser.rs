@@ -5,6 +5,8 @@ use vis_contract::services::Arguments;
 
 vis_contract::vocabulary! {
     Tool {
+        ProfilesList => "browser.profiles.list",
+        ProfilesUse => "browser.profiles.use",
         TabsList => "browser.tabs.list",
         TabsOpen => "browser.tabs.open",
         TabsFocus => "browser.tabs.focus",
@@ -32,6 +34,7 @@ vis_contract::vocabulary! {
         HeapSnapshot => "browser.heap.snapshot",
     }
     Field {
+        Profile => "profile",
         Tab => "tab",
         Url => "url",
         Ref => "ref",
@@ -70,6 +73,7 @@ impl Tool {
     pub const fn fields(self) -> &'static [Field] {
         match self {
             Self::TabsList => &[],
+            Self::ProfilesUse => &[Field::Tab, Field::Profile],
             Self::TabsOpen => &[Field::Url],
             Self::Navigate => &[Field::Tab, Field::Url],
             Self::Click => &[Field::Tab, Field::Ref],
@@ -80,7 +84,8 @@ impl Tool {
             Self::NetworkGet => &[Field::Tab, Field::Id],
             Self::Press => &[Field::Tab, Field::Key],
             Self::Scroll => &[Field::Tab, Field::Direction],
-            Self::TabsFocus
+            Self::ProfilesList
+            | Self::TabsFocus
             | Self::TabsClose
             | Self::Back
             | Self::Forward
@@ -124,6 +129,12 @@ impl Tool {
 impl Field {
     fn accepts(self, tool: Tool, text: &str) -> bool {
         match self {
+            Self::Profile => {
+                !text.is_empty()
+                    && text.trim() == text
+                    && text.encode_utf16().count() <= 40
+                    && !text.contains(['\n', '\r', '\t', '\0'])
+            }
             Self::Url => web_address(text),
             Self::Tab | Self::Ref | Self::Id => {
                 !text.is_empty()
@@ -207,6 +218,7 @@ mod tests {
         assert!(list.validate(&Arguments::default()).is_ok());
         assert!(list.validate(&named(&[("session", "other")])).is_err());
         for method in [
+            "profiles.list",
             "tabs.focus",
             "tabs.close",
             "back",
@@ -244,6 +256,7 @@ mod tests {
                 "https://example.test/",
                 "file:///tmp/x",
             ),
+            ("browser.profiles.use", "profile", "Work X", " Work X"),
             ("browser.find", "text", "Gdańsk", ""),
             ("browser.wait", "text", "Ready", ""),
             (

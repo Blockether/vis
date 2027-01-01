@@ -1,12 +1,16 @@
-import { useEffect, useState } from 'react';
+import { useContext, useEffect, useState } from 'react';
+import { BrowserContext } from '@/lib/browser-control';
+import type { BrowserProfiles } from '@/lib/browser-profiles';
+import { Input } from '@/components/Input';
 import { record } from '@/lib/unchecked';
-import { Button } from '@/components/Button/Button';
-import { Dialog, DialogContent } from '@/components/Dialog/Dialog';
-import { ToggleGroup, ToggleGroupItem } from '@/components/ToggleGroup/ToggleGroup';
-import { ArrowOutIcon, RefreshIcon } from '@/components/Icons/Icons';
+import { Button } from '@/components/Button';
+import { Dialog, DialogContent } from '@/components/Dialog';
+import { ToggleGroup, ToggleGroupItem } from '@/components/ToggleGroup';
+import { ArrowOutIcon, RefreshIcon } from '@/components/Icons';
 import { browserError, type BrowserHost, type useProfileAction } from '@/lib/useProfileAction';
 
 const titles = {
+  profiles: 'Browser profiles',
   downloads: 'Downloads',
   import: 'Import from browser',
   passwords: 'Password manager',
@@ -142,6 +146,7 @@ function Downloads({ call, revision }: { call: Profile; revision: number }) {
 }
 
 type Props = {
+  profiles?: BrowserProfiles;
   sheet: BrowserSheet;
   call: Profile;
   host: BrowserHost;
@@ -152,7 +157,31 @@ type Props = {
   close(): void;
 };
 
-export function BrowserData({ sheet, host, call, canDownload, downloads, toggleDownloads, revision, close }: Props) {
+function ProfileList({ profiles }: { profiles: BrowserProfiles }) {
+  const [name, rename] = useState('');
+  const control = useContext(BrowserContext);
+
+  return <>
+    {control?.enabled && <p>Agent control is on. Code can list and switch profiles in this Space.</p>}
+    <p>Each profile has its own logins, site data and history. Switching changes only this tab.</p>
+    <div className="flex flex-col gap-(--layout-sm)">
+      {profiles.rows.map(row => <Button key={row.id} variant={row.id === profiles.current.id ? 'default' : 'outline'}
+        aria-pressed={row.id === profiles.current.id} disabled={row.id === profiles.current.id}
+        onClick={() => profiles.select(row.id)}><span className="truncate">{row.name}</span></Button>)}
+    </div>
+    <form className="flex flex-col gap-(--layout-sm)" onSubmit={event => {
+      event.preventDefault();
+      profiles.create(name);
+    }}>
+      <Input aria-label="Profile name" placeholder="Profile name" value={name} maxLength={40}
+        onChange={event => rename(event.target.value)} />
+      {profiles.error && <p role="alert">{profiles.error}</p>}
+      <Button type="submit" disabled={!name.trim()}>Create profile</Button>
+    </form>
+  </>;
+}
+
+export function BrowserData({ profiles, sheet, host, call, canDownload, downloads, toggleDownloads, revision, close }: Props) {
   const desktop = host !== 'web';
   const mac = host === 'mac';
   const [pending, busy] = useState(false);
@@ -161,6 +190,9 @@ export function BrowserData({ sheet, host, call, canDownload, downloads, toggleD
   return <Dialog variant="fit" onOpenChange={dismiss}>
     <DialogContent title={titles[sheet]} aria-busy={pending} onClose={pending ? undefined : dismiss} manageFocus>
       <div className="flex min-h-0 flex-col gap-(--layout-md) overflow-auto p-(--layout-gutter) type-ui text-dialog-foreground">
+        {sheet === 'profiles' && (desktop && profiles ? <ProfileList profiles={profiles} />
+          : <p>Vis on the web uses the current browser’s cookies. Use Browser on Mac to keep multiple accounts signed in separately.</p>)}
+        {sheet === 'import' && desktop && profiles && <p>Import into {profiles.current.name}. Saved passwords do not include signed-in sessions.</p>}
         {sheet === 'downloads' && (desktop ? <Downloads call={call} revision={revision} /> : <>
           <p>Open Downloads in your browser to see the files saved on this device.</p>
           {canDownload && <>

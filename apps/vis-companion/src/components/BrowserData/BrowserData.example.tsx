@@ -1,5 +1,5 @@
 import { useState, type ComponentProps } from 'react';
-import { Button } from '@/components/Button/Button';
+import { Button } from '@/components/Button';
 import { Example, Row } from '@/design/Example';
 import { BrowserData } from './BrowserData';
 
@@ -22,6 +22,7 @@ const failing: Props['call'] = async () => { throw new Error('The browser profil
 
 const views: { row: string; items: { label: string; sheet: Props['sheet']; host: Props['host']; call: Props['call'] }[] }[] = [
   { row: 'Mac app', items: [
+    { label: 'Browser profiles', sheet: 'profiles', host: 'mac', call },
     { label: 'Downloads', sheet: 'downloads', host: 'mac', call },
     { label: 'Import passwords', sheet: 'import', host: 'mac', call },
   ] },
@@ -38,6 +39,9 @@ const views: { row: string; items: { label: string; sheet: Props['sheet']; host:
 
 export default function BrowserDataExample() {
   const [open, setOpen] = useState<typeof views[number]['items'][number]>();
+  const [names, setNames] = useState(['Default', 'Personal X', 'Work X']);
+  const [active, select] = useState('Default');
+  const rows = names.map(name => ({ name, id: name }));
   const [downloads, setDownloads] = useState(false);
   return (
     <Example component="BrowserData" summary="Dialogs for downloads, saved logins and autofill of the browser.">
@@ -46,7 +50,10 @@ export default function BrowserDataExample() {
           {items.map(item => <Button key={item.label} variant="outline" aria-haspopup="dialog" onClick={() => setOpen(item)}>{item.label}</Button>)}
         </Row>
       ))}
-      {open && <BrowserData sheet={open.sheet} host={open.host} call={open.call} canDownload downloads={downloads}
+      {open && <BrowserData profiles={{
+        rows, current: { id: active, name: active }, scope: 'example', session: 'example', error: '', select,
+        create(name) { if (!names.includes(name)) { setNames([...names, name]); select(name); } },
+      }} sheet={open.sheet} host={open.host} call={open.call} canDownload downloads={downloads}
         toggleDownloads={() => setDownloads(!downloads)} revision={0} close={() => setOpen(undefined)} />}
     </Example>
   );

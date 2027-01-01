@@ -1,5 +1,6 @@
+import { selectedBrowserSession } from './browser-profiles';
 import { createContext, useMemo, type Dispatch, type SetStateAction } from 'react';
-import type { BrowserComment } from '@/components/BrowserComments/BrowserComments';
+import type { BrowserComment } from '@/components/BrowserComments';
 import { describe } from '@/components/BrowserComments/feedback';
 import { browserScope } from './browser-profile';
 import { designAnnotation, type ComposerPaste } from './paste';
@@ -26,7 +27,7 @@ export function requestBrowserReview(base: string, sid: string, spaces: readonly
   const { tree } = restore(storage, ['browser'], 'browser');
   for (const tab of groups(tree).flatMap(group => group.tabs)) {
     if (tab.kind !== 'browser') continue;
-    const key = browserSession(scope, sid, tab.id);
+    const key = selectedBrowserSession(scope, browserSession(scope, sid, tab.id));
     const notes = heldCell<BrowserComment[]>(key + ':comments', []).read();
     const note = notes.find(item => item.id === paste.id && describe(item) === paste.content);
     if (!note) continue;
