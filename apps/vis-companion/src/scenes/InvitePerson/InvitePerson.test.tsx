@@ -54,7 +54,12 @@ it.each(['Approve', 'Decline'])('requires an explicit %s for the scanned applica
   const button = await screen.findByRole('button', { name: action });
   expect(access.scan).toHaveBeenCalledWith(code);
   expect(access.decide).not.toHaveBeenCalled();
-  expect(screen.getByText(review.request)).toBeTruthy();
+  const details = screen.getByRole('button', { name: 'Technical details', expanded: false });
+  expect(details).toHaveAttribute('data-slot', 'collapsible-trigger');
+  fireEvent.click(details);
+  expect(details).toHaveAttribute('aria-expanded', 'true');
+  expect(screen.getByText(review.request)).toBeVisible();
+  expect(access.decide).not.toHaveBeenCalled();
   fireEvent.click(button);
   fireEvent.click(button);
   expect(access.decide).toHaveBeenCalledExactlyOnceWith(review.request, action === 'Approve');

@@ -1,9 +1,10 @@
 import { ToggleGroup, ToggleGroupItem } from '@/components/ToggleGroup/ToggleGroup';
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useId, useRef, useState } from 'react';
 import { reachOf } from '@/lib/endpoints';
 import { IDENTITY_TTL_MS } from '@/lib/identity-client-clock';
 import { isCodePage, type CodePage } from '@/lib/identity-link';
 import { QrScanner } from '@/components/QrScanner/QrScanner';
+import { CollapsibleContent, CollapsibleTrigger } from '@/components/Collapsible/Collapsible';
 import { ChevronIcon } from '@/components/Icons/Icons';
 import { Button } from '@/components/Button/Button';
 import { Input } from '@/components/Input/Input';
@@ -212,17 +213,23 @@ function ReturnCode({ onSubmit }: { onSubmit: (code: string) => void }) {
 }
 
 function JoinRequest({ review, busy, decide }: { review: Review; busy: boolean; decide: (allow: boolean) => void }) {
+  const details = useId();
+  const [expanded, setExpanded] = useState(false);
   return <>
     <p>Applicant name · <bdi>{review.name ?? 'Not provided'}</bdi></p>
     <p>Join request · {review.surface} · {review.role}</p>
-    <details>
-      <summary>Technical details</summary>
-      <dl>
-        <dt>Person</dt><dd>{review.human}</dd>
-        <dt>Device</dt><dd>{review.client}</dd>
-        <dt>Request</dt><dd>{review.request}</dd>
-      </dl>
-    </details>
+    <div>
+      <CollapsibleTrigger open={expanded} aria-controls={details} onOpenChange={setExpanded}>
+        Technical details
+      </CollapsibleTrigger>
+      <CollapsibleContent id={details} open={expanded}>
+        <dl className="[&>dt]:type-control-caption [&>dt]:text-dialog-hint">
+          <dt>Person</dt><dd>{review.human}</dd>
+          <dt>Device</dt><dd>{review.client}</dd>
+          <dt>Request</dt><dd>{review.request}</dd>
+        </dl>
+      </CollapsibleContent>
+    </div>
     <div className="flex flex-wrap gap-(--layout-gap)">
       <Button disabled={busy} onClick={() => decide(true)}>Approve</Button>
       <Button disabled={busy} variant="outline" onClick={() => decide(false)}>Decline</Button>

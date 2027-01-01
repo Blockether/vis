@@ -21,7 +21,10 @@ it('leaves solo navigation unchanged when there are no spaces', () => {
 it('shows a private space alone and lets the user collapse and reopen the list', () => {
   const open = vi.fn();
   render(<RecentSpaces spaces={[notes]} onOpen={open} />);
-  expect(screen.getByRole('button', { name: 'Spaces', expanded: true })).toBeTruthy();
+  const trigger = screen.getByRole('button', { name: 'Spaces', expanded: true });
+  expect(trigger).toHaveAttribute('data-slot', 'collapsible-trigger');
+  expect(trigger.lastElementChild?.tagName).toBe('svg');
+  expect(document.getElementById(trigger.getAttribute('aria-controls')!)).toHaveAttribute('data-slot', 'collapsible-content');
   expect(screen.queryByRole('button', { name: 'Show all' })).toBeNull();
   click('Spaces');
   expect(screen.getByRole('button', { name: 'Spaces', expanded: false })).toBeTruthy();

@@ -1,5 +1,5 @@
 import { useId, useState } from 'react';
-import { ChevronIcon } from '@/components/Icons/Icons';
+import { CollapsibleContent, CollapsibleTrigger } from '@/components/Collapsible/Collapsible';
 import { Button } from '@/components/Button/Button';
 
 export type SpaceEntry = {
@@ -49,18 +49,17 @@ export function RecentSpaces({ spaces, onOpen }: ListProps) {
   const visible = all ? latest : latest.slice(0, 2);
   return (
     <section aria-label="Recent spaces">
-      <Button variant="meta" className="px-0 after:bottom-0" aria-expanded={expanded} aria-controls={list} onClick={() => setExpanded(!expanded)}>
-        <ChevronIcon open={expanded} />
+      <CollapsibleTrigger open={expanded} aria-controls={list} onOpenChange={setExpanded} className="emphasis-strong text-white">
         Spaces
-      </Button>
-      <div id={list} hidden={!expanded}>
+      </CollapsibleTrigger>
+      <CollapsibleContent id={list} open={expanded}>
         <ul>
           {visible.map(space => <SpaceRow key={space.id} space={space} onOpen={onOpen} />)}
         </ul>
         {spaces.length > 2 && (
           <Button variant="meta" className="px-0 after:top-0" onClick={() => setAll(!all)}>{all ? 'Show less' : 'Show all'}</Button>
         )}
-      </div>
+      </CollapsibleContent>
     </section>
   );
 }

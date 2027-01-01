@@ -144,3 +144,37 @@ it('keeps a pending removal in view until its result is known', async () => {
   expect(screen.getByText('Could not remove Bob')).toBeVisible();
   expect(button('People')).toBeEnabled();
 });
+
+it('uses trailing disclosure chevrons and resets the confirmation when People folds', () => {
+  const host = access();
+  render(<RemoveMember access={host} collapsible />);
+  const people = button('People');
+  expect(people).toHaveAttribute('data-slot', 'collapsible-trigger');
+  expect(people.lastElementChild?.tagName).toBe('svg');
+  expect(people).toHaveAttribute('aria-expanded', 'false');
+  click('People');
+  const panel = document.getElementById(people.getAttribute('aria-controls')!)!;
+  expect(panel).toHaveAttribute('data-slot', 'collapsible-content');
+  const details = button('Technical details');
+  expect(details).toHaveAttribute('data-slot', 'collapsible-trigger');
+  expect(details.lastElementChild?.tagName).toBe('svg');
+  expect(details).toHaveAttribute('aria-expanded', 'false');
+  click('Technical details');
+  expect(document.getElementById(details.getAttribute('aria-controls')!)).toContainElement(screen.getByText(host.human));
+  click('Technical details');
+  expect(details).toHaveAttribute('aria-expanded', 'false');
+  click('Remove access');
+  expect(details).toHaveAttribute('aria-expanded', 'true');
+  const confirmation = button('Confirm removal');
+  const measured: boolean[] = [];
+  panel.firstElementChild!.getBoundingClientRect = () => {
+    measured.push(panel.contains(confirmation));
+    return new DOMRect(0, 0, 320, 280);
+  };
+  click('People');
+  expect(measured).toEqual([true]);
+  click('People');
+  expect(screen.queryByRole('button', { name: 'Confirm removal' })).toBeNull();
+  expect(button('Technical details')).toHaveAttribute('aria-expanded', 'false');
+  expect(host.remove).not.toHaveBeenCalled();
+});
