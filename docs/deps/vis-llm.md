@@ -11,8 +11,8 @@
 | vis-gateway-core (`native`) | Supply the routing and provider route ports. | The gateway already links the core. |
 | http, httparse (`native`) | Validate request values and read HTTP/1.1 response heads. | Shared with the gateway server. Included in the direct client measurement |
 | hyper-util (`native`) | Match proxy environment settings (client off) | Shared with server. Direct client with proxy support saved 199,872 bytes over Hyper with the same verifier |
-| rustls, tokio-rustls (`native`) | TLS 1.2 and 1.3 with ring on Tokio | Direct client with platform verification: 6,193,600 stripped Micro bytes on macOS arm64, Rust 1.100.1 |
-| rustls-platform-verifier (`native`) | System trust or explicit PEM roots | Saved 64,816 macOS bytes by replacing WebPKI roots in Hyper |
+| vis-transport, rustls (`native`) | Shared TLS connector and custom client configuration. | Reuses the existing native TLS stack. |
+| tokio-rustls (tests) | Serve TLS on loopback. | No additional release cost. |
 | tokio (`native`) | Connect sockets and bound credential helpers and timers. | Tokio already powers the gateway. |
 | getrandom (`native`) | Generate flow IDs, PKCE input and atomic file names. | Native randomness is already used by the gateway. |
 | rustix (`native`) | Use POSIX record locks on shared credential files. | Shared native crate, unmeasured alone |

@@ -9,6 +9,7 @@
 | [`vis-events`](vis-events/) | Event streams and replay, in memory. |
 | [`vis-injection-guard`](vis-injection-guard/) | Inspect tool results, withhold unsafe text and restrict secret access for the run |
 | [`vis-llm`](vis-llm/) | Model driver and turn requests. The `native` feature adds the provider transport. |
+| [`vis-transport`](vis-transport/) | Native TLS trust and client handshakes |
 | [`vis-llm-providers`](vis-llm-providers/) | Provider protocols and routing |
 | [`vis-inference-c`](vis-inference-c/) | C and C++ engines and safe Rust bindings |
 | [`vis-inference`](vis-inference/) | Model catalog, speech and decision workers |

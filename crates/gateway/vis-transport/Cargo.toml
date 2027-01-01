@@ -1,0 +1,16 @@
+[package]
+name = "vis-transport"
+description = "Shared native TLS for Vis clients."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+rustls = { version = "=0.23.48", default-features = false, features = ["ring", "std", "tls12"] }
+rustls-platform-verifier = { version = "=0.7.1" }
+tokio = "=1.54.1"
+tokio-rustls = { version = "=0.26.6", default-features = false, features = ["ring", "tls12"] }
+
+[lints]
+workspace = true

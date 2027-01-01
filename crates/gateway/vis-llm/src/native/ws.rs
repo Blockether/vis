@@ -33,7 +33,7 @@ pub struct NativeWebSocket {
 }
 impl Default for NativeWebSocket {
     fn default() -> Self {
-        Self::with_tls_config(super::tls::system_or_no_roots())
+        Self::with_tls_config(vis_transport::tls::system_or_no_roots())
     }
 }
 

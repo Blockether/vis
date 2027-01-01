@@ -46,7 +46,7 @@ pub struct NativeHttp(Arc<OnceCell<client::Client>>);
 
 impl Default for NativeHttp {
     fn default() -> Self {
-        Self::with_tls_config(tls::system_or_no_roots())
+        Self::with_tls_config(vis_transport::tls::system_or_no_roots())
     }
 }
 
@@ -135,7 +135,7 @@ impl NativeHttp {
 
     /// Add the PEM certificates to the machine trust store. Do not use a proxy.
     pub fn with_ca_bundle(path: &Path) -> io::Result<Self> {
-        Ok(Self::with_tls_config(tls::from_file(path)?))
+        Ok(Self::with_tls_config(vis_transport::tls::from_file(path)?))
     }
 
     /// A caller-supplied trust store. Do not use a proxy.

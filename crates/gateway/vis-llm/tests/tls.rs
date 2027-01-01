@@ -111,6 +111,35 @@ async fn call(version: &'static SupportedProtocolVersion) {
 }
 
 #[tokio::test]
+async fn shared_connector_requires_h2_only_for_http2() {
+    use vis_transport::tls::{Connector, Protocol};
+
+    for (protocol, alpn, accepted) in [
+        (Protocol::Http1, &b""[..], true),
+        (Protocol::Http2, b"", false),
+        (Protocol::Http2, b"h2", true),
+    ] {
+        let (server, client) = tls(alpn, true, rustls::ALL_VERSIONS);
+        let connector = Connector::new(client);
+        let acceptor = TlsAcceptor::from(Arc::new(server));
+        // Keep the socket open for TLS 1.3 tickets even if the client rejects ALPN.
+        let (mut front, back) = tokio::io::duplex(8192);
+        let (result, peer) = tokio::join!(
+            connector.connect("localhost", &mut front, protocol),
+            acceptor.accept(back),
+        );
+        peer.unwrap();
+        if !accepted {
+            assert_eq!(
+                result.as_ref().err().unwrap().to_string(),
+                "Server did not negotiate HTTP/2"
+            );
+        }
+        assert_eq!(result.is_ok(), accepted, "{protocol:?} {alpn:?}");
+    }
+}
+
+#[tokio::test]
 async fn validates_certificates_and_negotiates_tls_12_and_13() {
     call(&rustls::version::TLS12).await;
     call(&rustls::version::TLS13).await;

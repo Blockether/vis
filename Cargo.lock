@@ -4020,7 +4020,6 @@ dependencies = [
  "rcgen",
  "rustix",
  "rustls",
- "rustls-platform-verifier",
  "serde",
  "serde_json",
  "tempfile",
@@ -4033,6 +4032,7 @@ dependencies = [
  "vis-gateway-core",
  "vis-llm-providers",
  "vis-testkit",
+ "vis-transport",
 ]
 
 [[package]]
@@ -4192,6 +4192,16 @@ dependencies = [
  "vis-policy",
  "vis-testkit",
  "windows-sys 0.61.2",
+]
+
+[[package]]
+name = "vis-transport"
+version = "1.10.0"
+dependencies = [
+ "rustls",
+ "rustls-platform-verifier",
+ "tokio",
+ "tokio-rustls",
 ]
 
 [[package]]

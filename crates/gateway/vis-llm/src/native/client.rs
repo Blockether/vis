@@ -15,8 +15,8 @@ use tokio::{
     io::{AsyncRead, AsyncWriteExt, ReadBuf},
     net::TcpStream,
 };
-use tokio_rustls::TlsConnector;
 use vis_llm_providers::ports::{Header, HttpRequest, Method, PortError};
+use vis_transport::tls::{Connector, Protocol};
 
 use crate::native::wire::{Body, HeadError, Response, Stream, Wire};
 
@@ -26,7 +26,7 @@ const IDLE: Duration = Duration::from_secs(12);
 const TAIL_LIMIT: usize = 64 * 1024;
 
 pub(super) struct Client {
-    tls: TlsConnector,
+    tls: Connector,
     proxy: Matcher,
     pool: Pool,
 }
@@ -97,10 +97,9 @@ impl Lease {
 }
 
 impl Client {
-    pub(super) fn new(mut config: rustls::ClientConfig, proxy: Matcher) -> Self {
-        config.alpn_protocols = vec![b"http/1.1".to_vec()];
+    pub(super) fn new(config: rustls::ClientConfig, proxy: Matcher) -> Self {
         Self {
-            tls: TlsConnector::from(Arc::new(config)),
+            tls: Connector::new(config),
             proxy,
             pool: Pool::default(),
         }
@@ -139,7 +138,7 @@ impl Client {
             let mut socket = self.dial(&proxy).await?;
             if target.secure {
                 connect(&mut socket, &target, proxy_auth).await?;
-                Wire::new(self.encrypt(&target, socket.io, false).await?)
+                Wire::new(self.encrypt(&target, socket.io, Protocol::Http1).await?)
             } else {
                 socket
             }
@@ -165,7 +164,7 @@ impl Client {
             } else {
                 tcp(&target).await?
             };
-            self.encrypt(&target, socket, true).await?
+            self.encrypt(&target, socket, Protocol::Http2).await?
         } else {
             // Plaintext prior knowledge is only for local fixtures.
             if !matches!(target.host(), "127.0.0.1" | "::1" | "localhost") {
@@ -197,7 +196,7 @@ impl Client {
         let io = TcpStream::connect(&addresses[..])
             .await
             .map_err(|_| PortError::Transport)?;
-        let mut wire = Wire::new(self.encrypt(&target, Box::new(io), false).await?);
+        let mut wire = Wire::new(self.encrypt(&target, Box::new(io), Protocol::Http1).await?);
         let head = encode(&request, &target, false, None)?;
         Ok((exchange(&mut wire, &head, &request.body).await?, wire))
     }
@@ -205,7 +204,7 @@ impl Client {
     async fn dial(&self, target: &Destination) -> Result<Wire, PortError> {
         let io = tcp(target).await?;
         let io = if target.secure {
-            self.encrypt(target, io, false).await?
+            self.encrypt(target, io, Protocol::Http1).await?
         } else {
             io
         };
@@ -216,19 +215,19 @@ impl Client {
         &self,
         target: &Destination,
         io: Box<dyn Stream>,
-        h2: bool,
+        protocol: Protocol,
     ) -> Result<Box<dyn Stream>, PortError> {
-        let name = rustls::pki_types::ServerName::try_from(target.host().to_owned())
-            .map_err(|_| PortError::Unavailable)?;
-        let handshake = if h2 {
-            self.tls.with_alpn(vec![b"h2".to_vec()]).connect(name, io)
-        } else {
-            self.tls.connect(name, io)
-        };
-        let stream = handshake.await.map_err(|_| PortError::Transport)?;
-        if h2 && stream.get_ref().1.alpn_protocol() != Some(b"h2") {
-            return Err(PortError::Transport);
-        }
+        let stream = self
+            .tls
+            .connect(target.host(), io, protocol)
+            .await
+            .map_err(|error| {
+                if error.kind() == std::io::ErrorKind::InvalidInput {
+                    PortError::Unavailable
+                } else {
+                    PortError::Transport
+                }
+            })?;
         Ok(Box::new(stream))
     }
 
