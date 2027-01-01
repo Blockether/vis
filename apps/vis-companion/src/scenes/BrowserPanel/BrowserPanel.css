@@ -1,3 +1,15 @@
+.browser-field {
+  --layout-control-height: var(--height-sm);
+  --layout-compact-height: var(--height-sm);
+}
+
+@media (pointer: fine) {
+  .browser-field[data-slot='search-input'] > input {
+    font-size: var(--text-ui);
+    line-height: var(--leading-ui);
+  }
+}
+
 @media print {
   body:has(iframe[data-print-browser]) *:not(:has(iframe[data-print-browser]), iframe[data-print-browser]) {
     display: none !important;

@@ -2,7 +2,7 @@ import { useState } from 'react';
 import { proxied } from '@/lib/browser-proxy';
 import { isPrivateLink } from '@/lib/private-links';
 import type { BrowserVisit, useBrowserHistory } from '@/lib/browser-history';
-import { DropdownChevronIcon, MoreIcon, SearchIcon, WebLinkIcon } from '@/components/Icons/Icons';
+import { DropdownChevronIcon, MoreIcon, SearchIcon, TrashIcon, WebLinkIcon } from '@/components/Icons/Icons';
 import { Button, ButtonBase } from '@/components/Button/Button';
 import { Checkbox } from '@/components/Checkbox/Checkbox';
 import { iconSize } from '@/lib/ui/classes';
@@ -71,7 +71,7 @@ export function BrowserHistory({ recent, open, close }: {
         else if (search !== null) setSearch(null);
         else close?.();
       }}>
-      <header className="flex min-h-(--layout-action-row) shrink-0 items-center icon-row border-b border-edge edge-start edge-end py-(--layout-xs)">
+      <header className="flex min-h-[calc(var(--layout-touch-target)+var(--layout-pixel))] shrink-0 items-center icon-row border-b border-edge edge-start edge-end">
         {selected.length ? <>
           <span className="min-w-0 flex-1 emphasis-heading" role="status">{confirm ? 'Delete ' + selected.length + ' from history?' : selected.length + ' selected'}</span>
           <Button size="inline" variant="ghost" onClick={cancel}>Cancel</Button>
@@ -81,7 +81,7 @@ export function BrowserHistory({ recent, open, close }: {
             cancel();
           }}>Delete</Button>
         </> : search !== null ? (
-          <SearchInput autoFocus className="m-0 flex-1" aria-label="Search history" placeholder="Search history"
+          <SearchInput autoFocus className="browser-field m-0 flex-1" aria-label="Search history" placeholder="Search history"
             value={search} onChange={event => setSearch(event.target.value)} onClear={() => setSearch('')} onCloseSearch={() => setSearch(null)} />
         ) : <>
           <h1 className="min-w-0 flex-1 truncate emphasis-heading">History</h1>
@@ -127,7 +127,10 @@ export function BrowserHistory({ recent, open, close }: {
                     </span>
                   </ButtonBase>
                   <DropdownMenu label={'More actions for ' + page.url} hint="More actions" icon={<MoreIcon />} align="end"
-                    items={[{ id: 'site', label: 'More from this site' }, { id: 'remove', label: 'Remove from history' }]}
+                    items={[
+                      { id: 'site', icon: <WebLinkIcon />, label: 'More from this site' },
+                      { id: 'remove', icon: <TrashIcon />, label: 'Remove from history' },
+                    ]}
                     onSelect={id => {
                       if (id === 'remove') recent.remove([page]);
                       else { cancel(); setSearch('site:' + host); }

@@ -29,7 +29,7 @@ it('selects the address on first press, allows editing and cancels without navig
   open('address-focus');
   const field = screen.getByRole<HTMLInputElement>('textbox', { name: 'Address' });
   const frame = screen.getByTitle('Browser page');
-  expect(field).toHaveClass('focus:ring-accent-edge');
+  expect(field).toHaveClass('border-field-edge', 'focus:border-accent-edge');
   field.scrollLeft = 100;
   fireEvent.mouseDown(field, { button: 0 });
   expect(field.scrollLeft).toBe(0);
@@ -70,7 +70,9 @@ it('groups Browser commands and adjusts zoom in place without navigating', () =>
   const frame = screen.getByTitle('Browser page');
   fireEvent.load(frame);
   const menu = options();
+  expect(menu).not.toHaveClass('py-(--layout-xs)');
   const zoom = within(menu).getByRole('group', { name: 'Zoom' });
+  expect(zoom).toHaveClass('min-h-(--layout-choice-height)');
   expect(zoom.firstElementChild).toHaveClass('size-(--icon-row)');
   for (const control of within(zoom).getAllByRole('menuitem')) {
     expect(control).toHaveClass('[&_svg]:size-(--icon-row)');

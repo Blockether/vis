@@ -453,7 +453,7 @@ export function BrowserPanel({ slot, active, session, scope, focused = true }: {
         <Button size="icon" variant="ghost" aria-label="Reload" title="Reload" disabled={!url}
           onClick={() => go(url)}><RefreshIcon isBusy={loading} /></Button>
         <Input ref={field} className="flex-1" htmlSize={1} aria-label="Address" placeholder="URL or query"
-          inputClassName="focus:ring-(length:--focus-width) focus:ring-inset focus:ring-accent-edge"
+          inputClassName="browser-field border border-field-edge focus:border-accent-edge"
           value={draft ?? url} spellCheck={false} autoCorrect="off" autoCapitalize="none" inputMode="url" autoComplete="off"
           onMouseDown={event => {
             // WebKit places the caret after focus, clearing the first selection.

@@ -135,7 +135,7 @@ function DropdownPanel({ id, label, items, branch, onSubmenu, onChoose, onBack, 
       id={id}
       tabIndex={-1}
       label={label}
-      className={cn(style ? 'fixed' : 'absolute', spacious && 'w-[min(17rem,calc(100vw-1.5rem))] py-(--layout-xs)')}
+      className={cn(style ? 'fixed' : 'absolute', spacious && 'w-[min(17rem,calc(100vw-1.5rem))]')}
       style={style}
       onKeyDown={(event) => {
         if (event.key === 'Escape' || event.key === 'Tab' || (event.key === 'ArrowLeft' && onBack)) {
@@ -152,7 +152,8 @@ function DropdownPanel({ id, label, items, branch, onSubmenu, onChoose, onBack, 
         <Separator orientation="horizontal" key={item.id} title={item.hint} />
       ) : item.controls ? (
         <div key={item.id} role="group" aria-label={item.label}
-          className="flex min-h-(--layout-menu-row) items-center gap-(--layout-menu-gap) px-(--layout-menu-inset) py-(--layout-sm)">
+          className={cn('flex items-center gap-(--layout-menu-gap) px-(--layout-menu-inset)',
+            spacious ? 'min-h-(--layout-choice-height)' : 'min-h-(--layout-menu-row)')}>
           {item.icon}
           <span className="min-w-0 flex-1">{item.label}</span>
           {item.controls}

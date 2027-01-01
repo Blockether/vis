@@ -46,6 +46,10 @@ it('groups visits by host and searches for more visits from one site', () => {
   fireEvent.click(screen.getByRole('menuitemradio', { name: 'By site' }));
   expect(screen.getByRole('heading', { name: 'a.example' })).toBeVisible();
   fireEvent.click(screen.getByRole('button', { name: 'More actions for https://a.example/one' }));
+  for (const name of ['More from this site', 'Remove from history']) {
+    const item = screen.getByRole('menuitem', { name });
+    expect(item.querySelector('svg')).toBeVisible();
+  }
   fireEvent.click(screen.getByRole('menuitem', { name: 'More from this site' }));
   expect(screen.getAllByRole('checkbox')).toHaveLength(2);
   fireEvent.keyDown(screen.getByRole('searchbox'), { key: 'Escape' });
