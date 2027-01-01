@@ -357,3 +357,28 @@ it('keeps form edits across the breakpoint and uses the new width on navigation'
   enter('news.example.org/next');
   expect(page()).toHaveAttribute('src', origin + '/next?__vis_mobile=1');
 });
+
+it('opens full-panel history and restores the same device preview on close', () => {
+  render(<Sidebar sid="history-device" />);
+  enter('https://render.test');
+  const first = page();
+  fireEvent.load(first);
+  click('Toggle device toolbar');
+  fireEvent.click(screen.getByRole('combobox', { name: 'Dimensions' }));
+  fireEvent.click(screen.getByRole('option', { name: 'iPhone SE' }));
+  click('Browser options');
+  fireEvent.click(screen.getByRole('menuitem', { name: 'History' }));
+  expect(screen.queryByRole('textbox', { name: 'Address' })).toBeNull();
+  expect(screen.queryByRole('combobox', { name: 'Dimensions' })).toBeNull();
+  click('Search history');
+  expect(screen.getByRole('searchbox')).toBeVisible();
+  click('Close search');
+  click('Close history');
+  expect(page()).toBe(first);
+  expect(screen.getByRole('combobox', { name: 'Dimensions' })).toHaveTextContent('iPhone SE');
+  click('Page tools');
+  fireEvent.click(screen.getByRole('menuitem', { name: 'New page' }));
+  expect(address()).toBeVisible();
+  expect(screen.queryByRole('combobox', { name: 'Dimensions' })).toBeNull();
+  expect(screen.getByRole('button', { name: 'Toggle device toolbar' })).toBeDisabled();
+});

@@ -63,7 +63,7 @@ export function BrowserOptions({ ready, host, autofill, zoom, changeZoom, device
     { id: 'before-zoom', label: '', isSeparator: true },
     { id: 'zoom', icon: <ZoomIcon />, label: 'Zoom', controls: <Zoom ready={ready} zoom={zoom} change={changeZoom} /> },
     { id: 'after-zoom', label: '', isSeparator: true },
-    { id: 'device', icon: <DeviceIcon />, label: 'Device toolbar', children: [
+    { id: 'device', icon: <DeviceIcon />, label: 'Device toolbar', disabled: !ready, children: [
       { id: 'off', label: 'Off' }, { id: 'responsive', label: 'Responsive' }, { id: 'width', label: 'Fit desktop width' },
       ...viewports.map(({ id }) => ({ id, label: id })),
     ].map(row => ({ ...row, indicator: 'radio', checked: selected === row.id })) },

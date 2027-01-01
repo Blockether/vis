@@ -167,12 +167,17 @@ export function BrowserPanel({ slot, active, session, scope, focused = true }: {
       }
       if (!(event.metaKey || event.ctrlKey) || event.key.toLowerCase() !== 'l') return;
       event.preventDefault();
+      if (showHistory) {
+        setShowHistory(false);
+        requestAnimationFrame(() => { field.current?.focus(); field.current?.select(); });
+        return;
+      }
       field.current?.focus();
       field.current?.select();
     }
     window.addEventListener('keydown', shortcut);
     return () => window.removeEventListener('keydown', shortcut);
-  }, [active, focused, clearing, picking, requestNote]);
+  }, [active, focused, clearing, picking, requestNote, showHistory]);
 
   function annotate(enabled: boolean) {
     setPicking(enabled);
@@ -428,13 +433,16 @@ export function BrowserPanel({ slot, active, session, scope, focused = true }: {
   }
 
   if (!active && !url) return null;
-  const floating = !invoke && !!url && !privateLink;
+  const hasPage = !!url && !privateLink;
+  const floating = !invoke && hasPage;
   const annotationUI = (scale?: number) => picking && edit && (
     <BrowserComments anchor={anchor} scale={scale} notes={notes} edit={edit} onEdit={setEdit}
       floating={floating} onChange={setNotes} onParent={setParentAction} />
   );
   return (
     <section data-browser-panel aria-label="Browser" hidden={!active} className="@container flex min-h-0 flex-1 flex-col hidden:hidden">
+      {showHistory && <BrowserHistory recent={recent} open={go} close={() => setShowHistory(false)} />}
+      <div hidden={showHistory} className="contents hidden:hidden">
       <form inert={clearing} className="flex min-h-[calc(var(--layout-touch-target)+var(--layout-pixel))] shrink-0 items-center icon-row border-b border-edge edge-start edge-end"
         onSubmit={(event) => {
           event.preventDefault();
@@ -480,7 +488,7 @@ export function BrowserPanel({ slot, active, session, scope, focused = true }: {
           <SelectIcon />
         </Button>
         <Button size="icon" variant="ghost" aria-label="Toggle device toolbar" title="Toggle device toolbar"
-          aria-pressed={devices} className="@max-sm:hidden aria-pressed:text-accent-ink" onClick={() => {
+          disabled={!hasPage} aria-pressed={hasPage && devices} className="@max-sm:hidden aria-pressed:text-accent-ink" onClick={() => {
             if (devices) chooseDevice(null);
             showDevices(!devices);
           }}><DeviceIcon /></Button>
@@ -493,7 +501,7 @@ export function BrowserPanel({ slot, active, session, scope, focused = true }: {
           { id: 'open', label: 'Open in browser', icon: <ArrowOutIcon />, disabled: !url },
           { id: 'copy', label: 'Copy URL', icon: <CopyIcon />, disabled: !url },
         ]} />
-        <BrowserOptions host={host} autofill={canFill} ready={ready} zoom={zoom} changeZoom={setZoom} devices={devices} device={device}
+        <BrowserOptions host={host} autofill={canFill} ready={ready} zoom={zoom} changeZoom={setZoom} devices={hasPage && devices} device={device}
           choose={(next, enabled) => { chooseDevice(next); showDevices(enabled); }} onSelect={menu} />
       </form>
       {finding && ready && active && focused && <BrowserFind native={native} searchFrame={searchFrame} close={() => find(false)} />}
@@ -524,9 +532,7 @@ export function BrowserPanel({ slot, active, session, scope, focused = true }: {
       {inspectorError && <div role="alert" className="edge-start edge-end type-ui text-fg">{inspectorError}</div>}
       {control?.error && focused && <div role="alert" className="edge-start edge-end type-ui text-fg">{control.error}</div>}
       {error && <div role="alert" className="edge-start edge-end py-(--layout-sm) type-ui text-fg">{error}</div>}
-      {showHistory && <BrowserHistory recent={recent} open={go} close={() => setShowHistory(false)} />}
-      <div className={showHistory ? 'hidden' : 'contents'}>
-      <PageSurface enabled={devices} device={device} choose={chooseDevice} native={!!invoke} onLayout={changeLayout} zoom={zoom}>{fit =>
+      <PageSurface enabled={hasPage && devices} device={device} choose={chooseDevice} native={!!invoke} onLayout={changeLayout} zoom={zoom}>{fit =>
         !url || privateLink ? !showHistory && (
           <div className="flex h-full w-full flex-col">
             {!privateLink && recent.pages.length > 0 ? <BrowserHistory recent={recent} open={go} /> : (
@@ -571,10 +577,10 @@ export function BrowserPanel({ slot, active, session, scope, focused = true }: {
           </>
         )}
       </PageSurface>
-      </div>
       {!floating && annotationUI()}
       {tools && url && active && focused && !showHistory && !picking && !loading &&
         <BrowserTools key={url} inspect={inspect} onClose={() => showTools(false)} />}
+      </div>
       </div>
     </section>
   );

@@ -69,7 +69,7 @@ export function PageSurface({ enabled, device, choose, native, onLayout, zoom, c
     choose({ id: 'responsive', width: w, height: h, agent: 'desktop' });
   };
   const dimension = (key: 'width' | 'height', value: number) => (
-    <CommitInput aria-label={'Viewport ' + key} className="w-[6ch] shrink-0" inputMode="numeric" pattern="[0-9]{2,4}" required size={4}
+    <CommitInput aria-label={'Viewport ' + key} className="w-[8ch] shrink-0 mouse:w-[6ch]" inputMode="numeric" pattern="[0-9]{2,4}" required size={4}
       value={String(value)} onCommit={text => {
         const px = Math.min(4096, Math.max(50, Number(text)));
         if (key === 'width') responsive(px, height);
@@ -79,8 +79,8 @@ export function PageSurface({ enabled, device, choose, native, onLayout, zoom, c
   return (
     <>
       {enabled && (
-        <div className="@container flex shrink-0 flex-wrap items-center justify-end icon-row gap-y-(--layout-sm) border-b border-edge bg-panel-2 edge-start edge-end py-(--layout-xs) type-ui">
-          <div className="flex shrink-0 items-center gap-(--layout-xs) [&_input]:px-(--layout-xs) [&_input]:text-center [&_input]:type-ui">
+        <div className="@container browser-field flex min-h-[calc(var(--layout-touch-target)+var(--layout-pixel))] shrink-0 flex-wrap items-center justify-end icon-row gap-y-(--layout-sm) border-b border-edge bg-panel-2 edge-start edge-end py-(--layout-compact) type-ui mouse:py-(--layout-xs)">
+          <div className="flex shrink-0 items-center gap-(--layout-xs) [&_input]:border [&_input]:border-field-edge [&_input:focus]:border-accent-edge [&_input]:px-(--layout-xs) [&_input]:text-center [&_input]:type-ui">
             {dimension('width', width)} × {dimension('height', height)}
           </div>
           <Select aria-label="Scale" className="shrink-0 gap-(--layout-xs) border-0 bg-transparent px-(--layout-xs)"
