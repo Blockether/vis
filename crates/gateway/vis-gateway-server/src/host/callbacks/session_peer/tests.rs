@@ -1200,3 +1200,92 @@ async fn real_input_credits_park_and_closes_on_interrupt() {
         }).await.unwrap();
     }.await;
 }
+
+#[tokio::test]
+#[ignore = "requires Node and the installed Playwright engines"]
+async fn background_browser_shares_gateway_and_runtime_handles() {
+    use vis_contract::extensions::{
+        BrowserCommand, BrowserEngine, BrowserMethod, ClientCallResult,
+    };
+    use vis_gateway_core::{
+        Body, Request,
+        extensions::{Host, client::Browser},
+    };
+    struct Engines(std::path::PathBuf);
+    impl Host for Engines {
+        fn browser(&self, _: &str, engine: BrowserEngine) -> Result<Arc<dyn Browser>, ApiError> {
+            crate::host::extensions::browser::start(self.0.clone(), engine)
+        }
+    }
+    async fn command(gw: &Gateway, cmd: BrowserCommand) -> Value {
+        let mut request = Request::new(
+            "POST",
+            "/v1/sessions/245ade54-9f62-4e8d-ae2b-7ca1c8b53758/browser/tools",
+        )
+        .with_body(vis_codec::json::to_vec(&cmd).unwrap())
+        .with_owner_login();
+        request.headers.insert(
+            vis_gateway_core::Header::Protocol,
+            crate::client::PROTOCOL.to_string(),
+        );
+        let response = gw.handle(request).await;
+        let Body::Bytes(bytes) = response.body else {
+            panic!("missing body")
+        };
+        assert_eq!(response.status, 200, "{}", String::from_utf8_lossy(&bytes));
+        let result: ClientCallResult = serde_json::from_slice(&bytes).unwrap();
+        let ClientCallResult::Success(ok) = result else {
+            panic!("{result:?}")
+        };
+        ok.result.unwrap_or_default()
+    }
+    let root = std::env::temp_dir().join(format!("vis-browser-{}", std::process::id()));
+    std::fs::create_dir(&root).unwrap();
+    let (gw, _, _) = gateway_with(Services {
+        store: Arc::new(BrowserStore),
+        extensions: Arc::new(Engines(root.clone())),
+        ..Services::default()
+    });
+    for engine in [
+        BrowserEngine::Webkit,
+        BrowserEngine::Chrome,
+        BrowserEngine::Firefox,
+    ] {
+        let mut start = BrowserCommand::new(BrowserMethod::Start);
+        start.engine = Some(engine);
+        command(&gw, start).await;
+        if engine == BrowserEngine::Webkit {
+            let mut create = BrowserCommand::new(BrowserMethod::ProfilesCreate);
+            create.profile = Some("Work".into());
+            command(&gw, create).await;
+        }
+        let profiles = command(&gw, BrowserCommand::new(BrowserMethod::ProfilesList)).await;
+        assert!(
+            profiles
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|name| name == "Work")
+        );
+        let tab = command(&gw, BrowserCommand::new(BrowserMethod::TabsOpen)).await;
+        let binding = gw.services().client_extensions.binding("session").unwrap();
+        let list = crate::host::extensions::call_observed(
+            &gw,
+            Some(&binding),
+            "browser.tabs.list",
+            Default::default(),
+            &|_| {},
+        )
+        .await
+        .unwrap();
+        assert_eq!(list.result, Some(Value::Array(vec![tab.clone()])));
+        let mut switch = BrowserCommand::new(BrowserMethod::ProfilesUse);
+        switch.tab = Some(tab.get("id").unwrap().as_str().unwrap().to_owned());
+        switch.profile = Some("X".into());
+        let next = command(&gw, switch).await;
+        assert_ne!(tab, next);
+        command(&gw, BrowserCommand::new(BrowserMethod::Stop)).await;
+        assert!(!gw.services().client_extensions.is_current(&binding));
+    }
+    std::fs::remove_dir_all(root).unwrap();
+}

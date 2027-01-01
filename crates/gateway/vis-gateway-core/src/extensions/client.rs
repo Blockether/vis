@@ -24,7 +24,15 @@ pub const RESULT_LIMIT: usize = 1_048_576;
 const PENDING_LIMIT: usize = 64;
 const RETAINED_LIMIT: usize = 256;
 
+pub trait Browser: Send + Sync {
+    fn shutdown(&self) -> crate::services::ApiFuture<'_, ()>;
+    fn execute(&self, call: ClientCall) -> crate::services::ApiFuture<'_, ClientCallResult>;
+}
+
+const BROWSER_OWNER: &str = "gateway:browser";
+
 struct Registration {
+    browser: Option<Arc<dyn Browser>>,
     owner: String,
     specs: Arc<[ClientExtension]>,
     calls: BTreeMap<String, Call>,
@@ -240,8 +248,62 @@ fn check_names(
 }
 
 impl Registry {
+    pub(crate) fn start_browser(
+        &self,
+        sid: &str,
+        browser: Arc<dyn Browser>,
+        existing: &Names,
+    ) -> Result<(), ApiError> {
+        let wire = serde_json::from_str(include_str!("browser.json"))
+            .map_err(|_| public(500, "browser_manifest", "Invalid browser tools."))?;
+        let manifest = Manifest::check(wire)?;
+        manifest.fits(existing)?;
+        let mut all = self.0.lock();
+        if all.contains_key(sid) {
+            return Err(conflict("Session already has an extension owner"));
+        }
+        all.insert(
+            sid.to_owned(),
+            Registration {
+                browser: Some(browser),
+                owner: BROWSER_OWNER.into(),
+                specs: manifest.0,
+                calls: BTreeMap::new(),
+                finished: VecDeque::new(),
+                era: Arc::new(()),
+            },
+        );
+        Ok(())
+    }
+
+    pub(crate) async fn stop_browser(&self, sid: &str) -> Result<(), ApiError> {
+        let binding = self.binding(sid).ok_or_else(gone)?;
+        let browser = self.browser(&binding).ok_or_else(gone)?;
+        let result = browser.shutdown().await;
+        let mut all = self.0.lock();
+        if all
+            .get(sid)
+            .is_some_and(|r| Arc::ptr_eq(&r.era, &binding.era))
+        {
+            let removed = all.remove(sid);
+            drop(all);
+            detach(removed);
+        }
+        result
+    }
+
+    pub fn browser(&self, binding: &Binding) -> Option<Arc<dyn Browser>> {
+        self.0
+            .lock()
+            .get(&binding.sid)
+            .filter(|r| Arc::ptr_eq(&r.era, &binding.era))?
+            .browser
+            .clone()
+    }
+
     pub(crate) fn attach_new(&self, sid: String, owner: String, manifest: Manifest) {
         self.0.lock().entry(sid).or_insert_with(|| Registration {
+            browser: None,
             owner,
             specs: manifest.0,
             calls: BTreeMap::new(),
@@ -286,6 +348,7 @@ impl Registry {
             all.insert(
                 sid,
                 Registration {
+                    browser: None,
                     owner,
                     specs: specs.into(),
                     calls: BTreeMap::new(),

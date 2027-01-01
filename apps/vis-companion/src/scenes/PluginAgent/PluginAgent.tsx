@@ -56,7 +56,7 @@ export function PluginAgent({ client, sid, manifest, onState }: Props & { onStat
 
   useEffect(() => {
     if (!enabled) return;
-    const transport = client.browser(sid, pluginExtensions(grant));
+    const transport = client.clientExtensions(sid, pluginExtensions(grant));
     const controller = new AbortController();
     const { signal } = controller;
     let timer: ReturnType<typeof setTimeout>;

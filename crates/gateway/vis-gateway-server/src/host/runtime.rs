@@ -224,6 +224,11 @@ type Tool = (
 );
 
 impl Installed {
+    pub(super) fn browser_root(&self, sid: &str) -> PathBuf {
+        let session = vis_codec::etag::hex(sid.as_bytes());
+        self.home.join("browser").join("engines").join(session)
+    }
+
     pub(super) async fn discover(
         home: PathBuf,
         configuration: Configuration,

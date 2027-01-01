@@ -1645,6 +1645,22 @@ export type ClientCallResult =
       };
     };
 
+export interface BrowserCommand {
+  method:
+    | 'start'
+    | 'stop'
+    | 'tabs.open'
+    | 'tabs.list'
+    | 'tabs.close'
+    | 'profiles.list'
+    | 'profiles.create'
+    | 'profiles.use'
+    | 'scan_x';
+  engine?: 'webkit' | 'chrome' | 'firefox';
+  tab?: string;
+  profile?: string;
+}
+
 export interface ClientCalls {
   calls: {
     id: string;
@@ -10269,6 +10285,7 @@ export interface GatewayJsonRoutes {
   'POST /v1/notifications': { body: SdkNotificationRequest; response: EmptyObject };
   'DELETE /v1/sessions/:sid/client-plugins': { response: EmptyObject };
   'PUT /v1/sessions/:sid/client-plugins': { body: ClientExtensions; response: EmptyObject };
+  'POST /v1/sessions/:sid/browser/tools': { body: BrowserCommand; response: ClientCallResult };
   'GET /v1/sessions/:sid/client-calls': { response: ClientCalls };
   'POST /v1/sessions/:sid/client-calls/:call_id/result': { body: ClientCallResult; response: EmptyObject };
   'POST /v1/sessions/:sid/client-calls/:call_id/activity': { body: ActivityPresentation; response: EmptyObject };

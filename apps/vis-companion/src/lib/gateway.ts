@@ -2344,7 +2344,11 @@ export class GatewayClient {
     return this.sdk.plugin(command, signal);
   }
 
-  browser(sid: string, extensions: ClientExtensions = browserExtensions): BrowserClient {
+  browser(sid: string) {
+    return { ...this.sdk.browser(sid), ...this.clientExtensions(sid, browserExtensions) };
+  }
+
+  clientExtensions(sid: string, extensions: ClientExtensions): BrowserClient {
     const path = '/v1/sessions/' + encodeURIComponent(sid);
     const headers = (id: string) => ({ 'X-Vis-Client-Id': id });
     const release = async (id: string) => {

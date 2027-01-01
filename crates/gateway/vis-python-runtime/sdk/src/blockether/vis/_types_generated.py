@@ -1861,6 +1861,29 @@ class SecretList(TypedDict):
     secrets: list[SecretInfo]
 
 
+ClientCallAttachments: TypeAlias = list[str]
+
+
+class ClientCallResultSuccess(TypedDict):
+    attachments: NotRequired[ClientCallAttachments]
+    status: Literal["success"]
+    result: JSONValue
+
+
+class ClientCallResultFailureError(TypedDict):
+    type: str
+    message: str
+
+
+class ClientCallResultFailure(TypedDict):
+    attachments: NotRequired[ClientCallAttachments]
+    status: Literal["failure"]
+    error: ClientCallResultFailureError
+
+
+ClientCallResult: TypeAlias = ClientCallResultSuccess | ClientCallResultFailure
+
+
 class ClientCallsCallsItem(TypedDict):
     id: str
     name: str
@@ -7442,29 +7465,6 @@ DecisionRequest: TypeAlias = (
 )
 
 
-ClientCallAttachments: TypeAlias = list[str]
-
-
-class ClientCallResultSuccess(TypedDict):
-    attachments: NotRequired[ClientCallAttachments]
-    status: Literal["success"]
-    result: JSONValue
-
-
-class ClientCallResultFailureError(TypedDict):
-    type: str
-    message: str
-
-
-class ClientCallResultFailure(TypedDict):
-    attachments: NotRequired[ClientCallAttachments]
-    status: Literal["failure"]
-    error: ClientCallResultFailureError
-
-
-ClientCallResult: TypeAlias = ClientCallResultSuccess | ClientCallResultFailure
-
-
 class HookBlock(TypedDict):
     marker: Literal["block"]
     reason: str
@@ -10912,6 +10912,7 @@ RESPONSE_TYPES: dict[str, str] = {
     "POST /v1/sessions/:sid/agents/answer": "AgentRecords",
     "POST /v1/sessions/:sid/agents/run": "SubagentTasks",
     "POST /v1/sessions/:sid/attachments": "Upload",
+    "POST /v1/sessions/:sid/browser/tools": "ClientCallResult",
     "POST /v1/sessions/:sid/cancel-current": "TurnCancel",
     "POST /v1/sessions/:sid/client-calls/:call_id/activity": "EmptyObject",
     "POST /v1/sessions/:sid/client-calls/:call_id/result": "EmptyObject",

@@ -15,6 +15,7 @@ pub mod language;
 
 mod activity_rows;
 mod attachments;
+pub mod background;
 pub mod browser;
 mod discovery;
 mod file;

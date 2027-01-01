@@ -133,6 +133,18 @@ pub type CommandCall = ApiFuture<'static, Value>;
 /// The host controls package trust, loading and code execution. A catalog read
 /// never evaluates a declaration. Errors must not include package credentials.
 pub trait Host: Send + Sync {
+    fn browser(
+        &self,
+        _sid: &str,
+        _engine: vis_contract::extensions::BrowserEngine,
+    ) -> Result<Arc<dyn client::Browser>, ApiError> {
+        Err(ApiError::new(
+            503,
+            "browser_unavailable",
+            "Background browser unavailable.",
+        ))
+    }
+
     /// Installed, model-free automation callbacks. An absent runner must not
     /// fall back to a model request.
     fn automation_runner(&self) -> Option<&dyn AutomationRunner> {

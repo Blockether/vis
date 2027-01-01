@@ -8,6 +8,8 @@
     all(windows, any(target_arch = "x86_64", target_arch = "aarch64"))
 ))]
 mod approval;
+#[cfg(any(unix, windows))]
+pub(crate) mod browser;
 pub(crate) use approval::open_regular;
 #[cfg(any(
     all(
@@ -88,6 +90,21 @@ pub(super) struct NativeExtensions {
 }
 
 impl extensions::Host for NativeExtensions {
+    #[cfg(any(
+        all(
+            any(target_os = "macos", target_os = "linux"),
+            any(target_arch = "aarch64", target_arch = "x86_64")
+        ),
+        all(windows, any(target_arch = "x86_64", target_arch = "aarch64"))
+    ))]
+    fn browser(
+        &self,
+        sid: &str,
+        engine: vis_contract::extensions::BrowserEngine,
+    ) -> Result<std::sync::Arc<dyn extensions::client::Browser>, vis_gateway_core::ApiError> {
+        browser::start(self.runtime.browser_root(sid), engine)
+    }
+
     #[cfg(any(
         all(
             any(target_os = "macos", target_os = "linux"),
@@ -211,6 +228,22 @@ pub(super) async fn call_observed(
         gw.ports().random.uuid().ok_or_else(|| {
             ApiError::new(500, "internal-error", "Cannot generate a client call ID.")
         })?;
+    if let Some(native) = gw.services().client_extensions.browser(binding) {
+        let call = vis_contract::extensions::ClientCall {
+            id,
+            name: name.to_owned(),
+            args: args.positional,
+            kwargs: args.named,
+        };
+        return match native.execute(call).await? {
+            ClientCallResult::Success(answer) => Ok(answer),
+            ClientCallResult::Failure(answer) => Err(ApiError::new(
+                400,
+                "client_call_failed",
+                answer.error.message,
+            )),
+        };
+    }
     let browser = Tool::from_wire(name);
     if let Some(action) = browser {
         action

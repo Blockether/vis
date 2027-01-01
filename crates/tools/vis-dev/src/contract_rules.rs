@@ -34,6 +34,7 @@ const ROOTS: [(&str, &[&str]); 7] = [
     (
         "gateway",
         &[
+            "browser_command",
             "client_call_result",
             "client_extensions",
             "council_watch_request",

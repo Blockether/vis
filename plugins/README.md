@@ -26,7 +26,7 @@ The map reads repository files only. It never opens your installed plugins.
 | Import | Purpose |
 | --- | --- |
 | `vis-sdk-ts` | Typed gateway client for host applications. |
-| `vis-sdk-ts/browser` | Local Vis Browser for trusted Node hosts on macOS 14+ with Swift. |
+| `vis-sdk-ts/browser` | Session browser for trusted gateway clients. |
 | `vis-sdk-ts/contract` | Generated Vis wire types shared by the client and plugin helpers. |
 | `vis-sdk-ts/components/Button`, `vis-sdk-ts/lib/utils`, `vis-sdk-ts/hooks/…` | Companion source and TypeScript types for the app view. |
 | `vis-sdk-ts/styles.css` | Companion typography, tokens and utility styles. |
@@ -305,27 +305,34 @@ shared properties. They need a rebuild if they depend on removed overrides witho
 
 ## Background Vis Browser
 
-Use the Browser entry point in a trusted local worker. A sandboxed view
-dispatches a request through its server. The worker chooses its allowed
-profile and returns public results. Keep login and credentials out of plugin state.
+Use the same session ID in Companion and in a trusted SDK host. A sandboxed
+panel dispatches a request to its host. It never needs a gateway token.
 
 ```ts
-import { createBrowser } from 'vis-sdk-ts/browser';
-
-const browser = createBrowser();
-if (!browser.profiles.list().includes('X')) browser.profiles.create('X');
-const tab = browser.profiles.use(browser.tabs.open().id, 'X');
-const posts = browser.scanX(tab.id);
-browser.tabs.close(tab.id);
+const browser = vis.browser(sid);
+await browser.start('webkit');
+const first = await browser.tabs.open();
+const tab = await browser.profiles.use(first.id, 'X');
+try {
+  const posts = await browser.scanX(tab.id);
+  console.log(posts);
+} finally {
+  await browser.stop();
+}
 ```
 
-The synchronous API blocks its caller. Use a worker outside the UI.
-Tab handles are local to the worker. Switching profiles retires the old handle.
-The SDK compiles a local WebKit helper on first use and launches it per scan.
-The helper searches X in Polish and English without opening a window.
-It samples visible results and reports at most ten per language.
+Start once on an idle session. Other clients use `vis.browser(sid)` directly.
+Python in that session can use `await browser.tabs.list()` and
+`await browser.profiles.use(tab, 'X')`. A switch retires the old handle.
+Use `browser.profiles.create(name)` to add profiles. Stop releases all tabs
+and the Python binding. It conflicts with a foreground client grant.
 
-Profiles persist under the current macOS user. They are separate from
-Safari and foreground Companion profiles. For initial setup only, the owner
-can run `browser.profiles.signInX('X')`. That explicit action opens a window.
-Closing it returns control to the worker. A scan never opens sign-in.
+The Rust gateway handles `POST /v1/sessions/:sid/browser/tools` directly.
+The separate client call queue serves foreground tools. Background tabs
+do not mirror an existing desktop window. The engine adapter needs Node
+and Companion's Playwright dependency. Debug builds use the checkout.
+Release builds require the driver and its dependencies beside the gateway.
+Choose `webkit`, installed `chrome`, or `firefox`. Profile data stays under
+the gateway home, separated by session and engine. Safari sessions are
+separate. Scan never opens a login window. It samples up to ten public
+AI posts per language from X search in Polish and English.

@@ -968,6 +968,14 @@ class Routes:
         query: Query = ...,
         timeout: float | None = ...,
     ) -> _types.Upload: ...
+    def post_session_browser_tools(
+        self,
+        session_id: str,
+        *,
+        body: JSONValue = ...,
+        query: Query = ...,
+        timeout: float | None = ...,
+    ) -> _types.ClientCallResult: ...
     def post_session_cancel_current(
         self,
         session_id: str,
@@ -2480,6 +2488,14 @@ class AsyncRoutes:
         query: Query = ...,
         timeout: float | None = ...,
     ) -> _types.Upload: ...
+    async def post_session_browser_tools(
+        self,
+        session_id: str,
+        *,
+        body: JSONValue = ...,
+        query: Query = ...,
+        timeout: float | None = ...,
+    ) -> _types.ClientCallResult: ...
     async def post_session_cancel_current(
         self,
         session_id: str,

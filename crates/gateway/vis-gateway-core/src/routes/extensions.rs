@@ -16,6 +16,11 @@ use vis_contract::{
 };
 
 pub(super) const ROUTES: Area = &[
+    (
+        Method::Post,
+        "/v1/sessions/:sid/browser/tools",
+        browser_tool,
+    ),
     (Method::Post, "/v1/plugins/reload", reload),
     (
         Method::Get,
@@ -260,5 +265,86 @@ fn reload<'a>(g: &'a Gateway, r: &'a Request, _: Params<'a>) -> ApiFuture<'a, Re
                 scopes: report.scopes,
             },
         )
+    })
+}
+
+fn browser_tool<'a>(g: &'a Gateway, r: &'a Request, p: Params<'a>) -> ApiFuture<'a, Response> {
+    use vis_contract::extensions::{
+        BrowserCommand, BrowserEngine, BrowserMethod, ClientCall, ClientCallResult,
+        ClientCallResultSuccess,
+    };
+    Box::pin(async move {
+        let facts = session(g, p).await?;
+        let sid = &facts.session.id;
+        let registry = &g.services().client_extensions;
+        if r.member().is_some() || r.agent_session().is_some() || facts.session.owner_id.is_some() {
+            return Err(client::public(
+                403,
+                "browser_owner",
+                "Only the gateway owner can manage a local browser.",
+            ));
+        }
+        let BrowserCommand {
+            method,
+            engine,
+            tab,
+            profile,
+        } = r.checked(Shape::BrowserCommand).await?;
+        let unexpected =
+            || client::public(400, "browser_arguments", "Unexpected browser arguments.");
+        if method != BrowserMethod::Start && engine.is_some() {
+            return Err(unexpected());
+        }
+        if matches!(method, BrowserMethod::Start | BrowserMethod::Stop) {
+            if tab.is_some() || profile.is_some() {
+                return Err(unexpected());
+            }
+            let host = &g.services().extensions;
+            let names = host.names(&facts).await?;
+            if g.services().events.working(sid) {
+                return Err(client::public(
+                    409,
+                    "client_extension_busy",
+                    "Browser binding cannot change during a turn.",
+                ));
+            }
+            if method == BrowserMethod::Start {
+                let browser = host.browser(sid, engine.unwrap_or(BrowserEngine::Webkit))?;
+                registry.start_browser(sid, browser, &names)?;
+            } else {
+                registry.stop_browser(sid).await?;
+            }
+            return answer(
+                200,
+                ClientCallResult::Success(ClientCallResultSuccess::new(None)),
+            );
+        }
+        let browser = registry
+            .binding(sid)
+            .and_then(|b| registry.browser(&b))
+            .ok_or_else(|| {
+                client::public(
+                    409,
+                    "browser_inactive",
+                    "Start this session's background browser first.",
+                )
+            })?;
+        let mut kwargs = vis_contract::open::Object::new();
+        if let Some(tab) = tab {
+            kwargs.insert("tab".into(), tab.into());
+        }
+        if let Some(profile) = profile {
+            kwargs.insert("profile".into(), profile.into());
+        }
+        let call =
+            ClientCall {
+                name: format!("browser.{}", method.wire()),
+                kwargs,
+                args: Vec::new(),
+                id: g.ports().random.uuid().ok_or_else(|| {
+                    client::public(500, "internal-error", "Missing browser call ID.")
+                })?,
+            };
+        answer(200, browser.execute(call).await?)
     })
 }

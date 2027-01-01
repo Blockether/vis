@@ -3653,6 +3653,7 @@
       "POST /v1/providers/:provider-id/auth/start",
       "POST /v1/providers/:provider-id/logout",
       "POST /v1/providers/:provider-id/reset-credits/consume",
+      "POST /v1/sessions/:sid/browser/tools",
       "POST /v1/sessions/:sid/client-calls/:call_id/result",
       "POST /v1/sessions/:sid/drain-queue",
       "POST /v1/sessions/:sid/fs/actions/open",

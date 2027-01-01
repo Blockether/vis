@@ -1725,6 +1725,27 @@
     {
       "audience": "sdk",
       "operations": {
+        "post": {
+          "request": "json",
+          "response": "json",
+          "request_schema": "browser_command",
+          "response_schema": "client_call_result",
+          "tag": "mutation",
+          "summary": "Run a background browser tool",
+          "description": "Start or stop the session browser, manage tabs and profiles, or search X. Start binds Python tools until stop or session teardown.",
+          "section": "Plugins",
+          "statuses": {
+            "200": {
+              "description": "The browser tool result."
+            }
+          }
+        }
+      },
+      "path": "/v1/sessions/:sid/browser/tools"
+    },
+    {
+      "audience": "sdk",
+      "operations": {
         "get": {
           "request": "none",
           "response": "json",
@@ -14715,6 +14736,47 @@
             "error"
           ]
         }
+      ]
+    },
+    "browser_command": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "method": {
+          "type": "string",
+          "enum": [
+            "start",
+            "stop",
+            "tabs.open",
+            "tabs.list",
+            "tabs.close",
+            "profiles.list",
+            "profiles.create",
+            "profiles.use",
+            "scan_x"
+          ]
+        },
+        "engine": {
+          "type": "string",
+          "enum": [
+            "webkit",
+            "chrome",
+            "firefox"
+          ]
+        },
+        "tab": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "profile": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 96
+        }
+      },
+      "required": [
+        "method"
       ]
     },
     "client_calls": {
