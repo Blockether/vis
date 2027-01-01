@@ -246,8 +246,7 @@ it('describes the highlighted node and sends bounded geometry without styles', (
   run();
   send('pointermove');
   const label = overlay()!.querySelector('vis-pick-label')!;
-  expect(label.textContent).toContain('<input>');
-  expect(label.textContent).toContain('Username');
+  expect(label.textContent).toBe('input');
   expect(label.textContent).not.toContain('secret');
   press([30, 30]);
   const data = new URL(host.location.href).searchParams;
@@ -280,7 +279,7 @@ it('repositions numbered markers after scrolling and reopens the selected one', 
   // A marker can sit over a different element from the one it describes.
   under = document.querySelector('#a');
   pins[1]!.dispatchEvent(new MouseEvent('pointermove', { bubbles: true, cancelable: true }));
-  expect(overlay()!.querySelector('vis-pick-label')).toHaveTextContent('<button> Two');
+  expect(overlay()!.querySelector('vis-pick-label')).toHaveTextContent(/^button$/);
   const top = parseFloat(pins[1]!.style.top);
   y -= 20;
   send('scroll');
@@ -343,7 +342,7 @@ it('picks the image itself inside a link and shows its HTML tag', () => {
   run();
   under = document.querySelector('img');
   send('pointermove');
-  expect(overlay()!.querySelector('vis-pick-label')).toHaveTextContent('<img> Cover');
+  expect(overlay()!.querySelector('vis-pick-label')).toHaveTextContent(/^img$/);
   press([5, 5]);
   expect(sent()).toMatchObject({ label: 'Cover', path: 'a#news > img:nth-child(1)' });
 });
@@ -428,4 +427,57 @@ it('keeps a drawn rectangle inside a photo and scrolls its left marker with the 
   send('scroll');
   expect(marker.style.top).toBe('48px');
   expect(overlay()!.querySelector<HTMLElement>('vis-pick-outline')!.style.top).toBe('60px');
+});
+
+it('shows compact HTML targets without using visible content as the hover caption', () => {
+  document.body.innerHTML = '<article><button class="primary wide">Save</button></article>';
+  run();
+  under = document.querySelector('button');
+  send('pointermove');
+  const label = overlay()!.querySelector<HTMLElement>('vis-pick-label')!;
+  expect(label.textContent).toBe('button.primary');
+  expect(label.style.maxWidth).toContain('320px');
+  press([5, 5]);
+  const data = new URL(host.location.href).searchParams;
+  expect(data.get('target')).toBe('button.primary');
+  expect(data.get('parent')).toBe('true');
+  expect(data.get('label')).toBe('Save');
+});
+
+it('previews the active marker parent alongside all selected children, then picks it without a pin', () => {
+  document.body.innerHTML = '<aside><i id="other"></i></aside><article class="card"><img id="image"></article>';
+  const parent = document.querySelector('article')!;
+  let width = 300;
+  parent.getBoundingClientRect = () => new DOMRect(10, 20, width, 100);
+  document.querySelector('#image')!.getBoundingClientRect = () => new DOMRect(22, 32, 90, 60);
+  const emit = vi.fn();
+  const options = { review: true, currentPin: 4, pins: [{ index: 4, path: '#image' }, { index: 1, path: '#other' }] };
+  const install = new Function('window', 'options', 'emit', `(${script})(options, emit)`);
+  install(host, { ...options, parentAction: 'preview' }, emit);
+  const outline = overlay()!.querySelector<HTMLElement>('vis-pick-parent')!;
+  expect(outline.style.width).toBe('300px');
+  expect(overlay()!.querySelector<HTMLElement>('vis-pick-outline')!.style.width).toBe('90px');
+  width = 280;
+  vi.advanceTimersByTime(40);
+  expect(outline.style.width).toBe('280px');
+  expect(emit).not.toHaveBeenCalled();
+  install(host, { ...options, parentAction: 'select' }, emit);
+  expect(emit).toHaveBeenCalledExactlyOnceWith({
+    kind: 'selection', label: 'article', path: 'article:nth-child(2)', target: 'article.card', parent: true,
+    rect: { x: 10, y: 20, width: 280, height: 100 },
+  });
+  expect(overlay()).toBeNull();
+});
+
+it('ends parent selection at the body and never traverses an area', () => {
+  document.body.innerHTML = '<button id="submit">Save</button>';
+  const install = new Function('window', 'path', `(${script})({ review: true, currentPin: 1, parentAction: 'select', pins: [{ index: 1, path }] })`);
+  install(host, '#submit');
+  expect(sent().path).toBe('body');
+  expect(new URL(host.location.href).searchParams.get('parent')).toBe('false');
+  for (const path of ['body', 'viewport(test)', '#missing']) {
+    host.location.href = START;
+    install(host, path);
+    expect(host.location.href).toBe(START);
+  }
 });

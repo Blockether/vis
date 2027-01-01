@@ -282,7 +282,7 @@ async function checkAnnotations(page, panel, base, touch) {
   await page.route(url, route => route.fulfill({
     contentType: 'text/html',
     body: `<!doctype html><script data-vis-parent="${new URL(base).origin}">${source}</script>
-      <h2>News</h2><p><button id="save" onclick="this.remove()">Subscribe</button></p>
+      <h2>News</h2><p class="controls"><button id="save" onclick="this.remove()">Subscribe</button></p>
       <input placeholder="Email" value="private">`,
   }));
   const address = panel.getByRole('textbox', { name: 'Address' });
@@ -307,48 +307,41 @@ async function checkAnnotations(page, panel, base, touch) {
     await click('Page tools');
     await page.getByRole('menuitem', { name: 'Annotate', exact: true }).click();
   }
-  const bar = panel.getByRole('group', { name: 'Annotations' });
-  await bar.waitFor();
-  const label = bar.getByText('Annotating', { exact: true });
-  assert.ok(await label.evaluate(node =>
-    node.getBoundingClientRect().left - node.parentElement.getBoundingClientRect().left <= 8
-  ), 'Align the label next to the drag handle');
-  const barHeight = await bar.evaluate(node => node.offsetHeight);
-  assert.ok(barHeight <= (touch ? 32 : 28));
   await pick('#save');
   const height = () => comment.evaluate(node => node.parentElement.offsetHeight);
   assert.equal(await height(), 28);
   await comment.fill('Wrapped comment '.repeat(12));
   assert.equal(await height(), 28);
   await comment.fill('Update button');
-  assert.ok(await bar.isVisible());
-  assert.equal(await bar.evaluate(node => node.offsetHeight), barHeight);
-  const accept = bar.getByRole('button', { name: 'Accept' });
-  assert.ok(await accept.isEnabled());
-  assert.equal(await accept.evaluate(node => node.nextElementSibling.dataset.slot), 'separator');
+  await click('Select parent element');
+  await panel.getByText('p.controls', { exact: true }).waitFor();
+  assert.equal(await comment.inputValue(), 'Update button');
+  await click('Add comment');
+  assert.equal(await panel.getByRole('button', { name: 'Accept' }).count(), 0);
   await pick('h2');
   await frame.locator('vis-pick-pin').nth(1).waitFor();
   assert.equal(await comment.inputValue(), '');
   if (!touch) assert.ok(await comment.evaluate(node => node === document.activeElement));
   await comment.fill('Update title');
-  await click('Save comment');
+  await click('Add comment');
   await pick('input');
   await comment.fill('Change hint');
-  await click('Save comment');
+  await click('Add comment');
   await frame.locator('vis-pick-pin').nth(2).waitFor();
   assert.deepEqual(await frame.locator('vis-pick-pin').allTextContents(), ['1', '2', '3']);
   await pick('vis-pick-pin:first-of-type');
   assert.equal(await comment.inputValue(), 'Update button');
-  await click('Cancel comment');
-  await click('Review 3 annotations');
-  await panel.getByText('2. News · Update title').waitFor();
-  await click('Accept');
-  await page.locator('[role="textbox"][contenteditable="true"]:focus').waitFor();
-  if (touch) {
-    await panel.waitFor({ state: 'hidden' });
-    await page.getByRole('button', { name: 'Right sidebar', exact: true }).click();
-  }
+  await comment.fill('Updated');
+  await click('Save comment');
+  await comment.waitFor({ state: 'detached' });
+  if (touch) await page.getByRole('button', { name: 'Close right sidebar' }).click();
+  await page.getByTitle('Browser · 1 Updated', { exact: true }).waitFor();
+  assert.equal(await page.getByTitle('Browser · 1 Update button', { exact: true }).count(), 0);
+  await page.getByRole('button', { name: 'Remove Browser · 2 Update title' }).click();
+  if (touch) await page.getByRole('button', { name: 'Right sidebar', exact: true }).click();
   await panel.waitFor();
-  await frame.locator('vis-pick').waitFor({ state: 'detached' });
+  if (!await frame.locator('vis-pick').isVisible()) await click('Annotate');
+  await frame.locator('vis-pick-pin').nth(1).waitFor();
+  assert.deepEqual(await frame.locator('vis-pick-pin').allTextContents(), ['1', '3']);
   assert.equal(await frame.locator('#save').evaluate(node => node.style.width), '');
 }

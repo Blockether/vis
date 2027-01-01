@@ -111,7 +111,19 @@ struct PickerTheme {
 }
 
 #[derive(serde::Deserialize, serde::Serialize)]
+#[serde(rename_all = "lowercase")]
+enum ParentAction {
+    Preview,
+    Select,
+}
+
+#[derive(serde::Deserialize, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
 pub struct Picker {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    current_pin: Option<std::num::NonZeroU16>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    parent_action: Option<ParentAction>,
     #[serde(default)]
     review: bool,
     #[serde(default)]
@@ -146,6 +158,10 @@ pub enum Page {
     },
     Selection {
         label: String,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        target: Option<String>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        parent: Option<bool>,
         path: String,
         url: String,
         #[serde(skip_serializing_if = "Option::is_none")]
@@ -458,6 +474,10 @@ fn browser_reply(url: &Url) -> Option<Page> {
 #[derive(serde::Deserialize)]
 #[serde(deny_unknown_fields)]
 struct SelectionQuery {
+    #[serde(default)]
+    target: String,
+    #[serde(default)]
+    parent: String,
     label: String,
     path: String,
     #[serde(default)]
@@ -491,6 +511,11 @@ fn selection(url: &Url, page: &Url) -> Option<Page> {
                     .collect::<String>()
             };
             let label = text(query.label, 80);
+            let target = text(query.target, 80);
+            let parent = (!query.parent.is_empty())
+                .then(|| query.parent.parse())
+                .transpose()
+                .ok()?;
             let path = text(query.path, 320);
             let rect = (!query.rect.is_empty())
                 .then(|| serde_json::from_str(&query.rect))
@@ -506,6 +531,8 @@ fn selection(url: &Url, page: &Url) -> Option<Page> {
             Some(Page::Selection {
                 url: page.to_string(),
                 label,
+                target: (!target.trim().is_empty()).then_some(target),
+                parent,
                 path,
                 rect,
                 pin,
@@ -1242,14 +1269,39 @@ mod tests {
 
     #[test]
     fn annotation_script_passes_only_typed_display_data() {
-        let options = r##"{"kind":"annotate","active":true,"review":true,"multiple":true,"pins":[{"index":1,"path":"button#save"}]}"##;
+        let options = r##"{"kind":"annotate","active":true,"review":true,"multiple":true,"currentPin":1,"parentAction":"preview","pins":[{"index":1,"path":"button#save"}]}"##;
         let Action::Annotate { picker, .. } = serde_json::from_str(options).unwrap() else {
             panic!("missing picker")
         };
         assert!(picker.multiple);
-        assert!(picker.script().unwrap().contains(r#""path":"button#save""#));
+        let script = picker.script().unwrap();
+        assert!(script.contains(r#""path":"button#save""#));
+        assert!(script.contains(r#""currentPin":1"#));
+        assert!(script.contains(r#""parentAction":"preview""#));
+        assert!(serde_json::from_str::<Action>(&options.replace("preview", "select")).is_ok());
+        assert!(serde_json::from_str::<Action>(&options.replace("preview", "execute")).is_err());
+        assert!(
+            serde_json::from_str::<Action>(
+                &options.replace(r#""currentPin":1"#, r#""currentPin":0"#)
+            )
+            .is_err()
+        );
         assert!(serde_json::from_str::<Action>(&options.replace("path", "changes")).is_err());
         assert!(serde_json::from_str::<Action>(r#"{"kind":"annotate","active":false}"#).is_ok());
+    }
+
+    #[test]
+    fn selection_describes_the_target_and_parent_availability() {
+        let page = address("https://site.test/").unwrap();
+        for parent in [true, false] {
+            let url = Url::parse(&format!(
+                "vis-pick://selection/?label=Save&path=button&target=button.primary%0A&parent={parent}"
+            ))
+            .unwrap();
+            let data = serde_json::to_string(&selection(&url, &page).unwrap()).unwrap();
+            assert!(data.contains(r#""target":"button.primary""#));
+            assert!(data.contains(&format!(r#""parent":{parent}"#)));
+        }
     }
 
     #[test]
@@ -1264,6 +1316,8 @@ mod tests {
         assert!(!data.contains("styles"));
         assert!(data.contains(r#""width":46"#));
         for invalid in [
+            "parent=1",
+            "parent=true&parent=false",
             "pin=0",
             "pin=-1",
             "pin=2&pin=3",

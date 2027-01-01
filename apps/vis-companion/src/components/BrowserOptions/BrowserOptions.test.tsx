@@ -54,10 +54,14 @@ it.each(['Browser options', 'Page tools'])('gives each %s command a leading row 
   }
 });
 
-it('keeps the annotation bar visible throughout annotation mode', () => {
+it('toggles annotation mode directly without a separate acceptance bar', () => {
   open('annotation-bar');
-  fireEvent.click(screen.getByRole('button', { name: 'Annotate' }));
-  expect(screen.getByRole('button', { name: 'Stop annotating' })).toBeVisible();
+  const toggle = screen.getByRole('button', { name: 'Annotate' });
+  fireEvent.click(toggle);
+  expect(toggle).toHaveAttribute('aria-pressed', 'true');
+  expect(screen.queryByRole('button', { name: 'Accept' })).toBeNull();
+  fireEvent.click(toggle);
+  expect(toggle).toHaveAttribute('aria-pressed', 'false');
   expect(within(options()).queryByRole('menuitem', { name: /annotation bar/i })).toBeNull();
 });
 

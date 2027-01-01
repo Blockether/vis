@@ -35,14 +35,4 @@ it.each([['touch', false], ['mouse', true]])('adds a preview to the prompt with 
   if (isMouse) expect(focus).toHaveBeenCalledWith({ preventScroll: true });
   else expect(focus).not.toHaveBeenCalled();
   expect(setPanelChoice).not.toHaveBeenCalled();
-  field.value = 'Draft with annotation';
-  field.setSelectionRange(0, 0);
-  await act(async () => {
-    result.current.promptDesign('Check the image', 'Image', 'Browser');
-    await new Promise((done) => requestAnimationFrame(done));
-  });
-  if (isMouse) expect(setPanelChoice).not.toHaveBeenCalled();
-  else expect(setPanelChoice).toHaveBeenCalledWith(false);
-  expect(field).toHaveFocus();
-  expect(field.selectionStart).toBe(field.value.length);
 });

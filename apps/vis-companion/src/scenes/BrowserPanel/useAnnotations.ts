@@ -1,7 +1,7 @@
 import { useEffect, useEffectEvent, useMemo, useRef, useState, type RefObject } from 'react';
 import type { BrowserComment } from '@/components/BrowserComments/BrowserComments';
 import type { PageHandle } from '@/components/DesktopPage/DesktopPage';
-import { pickerTheme, readSelection, type PagePin, type Selection } from '@/lib/browser-annotations';
+import { pickerTheme, readSelection, type PagePin, type ParentAction, type Selection } from '@/lib/browser-annotations';
 import { record } from '@/lib/unchecked';
 
 type Options = {
@@ -12,26 +12,29 @@ type Options = {
   frame: RefObject<HTMLIFrameElement | null>;
   notes: BrowserComment[];
   edit: BrowserComment | null;
-  hidden: boolean;
+  parentAction?: ParentAction;
   select: (area: Selection) => void;
   cancel: () => void;
 };
 
-export function useAnnotations({ enabled, native, frame, url, proxy, notes, edit, hidden, select, cancel }: Options) {
+export function useAnnotations({ enabled, native, frame, url, proxy, notes, edit, parentAction, select, cancel }: Options) {
   const [connected, setConnected] = useState(false);
   const channel = useRef<MessagePort | null>(null);
   const review = !!edit;
-  const { id, url: page, path, rect } = edit ?? {};
+  const { id, url: page, path, rect, number } = edit ?? {};
   const pins = useMemo(() => {
-    const saved: PagePin[] = hidden ? [] : notes.flatMap((note, i) =>
-      note.url === url && note.id !== id ? [{ index: i + 1, path: note.path, rect: note.rect }] : []);
+    const saved: PagePin[] = notes.flatMap((note, i) =>
+      note.url === url && note.id !== id ? [{ index: note.number ?? i + 1, path: note.path, rect: note.rect }] : []);
     if (page === url && path) {
       const index = notes.findIndex(note => note.id === id);
-      saved.push({ index: (index < 0 ? notes.length : index) + 1, path, rect });
+      saved.push({ index: number ?? (index < 0 ? notes.length : index) + 1, path, rect });
     }
     return saved;
-  }, [notes, url, id, page, path, rect, hidden]);
-  const options = useMemo(() => ({ active: true, review, multiple: review, pins }), [review, pins]);
+  }, [notes, url, id, page, path, rect, number]);
+  const options = useMemo(() => ({
+    active: true, review, multiple: review, pins,
+    ...(parentAction && review && { currentPin: pins.at(-1)?.index, parentAction }),
+  }), [review, pins, parentAction]);
   const receive = useEffectEvent((data: unknown) => {
     if (!enabled) return;
     const kind = record<{ kind: string }>(data)?.kind;

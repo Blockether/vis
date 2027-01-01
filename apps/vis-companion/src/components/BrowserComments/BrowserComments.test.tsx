@@ -1,9 +1,8 @@
 // @vitest-environment jsdom
 import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
-import { VisualizationPrompt } from '@/lib/visualization-prompt';
-import { saveNote } from './feedback';
-import { BrowserComments } from './BrowserComments';
+import { describe, saveNote } from './feedback';
+import { BrowserComments, type BrowserComment } from './BrowserComments';
 
 afterEach(cleanup);
 
@@ -12,53 +11,49 @@ const selected = {
 };
 const button = (name: string) => screen.getByRole('button', { name });
 
-function setup(edit: typeof selected | null = null, expanded = false) {
-  const prepare = vi.fn();
-  const close = vi.fn();
+function setup(edit: BrowserComment | null = null, floating = false) {
   const change = vi.fn();
   const select = vi.fn();
-  const review = vi.fn();
-  const toggle = vi.fn();
+  const parent = vi.fn();
   const notes = [selected, { ...selected, id: 'next', label: 'Logo', path: 'img', comment: 'Move this up' }];
-  render(<VisualizationPrompt.Provider value={prepare}>
-    <BrowserComments notes={notes} edit={edit} onEdit={select} onChange={change} onClose={close}
-      expanded={expanded} onReview={review} onToggleMarkers={toggle} />
-  </VisualizationPrompt.Provider>);
-  return { prepare, close, change, select, review, toggle };
+  const view = render(<BrowserComments notes={notes} edit={edit} onEdit={select} onChange={change}
+    floating={floating} onParent={parent} />);
+  return { view, change, select, parent, notes };
 }
 
-it('keeps only the annotation controls and the count between selections', () => {
-  const { review, toggle } = setup();
-  expect(screen.queryByRole('textbox')).toBeNull();
-  expect(screen.queryByText(/Shorten this/)).toBeNull();
-  fireEvent.click(button('Review 2 annotations'));
-  expect(review).toHaveBeenCalledOnce();
-  fireEvent.click(button('Hide markers'));
-  expect(toggle).toHaveBeenCalledOnce();
-  expect(screen.queryByRole('button', { name: 'Clear all' })).toBeNull();
+it('leaves the page clear between selections even when notes exist', () => {
+  expect(setup(null, true).view.container).toBeEmptyDOMElement();
 });
 
-it('keeps bulk deletion in the expanded list', () => {
-  const { change } = setup(null, true);
-  fireEvent.click(button('Clear all'));
-  expect(change).toHaveBeenCalledWith([]);
+it('previews the parent on hover, restores the child on leave, and selects once on click', () => {
+  const { parent } = setup({ ...selected, parent: true, target: 'button.primary' }, true);
+  expect(screen.getByText('button.primary')).toHaveAttribute('title', selected.path);
+  expect(button('Move annotation editor')).toBeVisible();
+  expect(screen.queryByRole('button', { name: 'Accept' })).toBeNull();
+  const arrow = button('Select parent element');
+  fireEvent.pointerEnter(arrow, { pointerType: 'mouse' });
+  fireEvent.pointerLeave(arrow, { pointerType: 'mouse' });
+  fireEvent.pointerEnter(arrow, { pointerType: 'mouse' });
+  fireEvent.click(arrow);
+  fireEvent.pointerLeave(arrow, { pointerType: 'mouse' });
+  expect(parent.mock.calls).toEqual([['preview'], [undefined], ['preview'], ['select']]);
 });
 
-it('adds an independent chat chip per target without URL secrets or CSS', () => {
-  const { prepare, close, change } = setup();
-  fireEvent.click(button('Accept'));
-  expect(prepare.mock.calls).toEqual([
-    ['Browser feedback\n- "https://example.org/form" "Save" "form > button#save"\n  Comment: "Shorten this"', 'Save', 'Browser'],
-    ['Browser feedback\n- "https://example.org/form" "Logo" "img"\n  Comment: "Move this up"', 'Logo', 'Browser'],
-  ]);
-  expect(change).toHaveBeenCalledWith([]);
-  expect(close).toHaveBeenCalledOnce();
+it('adds a new comment directly and keeps earlier notes', () => {
+  const fresh = { ...selected, id: 'new', comment: '  Adjust  ' };
+  const { change, select, notes } = setup(fresh);
+  expect(screen.queryByRole('button', { name: 'Delete comment' })).toBeNull();
+  expect(button('Add comment').querySelector('.lucide-plus')).not.toBeNull();
+  fireEvent.click(button('Add comment'));
+  expect(change).toHaveBeenCalledExactlyOnceWith([...notes, { ...fresh, comment: 'Adjust' }]);
+  expect(select).toHaveBeenCalledExactlyOnceWith(null);
+  expect(describe(selected)).toBe('Browser feedback\n- "https://example.org/form" "Save" "form > button#save"\n  Comment: "Shorten this"');
 });
 
 it('discards unsaved edits on Escape and returns to the page', () => {
   const { change, select } = setup(selected);
-  expect(screen.getByText('<button>')).toHaveAttribute('title', selected.path);
-  expect(screen.queryByRole('button', { name: 'Edit styles' })).toBeNull();
+  expect(screen.getByText('button')).toHaveAttribute('title', selected.path);
+  expect(screen.queryByRole('button', { name: 'Select parent element' })).toBeNull();
   fireEvent.keyDown(screen.getByLabelText('Comment'), { key: 'Escape' });
   expect(change).not.toHaveBeenCalled();
   expect(select).toHaveBeenCalledWith(null);
@@ -78,14 +73,14 @@ it.each([['new', '3'], ['next', '2']])('shows just the marker number for area %s
   expect(screen.getByRole('textbox').closest('form')).toHaveTextContent(number);
 });
 
-it('keeps the annotation bar while editing and adds the current text when accepted', () => {
-  const { prepare, change } = setup({ ...selected, comment: 'Updated' });
-  expect(button('Stop annotating')).toBeVisible();
-  const add = button('Accept');
-  expect(add).toHaveAttribute('title', 'Accept');
-  expect(add.querySelector('svg')).not.toBeNull();
-  expect(add.textContent).toBe('');
-  fireEvent.click(add);
-  expect(change).toHaveBeenCalledExactlyOnceWith([]);
-  expect(prepare.mock.calls[0][0]).toContain('Updated');
+it('removes just the current annotation', () => {
+  const { change, select, notes } = setup(selected);
+  fireEvent.click(button('Delete comment'));
+  expect(change).toHaveBeenCalledExactlyOnceWith([notes[1]]);
+  expect(select).toHaveBeenCalledExactlyOnceWith(null);
+});
+
+it('keeps the assigned area number after earlier comments are removed', () => {
+  setup({ ...selected, number: 7, path: 'viewport(x=10, y=12, width=203, height=94)' });
+  expect(screen.getByRole('textbox').closest('form')).toHaveTextContent('7');
 });

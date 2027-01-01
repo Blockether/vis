@@ -8,6 +8,7 @@ import { AppRevealContext, SessionAppViewsContext, SessionAppsReadContext } from
 import { BackgroundTasks } from '@/scenes/BackgroundTasks/BackgroundTasks';
 import { ProviderSettingsContext } from '@/scenes/ChatContent/chat-content';
 import { FileFinder } from '@/scenes/FileFinder/FileFinder';
+import { BrowserDraft, useBrowserDraft } from '@/lib/browser-review';
 import { useVisitState } from '@/lib/review-memory';
 import { nextActiveFile, withOpenFile, type OpenFile } from '@/lib/open-files';
 import { FilePanel } from '@/scenes/FilePanel/FilePanel';
@@ -295,6 +296,10 @@ export function SessionLayout({ model }: { model: SessionViewModel }) {
   const { sessionRoots, openPath, codeComments, promptDesign } = model.sessionFiles;
   const { isSubagent } = model.headerModel;
 
+  const browserDraft = useBrowserDraft({
+    prompt: model.draft.prompt, setPrompt: model.draft.setPrompt,
+    pastes: model.draftAttachments.pastes, setPastes: model.draftAttachments.setPastes,
+  });
   const screen = (
     <AttachImageContext.Provider value={attachCapturedImage}>
       <SessionAppViewsContext.Provider value={sessionAppViews}>
@@ -308,7 +313,7 @@ export function SessionLayout({ model }: { model: SessionViewModel }) {
                 composer={<TeamView.Provider value="mix">
                   <SessionFooter model={model} />
                 </TeamView.Provider>}
-                panel={<SessionPanels model={model} />}
+                panel={<BrowserDraft value={isArchived || isSubagent ? null : browserDraft}><SessionPanels model={model} /></BrowserDraft>}
               />
             </SessionRootsContext.Provider>
           </AppRevealContext.Provider>

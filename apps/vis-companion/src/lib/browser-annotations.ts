@@ -1,13 +1,16 @@
 import { optionalNumber, optionalText, record } from './unchecked';
 
 type Bounds = { x: number; y: number; width: number; height: number };
-export type Selection = { label: string; path: string; rect?: Bounds; pin?: number };
+export type ParentAction = 'preview' | 'select';
+export type Selection = { target?: string; parent?: boolean; label: string; path: string; rect?: Bounds; pin?: number };
 export type PagePin = { index: number; path: string; rect?: Bounds };
 export type Picker = {
   active: boolean;
   review?: boolean;
   multiple?: boolean;
   pins?: PagePin[];
+  parentAction?: ParentAction;
+  currentPin?: number;
   theme?: { accent: string; surface: string; ink: string; font: string };
 };
 
@@ -27,6 +30,9 @@ export function readSelection(input: unknown): Selection | undefined {
   const path = optionalText(data?.path)?.slice(0, 320);
   if (!label || !path) return;
   const result: Selection = { label, path };
+  const target = optionalText(data?.target)?.slice(0, 80);
+  if (target) result.target = target;
+  if (typeof data?.parent === 'boolean') result.parent = data.parent;
   const index = optionalNumber(data?.pin);
   if (index !== undefined && Number.isSafeInteger(index) && index > 0) result.pin = index;
   const box = record<Bounds>(data?.rect);

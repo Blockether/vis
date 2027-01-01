@@ -1,4 +1,4 @@
-import { readSelection } from '@/lib/browser-annotations';
+import { readSelection, type ParentAction } from '@/lib/browser-annotations';
 import { useAnnotations } from './useAnnotations';
 import { captureBrowserPage } from '@/lib/browser-capture';
 import { useBrowserPreferences, type BrowserPreferences } from '@/lib/browser-preferences';
@@ -9,10 +9,11 @@ import { ClearBrowsingData } from '@/components/ClearBrowsingData/ClearBrowsingD
 import { browserError, useProfileAction } from '@/lib/useProfileAction';
 import { BrowserTools } from '@/components/BrowserTools/BrowserTools';
 import { useBrowserPage } from '@/lib/useBrowserPage';
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useContext, useMemo, useEffect, useRef, useState } from 'react';
 import { desktopInvoke, openExternalUrl } from '@/lib/desktop';
 import { record } from '@/lib/unchecked';
-import { randomUuid } from '@/lib/uuid';
+import { chipKey } from '@/lib/chip-reference';
+import { BrowserDraft } from '@/lib/browser-review';
 import { userAgentFor } from '@/lib/browser-viewport';
 import { shellHost } from '@/lib/host';
 import { isPrivateLink, openPrivateLink } from '@/lib/private-links';
@@ -105,13 +106,24 @@ export function BrowserPanel({ slot, active, session, scope, focused = true }: {
   const [loading, setLoading] = useState(!!last);
   const [error, setError] = useState('');
   const [enabled, setPicking] = useState(false);
-  const [reviewRequested, setReviewRequested] = useVisitState(session + ':review-comments', false);
-  const [markersHidden, hideMarkers] = useState(false);
-  const [listOpen, setListOpen] = useState(false);
-  const expanded = listOpen || reviewRequested;
-  const picking = enabled || reviewRequested;
-  const [edit, setEdit] = useState<BrowserComment | null>(null);
-  const [notes, setNotes] = useVisitState<BrowserComment[]>(session + ':comments', []);
+  const browserDraft = useContext(BrowserDraft);
+  const [requestedNote, requestNote] = useVisitState<BrowserComment | null>(session + ':review-comment', null);
+  const [localEdit, setLocalEdit] = useState<BrowserComment | null>(null);
+  const edit = requestedNote ?? localEdit;
+  const picking = enabled || !!requestedNote;
+  const [parentAction, setParentAction] = useState<ParentAction>();
+  const [stored, store] = useVisitState<BrowserComment[]>(session + ':comments', []);
+  const notes = useMemo(() => browserDraft ? stored.filter(browserDraft.contains) : stored, [browserDraft, stored]);
+  function setNotes(next: BrowserComment[]) {
+    browserDraft?.change(notes, next);
+    store(next);
+  }
+  function setEdit(next: BrowserComment | null) {
+    requestNote(null);
+    setPicking(true);
+    setLocalEdit(next);
+    setParentAction(undefined);
+  }
   const [device, setDevice] = useVisitState<Viewport>(session + ':viewport', null);
   const [devices, showDevices] = useVisitState(session + ':devices', false);
   const agent = userAgentFor(!devices || device === 'width' ? null : device);
@@ -148,10 +160,9 @@ export function BrowserPanel({ slot, active, session, scope, focused = true }: {
     function shortcut(event: KeyboardEvent) {
       if (event.key === 'Escape' && picking && !event.defaultPrevented) {
         setPicking(false);
-        setReviewRequested(false);
-        setListOpen(false);
-        setEdit(null);
-        hideMarkers(false);
+        requestNote(null);
+        setLocalEdit(null);
+        setParentAction(undefined);
         return;
       }
       if (!(event.metaKey || event.ctrlKey) || event.key.toLowerCase() !== 'l') return;
@@ -161,40 +172,40 @@ export function BrowserPanel({ slot, active, session, scope, focused = true }: {
     }
     window.addEventListener('keydown', shortcut);
     return () => window.removeEventListener('keydown', shortcut);
-  }, [active, focused, clearing, picking, setReviewRequested]);
-
-  function expandNotes(open: boolean) {
-    setReviewRequested(false);
-    setListOpen(open);
-  }
+  }, [active, focused, clearing, picking, requestNote]);
 
   function annotate(enabled: boolean) {
     setPicking(enabled);
     setShowHistory(false);
-    expandNotes(false);
-    setEdit(null);
-    if (!enabled) hideMarkers(false);
+    requestNote(null);
+    setLocalEdit(null);
+    setParentAction(undefined);
   }
 
-  function selected({ label, path, rect, pin, url: page = url }: Selection & { url?: string }) {
+  function selected({ pin, url: page = url, ...selection }: Selection & { url?: string }) {
+    const { path, rect } = selection;
     if (!active || !focused || !picking || privatePage) return;
     // The native page may have changed its route through pushState since its last load.
     if (page !== url) {
       if (!invoke || !URL.canParse(page) || new URL(page).origin !== new URL(url).origin) return;
       setHistory(previous => visit(previous, page));
     }
-    const next = edit ? saveNote(notes, edit) : notes;
-    const saved = pin === undefined
-      ? next.find(note => note.url === page && note.path === path)
-      : next[pin - 1];
-    if (pin !== undefined && (!saved || saved.url !== page || markersHidden)) {
-      if (edit?.path === path) setEdit({ ...edit, rect });
+    if (edit && parentAction === 'select') {
+      setEdit({ ...edit, ...selection, parent: selection.parent, target: selection.target });
       return;
     }
+    if (edit && edit.path === path && edit.url === page) {
+      setEdit({ ...edit, rect });
+      return;
+    }
+    const next = edit ? saveNote(notes, edit) : notes;
+    const saved = next.find(note => note.url === page &&
+      (pin === undefined ? note.path === path : note.number === pin));
+    if (pin !== undefined && !saved) return;
     if (next !== notes) setNotes(next);
-    setPicking(true);
-    expandNotes(false);
-    setEdit(saved ? { ...saved, rect: rect ?? saved.rect } : { id: randomUuid(), label, path, rect, url: page, comment: '' });
+    const number = next.reduce((max, note) => Math.max(max, note.number ?? 0), 0) + 1;
+    setEdit(saved ? { ...saved, rect: rect ?? saved.rect } :
+      { ...selection, number, id: chipKey(), url: page, comment: '' });
   }
 
   const { control, frame, searchFrame, inspect, disconnect, javascript, allowJavascript, reply } = useBrowserPage(slot, native, {
@@ -205,7 +216,7 @@ export function BrowserPanel({ slot, active, session, scope, focused = true }: {
 
   const annotating = active && focused && ready && !sheet && !privatePage && picking;
   const { pins, connected } = useAnnotations({
-    enabled: annotating, native, frame, url, proxy, notes, edit, hidden: markersHidden,
+    enabled: annotating, native, frame, url, proxy, notes, edit, parentAction,
     select: selected, cancel: () => annotate(false),
   });
 
@@ -267,7 +278,7 @@ export function BrowserPanel({ slot, active, session, scope, focused = true }: {
     }
     if (page.kind === 'cancel') return annotate(false);
     disconnect();
-    if (picking || edit) annotate(false);
+    if ((picking || edit) && requestedNote?.url !== page.url) annotate(false);
     setLoading(page.loading);
     if (!page.loading) {
       setError('');
@@ -418,14 +429,9 @@ export function BrowserPanel({ slot, active, session, scope, focused = true }: {
 
   if (!active && !url) return null;
   const floating = !invoke && !!url && !privateLink;
-  const annotationUI = (scale?: number) => picking && (
-    <BrowserComments scale={scale} notes={notes} edit={edit} onEdit={note => {
-      setPicking(true);
-      expandNotes(false);
-      setEdit(note);
-    }} floating={floating} expanded={expanded} markersHidden={markersHidden} onToggleMarkers={() => hideMarkers(!markersHidden)}
-      onReview={() => { setPicking(true); expandNotes(!expanded); }}
-      onChange={setNotes} onClose={() => annotate(false)} />
+  const annotationUI = (scale?: number) => picking && edit && (
+    <BrowserComments scale={scale} notes={notes} edit={edit} onEdit={setEdit}
+      floating={floating} onChange={setNotes} onParent={setParentAction} />
   );
   return (
     <section data-browser-panel aria-label="Browser" hidden={!active} className="@container flex min-h-0 flex-1 flex-col hidden:hidden">
@@ -472,9 +478,6 @@ export function BrowserPanel({ slot, active, session, scope, focused = true }: {
         <Button size="icon" variant="ghost" aria-label="Annotate" title="Annotate an element or area"
           aria-pressed={picking} className="@max-sm:hidden aria-pressed:text-accent-ink" disabled={!url || privatePage} onClick={() => menu('annotate')}>
           <SelectIcon />
-          {notes.length > 0 && !picking && (
-            <span className="absolute -end-(--layout-sm) -top-(--layout-xs) bg-panel-2 type-control-caption text-accent-ink">{notes.length}</span>
-          )}
         </Button>
         <Button size="icon" variant="ghost" aria-label="Toggle device toolbar" title="Toggle device toolbar"
           aria-pressed={devices} className="@max-sm:hidden aria-pressed:text-accent-ink" onClick={() => {
@@ -545,7 +548,8 @@ export function BrowserPanel({ slot, active, session, scope, focused = true }: {
               style={frameStyle(fit, zoom)}
               onLoad={event => {
                 disconnect();
-                if (picking || edit) annotate(false);
+                // Opening a draft chip on mobile remounts the page before editing.
+                if ((picking || edit) && requestedNote?.url !== url) annotate(false);
                 setLoading(false);
                 if (proxy) {
                   // Firefox does not always expose the parent origin to the document.

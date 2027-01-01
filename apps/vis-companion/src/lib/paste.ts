@@ -39,8 +39,7 @@ export function designLabel(token: string): string | undefined {
   return /^\[Pasted:[a-z]{12}: ((?:Design|Browser) · [^\]\n]+)\]$/.exec(token)?.[1];
 }
 
-export function designAnnotation(content: string, label: string, source: AnnotationSource = 'Design'): ComposerPaste {
-  const id = chipKey();
+export function designAnnotation(content: string, label: string, source: AnnotationSource = 'Design', id = chipKey()): ComposerPaste {
   const title = label.replace(/[\][\r\n\u2028\u2029]/g, ' ').trim().slice(0, 80);
   return { id, content, token: `[Pasted:${id}: ${source} · ${title || 'Preview'}]` };
 }

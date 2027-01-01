@@ -3,7 +3,8 @@ import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-libra
 import { useState } from 'react';
 import { afterEach, expect, it, vi } from 'vitest';
 import { setPrivateLinkRoute } from '@/lib/private-links';
-import { VisualizationPrompt } from '@/lib/visualization-prompt';
+import { BrowserDraft, useBrowserDraft } from '@/lib/browser-review';
+import type { ComposerPaste } from '@/lib/paste';
 import type { PageEvent } from '@/components/DesktopPage/DesktopPage';
 import { SessionSidebar } from '@/scenes/SessionSidebar/SessionSidebar';
 
@@ -80,8 +81,16 @@ it('uses the active gateway route in the desktop view and hides it on tab change
   vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockReturnValue(new DOMRect(100, 50, 400, 300));
   const route = { host: 'gateway.test', port: 7891, token: 'test-token', allowed_domains: ['site.test'], denied_domains: [], ports: [443] };
   await setPrivateLinkRoute(route, invoke);
-  const prepare = vi.fn();
-  const panel = render(<VisualizationPrompt value={prepare}><Sidebar sid="native" /></VisualizationPrompt>);
+  function Draft() {
+    const [prompt, setPrompt] = useState('Draft');
+    const [pastes, setPastes] = useState(new Map<string, ComposerPaste>());
+    const draft = useBrowserDraft({ prompt, setPrompt, pastes, setPastes });
+    return <BrowserDraft value={draft}><Sidebar sid="native" />
+      <output>{prompt}</output>
+      <pre>{[...pastes.values()].map(item => item.content).join('\n')}</pre>
+    </BrowserDraft>;
+  }
+  const panel = render(<Draft />);
   enter('site.test');
   await waitFor(() => expect(invoke).toHaveBeenCalledWith('browser_panel_open', expect.objectContaining({
     url: 'https://site.test/', route: { proxyHost: 'gateway.test', proxyPort: 7891, token: 'test-token',
@@ -108,8 +117,9 @@ it('uses the active gateway route in the desktop view and hides it on tab change
   expect(screen.getByRole('textbox', { name: 'Comment' })).toHaveValue('');
   expect(screen.queryByRole('button', { name: 'Edit styles' })).toBeNull();
   fireEvent.change(screen.getByRole('textbox', { name: 'Comment' }), { target: { value: 'Resize logo' } });
-  click('Save comment');
-  expect(prepare).not.toHaveBeenCalled();
+  click('Add comment');
+  expect(document.querySelector('output')!).toHaveTextContent('Browser · 2 Resize logo');
+  expect(screen.queryByRole('button', { name: 'Accept' })).toBeNull();
   await waitFor(() => expect(invoke).toHaveBeenCalledWith('browser_panel_update', {
     panel: expect.any(Array), action: expect.objectContaining({
       kind: 'annotate', active: true, pins: [{ index: 1, path: 'button#save' }, { index: 2, path: 'img#icon' }],
@@ -117,31 +127,31 @@ it('uses the active gateway route in the desktop view and hides it on tab change
   }));
   act(() => notify({ ...pick, path: 'button#send', label: 'Send' }));
   fireEvent.change(screen.getByRole('textbox', { name: 'Comment' }), { target: { value: 'Move this' } });
-  click('Save comment');
+  click('Add comment');
   act(() => notify({ ...pick, pin: 1 }));
   expect(screen.getByRole('textbox', { name: 'Comment' })).toHaveValue('Change the label');
   fireEvent.change(screen.getByRole('textbox', { name: 'Comment' }), { target: { value: 'Rename it' } });
   click('Save comment');
-  click('Stop annotating');
+  const draft = document.querySelector('output')!;
+  expect(draft).toHaveTextContent('Draft');
+  expect(draft).toHaveTextContent('Browser · 1 Rename it');
+  expect(draft).toHaveTextContent('Browser · 3 Move this');
+  expect(draft).not.toHaveTextContent('Change the label');
+  expect(document.querySelector('pre')).toHaveTextContent('https://site.test/updated');
+  expect(document.querySelector('pre')).not.toHaveTextContent('draft=private');
+  act(() => notify({ ...pick, pin: 2 }));
+  click('Delete comment');
+  expect(draft).not.toHaveTextContent('Resize logo');
+  act(() => notify({ ...pick, label: 'Photo', path: 'img', target: 'img.image', parent: true }));
+  fireEvent.change(screen.getByRole('textbox', { name: 'Comment' }), { target: { value: 'Adjust group' } });
+  click('Select parent element');
+  act(() => notify({ ...pick, label: 'Group', path: 'div', target: 'div.group', parent: true }));
+  expect(screen.getByRole('textbox', { name: 'Comment' })).toHaveValue('Adjust group');
+  expect(draft).not.toHaveTextContent('Adjust group');
+  click('Add comment');
+  expect(draft).toHaveTextContent('Browser · 4 Adjust group');
+  expect(document.querySelector('pre')).toHaveTextContent('"div"');
   click('Annotate');
-  expect(screen.getByRole('button', { name: 'Review 3 annotations' })).toBeVisible();
-  click('Accept');
-  expect(screen.getByRole('button', { name: 'Annotate' })).not.toHaveTextContent('3');
-  click('Annotate');
-  expect(screen.getByRole('button', { name: 'Review 0 annotations' })).toBeDisabled();
-  expect(screen.queryByRole('button', { name: 'Accept' })).toBeNull();
-  expect(screen.queryByRole('button', { name: 'Hide markers' })).toBeNull();
-  click('Stop annotating');
-  expect(prepare).toHaveBeenCalledWith(expect.stringContaining('button#save'), expect.stringContaining('Save'), 'Browser');
-  expect(prepare).toHaveBeenCalledTimes(3);
-  expect(prepare.mock.calls[0][0]).not.toContain('img#icon');
-  expect(prepare.mock.calls[1][0]).toContain('img#icon');
-  expect(prepare.mock.calls[1][0]).toContain('Resize logo');
-  expect(prepare.mock.calls[0][0]).toContain('Rename it');
-  expect(prepare.mock.calls[2][0]).toContain('Move this');
-  expect(prepare.mock.calls[0][0]).not.toContain('Change the label');
-  expect(prepare.mock.calls[0][0]).toContain('https://site.test/updated');
-  expect(prepare.mock.calls[0][0]).not.toContain('draft=private');
   await act(async () => setPrivateLinkRoute({ ...route }, invoke));
   expect(invoke.mock.calls.filter(([name]) => name === 'browser_panel_open')).toHaveLength(1);
   await act(async () => setPrivateLinkRoute({ ...route, port: 7892 }, invoke));

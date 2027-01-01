@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { fireEvent, renderHook, screen } from '@testing-library/react';
 import { expect, it } from 'vitest';
+import { describe } from '@/components/BrowserComments/feedback';
 import { browserScope } from '@/lib/browser-profile';
 import { draftMessageKey, writeDraftMessage } from '@/lib/draft-messages';
 import { designAnnotation } from '@/lib/paste';
@@ -23,15 +24,24 @@ it('opens the Browser tab with saved comments without following links from the c
   const tabs = [{ id: 'one', kind: 'browser' }, { id: 'two', kind: 'browser' }];
   localStorage.setItem(storage, JSON.stringify({ tree: { id: 'main', active: 'one', tabs }, focus: 'main', available: 'browser' }));
   const key = JSON.stringify(['browser', scope, sid, 'two']);
-  renderHook(() => useVisitState(key + ':comments', [
-    { id: 'save', label: 'Save', url: 'https://example.test/', path: 'button', comment: 'Change this' },
-  ]));
-  const chip = withChip(sid);
-  fireEvent.click(await screen.findByTitle('Browser · Save'));
-  expect(await screen.findByText('1. Save · Change this')).toBeVisible();
-  expect(screen.queryByTitle('Browser page')).toBeNull();
-  expect(screen.queryByRole('dialog', { name: 'Browser · Save' })).toBeNull();
+  const note = { id: 'aaaaaaaaaaaa', number: 1, label: 'Save', url: 'https://example.test/', path: 'button', comment: 'Change this' };
+  renderHook(() => useVisitState(key, note.url));
+  renderHook(() => useVisitState(key + ':comments', [note]));
+  const chip = designAnnotation(describe(note), '1 Change this', 'Browser', note.id);
+  writeDraftMessage(draftMessageKey(base, sid), { text: chip.token, pastes: [chip] });
+  renderSessionScreen({ session: sessionFixture({ id: sid }) });
+  fireEvent.click(await screen.findByTitle('Browser · 1 Change this'));
+  expect(await screen.findByLabelText('Comment')).toHaveValue('Change this');
+  const page = await screen.findByTitle('Browser page');
+  expect(page).toHaveAttribute('src', note.url);
+  fireEvent.load(page);
+  expect(screen.getByLabelText('Comment')).toHaveValue('Change this');
+  expect(screen.queryByRole('button', { name: 'Accept' })).toBeNull();
   expect(screen.getByLabelText('Message Vis')).toHaveValue(chip.token);
+  fireEvent.change(screen.getByLabelText('Comment'), { target: { value: 'New comment' } });
+  fireEvent.click(screen.getByRole('button', { name: 'Save comment' }));
+  expect(await screen.findByTitle('Browser · 1 New comment')).toBeVisible();
+  expect(screen.queryByTitle('Browser · 1 Change this')).toBeNull();
 });
 
 it('keeps an orphaned Browser chip editable as text', async () => {
@@ -47,15 +57,15 @@ it('matches the saved selectors when tabs share the same label', async () => {
   const storage = JSON.stringify(['workspace', scope, sid]);
   const tabs = [{ id: 'one', kind: 'browser' }, { id: 'two', kind: 'browser' }];
   localStorage.setItem(storage, JSON.stringify({ tree: { id: 'main', active: 'one', tabs }, focus: 'main', available: 'browser' }));
+  const paste = designAnnotation('Browser feedback\n- "https://example.test/" "Save" "button#two"\n  Comment: "two"', 'Save', 'Browser');
   for (const id of ['one', 'two']) {
     const key = JSON.stringify(['browser', scope, sid, id]);
     renderHook(() => useVisitState(key + ':comments', [
-      { id, label: 'Save', url: 'https://example.test/', path: 'button#' + id, comment: id },
+      { id: id === 'two' ? paste.id : id, number: 1, label: 'Save', url: 'https://example.test/', path: 'button#' + id, comment: id },
     ]));
   }
-  const paste = designAnnotation('Browser feedback\n- "https://example.test/" "Save" "button#two"\n  Comment: "two"', 'Save', 'Browser');
   writeDraftMessage(draftMessageKey(base, sid), { text: paste.token, pastes: [paste] });
   renderSessionScreen({ session: sessionFixture({ id: sid }) });
   fireEvent.click(await screen.findByTitle('Browser · Save'));
-  expect(await screen.findByText('1. Save · two')).toBeVisible();
+  expect(await screen.findByLabelText('Comment')).toHaveValue('two');
 });

@@ -1,6 +1,6 @@
 // Native and proxied pages use the same local picker. No comment text crosses this boundary.
 // Labels and paths follow `src/lib/visualization-selection.ts`, without text that a user typed.
-(function installVisPicker({ pins = [], theme = {}, review = false, multiple = false } = {}, emit) {
+(function installVisPicker({ pins = [], theme = {}, review = false, multiple = false, currentPin, parentAction } = {}, emit) {
   window.__visCancelPick?.();
   const FIELD = 'input,textarea,select,[contenteditable]:not([contenteditable="false"])';
   const EVENTS = ['touchstart', 'pointerdown', 'pointermove', 'pointerup', 'pointercancel', 'mousedown', 'mouseup',
@@ -30,7 +30,7 @@
   }
   const mark = layer('mark', 'display:none;border:2px solid');
   mark.style.backgroundColor = `color-mix(in srgb,${accent} 12%,transparent)`;
-  const label = layer('label', 'display:none;max-width:calc(100vw - 8px);padding:3px 6px;font-size:12px;line-height:18px;'
+  const label = layer('label', 'display:none;max-width:min(320px, calc(100vw - 8px));padding:3px 6px;font-size:12px;line-height:18px;'
     + 'white-space:nowrap;overflow:hidden;text-overflow:ellipsis;border:1px solid');
   function position(el, box) {
     el.style.left = box.x + 'px';
@@ -81,6 +81,14 @@
     const anchor = origin && { x: Number(origin[1]), y: Number(origin[2]) };
     return { el, outline, node, pin, area, anchor };
   });
+  function parentOf(node) {
+    return node?.isConnected && node !== document.body && document.body.contains(node) ? node.parentElement : null;
+  }
+  const parent = parentAction && parentOf(markers.find(marker => marker.pin.index === currentPin)?.node);
+  const preview = parent && parentAction === 'preview' && {
+    node: parent, outline: layer('parent', 'border:2px dashed'),
+  };
+  if (preview) preview.outline.style.backgroundColor = `color-mix(in srgb,${accent} 4%,transparent)`;
   function measure(marker) {
     if (marker.area) {
       const { anchor, pin: { rect } } = marker;
@@ -90,6 +98,11 @@
     if (marker.node?.isConnected) return marker.node.getBoundingClientRect();
   }
   function place() {
+    if (preview) {
+      preview.box = measure(preview);
+      preview.outline.style.display = preview.box ? 'block' : 'none';
+      if (preview.box) position(preview.outline, preview.box);
+    }
     const placed = [];
     for (const marker of markers) {
       const { el, outline } = marker;
@@ -118,7 +131,7 @@
       prev?.width !== next?.width || prev?.height !== next?.height;
   }
   function track() {
-    if (markers.some(moved)) place();
+    if (markers.some(moved) || (preview && moved(preview))) place();
     frame = requestAnimationFrame(track);
   }
   if (markers.some(marker => marker.node)) frame = requestAnimationFrame(track);
@@ -140,7 +153,15 @@
     }
     const query = new URLSearchParams({label: data.label, path: data.path, rect: JSON.stringify(data.rect)});
     if (data.pin) query.set('pin', String(data.pin));
+    if (data.target) {
+      query.set('target', data.target);
+      query.set('parent', String(data.parent));
+    }
     window.location.href = 'vis-pick://selection/?' + query;
+  }
+  function tag(node) {
+    const name = node.getAttribute('class')?.trim().split(/\s+/, 1)[0];
+    return (node.localName + (name ? '.' + name : '')).slice(0, 80);
   }
   function select(node, box, pin) {
     const [label, path] = node ? describe(node) : ['Area', pin?.path ?? (
@@ -148,7 +169,11 @@
       ` page(${box.left + Math.round(scrollX)},${box.top + Math.round(scrollY)})`)];
     const rect = { x: Math.round(box.left), y: Math.round(box.top), width: Math.round(box.width), height: Math.round(box.height) };
     const data = { kind: 'selection', label: label.slice(0, 80), path: path.slice(-320), rect };
-    if (node) targets.set(data.path, new WeakRef(node));
+    if (node) {
+      data.target = tag(node);
+      data.parent = !!parentOf(node);
+      targets.set(data.path, new WeakRef(node));
+    }
     if (pin) data.pin = pin.index;
     send(data);
   }
@@ -181,6 +206,7 @@
   }
   // Use attributes and siblings: a form field named `id` or `children` hides that property of its form.
   function describe(node) {
+    if (node === document.body) return ['body', 'body'];
     const parts = [];
     for (let el = node; el && el !== document.body && parts.length < 8; el = el.parentElement) {
       const id = el.getAttribute('id');
@@ -229,10 +255,8 @@
       const marker = start?.marker ?? markers.find(({el}) => el === event.target);
       const node = marker?.node ?? target(start || at);
       if (box) paint(box);
-      else if (node) {
-        const [name] = describe(node);
-        paint(node.getBoundingClientRect(), `<${node.localName}>` + (name === node.localName ? '' : ' ' + name.slice(0, 80)));
-      } else paint();
+      else if (node) paint(node.getBoundingClientRect(), tag(node));
+      else paint();
     } else if (type === 'pointercancel') {
       start = null;
       paint();
@@ -258,6 +282,10 @@
   }
 
   const events = picking ? [...EVENTS, 'resize'] : ['scroll', 'resize'];
+  if (parent && parentAction === 'select') {
+    select(parent, parent.getBoundingClientRect());
+    return stop;
+  }
   // Stop the synthesized tap before releasing the overlay over a real page control.
   for (const type of events) window.addEventListener(type, handle, type === 'touchstart'
     ? { capture: true, passive: false } : true);

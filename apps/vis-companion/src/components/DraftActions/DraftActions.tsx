@@ -1,5 +1,5 @@
 import { Input } from '@/components/Input/Input';
-import { useContext, useState, type RefObject } from 'react';
+import { useContext, useState, type ReactNode, type RefObject } from 'react';
 import { DraftVoiceContext } from '@/lib/draft-voice';
 import { keepKeyboard } from '@/lib/keyboard';
 import { CheckIcon, CloseIcon, SendIcon } from '@/components/Icons/Icons';
@@ -41,7 +41,7 @@ function useDraftVoice({ field, onChange, onBusy, saving }: DraftActionsProps) {
   return { mic, alert };
 }
 
-export function DraftSubmit(props: DraftActionsProps) {
+export function DraftSubmit(props: DraftActionsProps & { submitIcon?: ReactNode }) {
   const { mic, alert } = useDraftVoice(props);
   const { disabled, saving, submitLabel } = props;
   return (
@@ -49,7 +49,7 @@ export function DraftSubmit(props: DraftActionsProps) {
       {mic}
       <Button nativeClick type="submit" variant="composer-send" disabled={saving || disabled}
         aria-label={submitLabel} title={submitLabel} onMouseDown={keepKeyboard}>
-        <SendIcon />
+        {props.submitIcon ?? <SendIcon />}
       </Button>
       {alert}
     </>
