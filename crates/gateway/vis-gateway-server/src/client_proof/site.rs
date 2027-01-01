@@ -252,12 +252,11 @@ impl<I: Installation> Site<I> {
         ticket: Option<&[u8; 64]>,
     ) -> Result<([u8; 32], Vec<u8>), Invalid> {
         let state = self.state.as_ref().ok_or(Invalid)?;
-        let target = state.target(client)?;
-        let parties = state.people.parties(target)?;
-        let previous = ticket
-            .map(|key| state.authority.resume(target, &parties, key))
-            .transpose()?;
-        let exchange = state.authority.issue(target, &parties, previous.as_ref())?;
+        let (target, exchange) = state.authority.challenge(
+            state.people.client(client)?,
+            |target| state.people.parties(target),
+            ticket,
+        )?;
         let document = exchange.document()?.to_vec();
         let mut id = [0; 32];
         getrandom::fill(&mut id).map_err(|_| Invalid)?;

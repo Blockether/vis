@@ -127,19 +127,22 @@ fn identity_e2e_fixture() {
     let device = Client::new(97);
     let target = super::native::enroll(&host, &device);
     println!("IDENTITY_READY");
-    for _ in 0..2 {
+    let mut checks = 0;
+    loop {
         let mut line = String::new();
         std::io::stdin().read_line(&mut line).unwrap();
+        if line.trim() == "done" {
+            assert!(checks >= 2);
+            break;
+        }
         let addr: std::net::SocketAddr = line.trim().parse().unwrap();
         assert!(addr.ip().is_loopback());
         crate::gateway_runtime()
             .unwrap()
             .block_on(sdk::exercise(addr, &device, &target));
         println!("SDK_OK");
+        checks += 1;
     }
-    let mut line = String::new();
-    std::io::stdin().read_line(&mut line).unwrap();
-    assert_eq!(line.trim(), "done");
 }
 
 #[cfg(debug_assertions)]

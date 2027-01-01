@@ -36,6 +36,10 @@ jobs:
           echo "WORK=$work" >> "$GITHUB_ENV"
           echo "CHROMIUM=$(command -v google-chrome)" >> "$GITHUB_ENV"
           google-chrome --version
+          sudo apt-get update -qq
+          sudo apt-get install -y libnss3-tools
+          (cd "$work" && apt-get download nginx && dpkg-deb -x nginx_*.deb proxy)
+          echo "$work/proxy/usr/sbin" >> "$GITHUB_PATH"
           sudo chmod -R go-w /usr/share/zoneinfo
           curl -fsSL --retry 3 https://github.com/Blockether/spel/releases/download/v0.9.63/spel-linux-amd64 -o "$work/spel"
           echo "2f8905161fecabdbace59af1f0e29785f32579fc43fa7d9c751a3541a0ea50c2  $work/spel" | sha256sum -c -

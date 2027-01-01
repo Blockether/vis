@@ -1176,10 +1176,6 @@ pub(crate) async fn serve_with_agent(
                         ))]
                         if let (Some(opening), Some(ingress)) = (opening.take(), &identity_ingress) {
                             identity::attach(opening, &startup_store, vec![ingress.origin()], &gateway).await?;
-                            if let Some((listener, device)) = native.take() {
-                                agent_tasks.spawn(agent::serve(listener, device, address, gateway.clone(), requested.clone(), voice.clone()));
-                            }
-                            let _ = writeln!(io::stdout().lock(), "vis-agent gateway (VIS-FED development) listening on {}", ingress.origin());
                         }
                         let abandoned = startup_store.recover_turns(false).await.map_err(|error| io::Error::other(format!("Cannot reconcile abandoned turns: {error:?}")))?;
                         // An updated gateway can start while the old one still exits.
@@ -1222,6 +1218,16 @@ pub(crate) async fn serve_with_agent(
                             }
                         });
                         gateway.set_readiness(Readiness::Ready);
+                        #[cfg(all(
+                            feature = "identity-bootstrap",
+                            any(target_os = "macos", target_os = "linux")
+                        ))]
+                        if let Some(ingress) = &identity_ingress {
+                            if let Some((listener, device)) = native.take() {
+                                agent_tasks.spawn(agent::serve(listener, device, address, gateway.clone(), requested.clone(), voice.clone()));
+                            }
+                            let _ = writeln!(io::stdout().lock(), "vis-agent gateway (VIS-FED development) listening on {}", ingress.origin());
+                        }
                         if gateway.services().automation_io.is_some() {
                             let callbacks=gateway.clone();
                             event_tasks.spawn(async move {

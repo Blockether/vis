@@ -260,8 +260,15 @@ fn local_site_restores_only_approved_devices_and_honors_revocation() {
             let (attempt, doc) = site.begin_login(client.id.as_bytes()).unwrap();
             assert!(site.finish_login(&attempt, &other.proof(&doc)).is_err());
             assert!(site.finish_login(&attempt, &client.proof(&doc)).is_err());
+            let authority = site.state().unwrap().authority.clone();
+            authority.test_busy_at(0);
             let (attempt, doc) = site.begin_login(client.id.as_bytes()).unwrap();
-            let credential = site.finish_login(&attempt, &client.proof(&doc)).unwrap();
+            assert!(authority.test_busy_at(-1));
+            authority.test_busy_at(0);
+            let proof = client.proof(&doc);
+            let credential = site.finish_login(&attempt, &proof).unwrap();
+            assert!(authority.test_busy_at(-1));
+            assert!(site.finish_login(&attempt, &proof).is_err());
             Ok(Zeroizing::new(*credential.ticket()))
         })
         .unwrap();

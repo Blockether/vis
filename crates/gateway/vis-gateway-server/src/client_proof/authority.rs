@@ -284,6 +284,44 @@ impl<R: Approved> Authority<R> {
         Credential::resume(db, target, parties, registry, ticket, clocks)
     }
 
+    // Wait only before entry. Never replay a credential operation or proof.
+    fn login_lock(&self) -> Result<MutexGuard<'_, State<R>>, Invalid> {
+        use std::time::{Duration, Instant};
+        let start = Instant::now();
+        loop {
+            match self.try_lock() {
+                Ok(state) => return Ok(state),
+                Err(RegistryAccess::Busy) if start.elapsed() < Duration::from_millis(20) => {
+                    std::thread::sleep(Duration::from_millis(1));
+                }
+                Err(_) => return Err(Invalid),
+            }
+        }
+    }
+
+    pub(super) fn challenge<'a>(
+        &self,
+        client: vis_crypto::IdentityId,
+        parties: impl FnOnce(Target) -> Result<Parties<'a>, Invalid>,
+        ticket: Option<&[u8; 64]>,
+    ) -> Result<(Target, Exchange), Invalid> {
+        let mut state = self.login_lock()?;
+        let State {
+            db,
+            registry,
+            clocks,
+            ..
+        } = &mut *state;
+        let target = registry.approved(client)?;
+        let parties = parties(target)?;
+        let previous = ticket
+            .map(|key| Credential::resume(db, target, &parties, registry, key, clocks))
+            .transpose()?;
+        let exchange = Exchange::issue(db, target, &parties, registry, previous.as_ref())?;
+        Ok((target, exchange))
+    }
+
+    #[cfg(test)]
     pub fn issue(
         &self,
         target: Target,
@@ -306,7 +344,7 @@ impl<R: Approved> Authority<R> {
             registry,
             clocks,
             ..
-        } = &mut *self.lock()?;
+        } = &mut *self.login_lock()?;
         let credential = exchange.finish(db, target, parties, registry, proof)?;
         clocks.issued(&credential);
         Ok(credential)

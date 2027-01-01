@@ -18,6 +18,7 @@ import re
 import shutil
 import signal
 import socket
+import ssl
 import stat
 import subprocess
 import sys
@@ -47,11 +48,10 @@ ADDRESS = f"{HOST}:{PORT}"
 ORIGIN = f"http://{ADDRESS}"
 IDENTITY = f"{ORIGIN}/#/identity"
 REMOTE_PORT = 7891
-REMOTE_ADDRESS = f"{HOST}:{REMOTE_PORT}"
-REMOTE_ORIGIN = f"http://{REMOTE_ADDRESS}"
+REMOTE_ORIGIN = "https://localhost:8443"
 REMOTE_IDENTITY = f"{REMOTE_ORIGIN}/#/identity"
 NATIVE_OFFER = re.compile(
-    rf"{re.escape(REMOTE_ADDRESS)} vis-remote:[0-9a-f]{{64}}:[0-9a-f]{{64}}:[0-9a-f]{{64}}"
+    rf"{re.escape(REMOTE_ORIGIN)} vis-remote:[0-9a-f]{{64}}:[0-9a-f]{{64}}:[0-9a-f]{{64}}"
 )
 REMOVE_OTHER_DEVICE = 'button[aria-label^="Remove device "]'
 DEVICE_LINK = re.escape(IDENTITY) + r"\?device=[a-f0-9]{64}(?![a-f0-9])"
@@ -415,6 +415,14 @@ class PythonProbe:
             self.prompt = ""
 
 
+def cli_error(result: subprocess.CompletedProcess[str]) -> str:
+    categories = re.findall(
+        r"\b(?:[45][0-9]{2}|verified|connect|unauthorized|forbidden|permission|denied|invalid|busy|locked|refused|timeout|identity|unavailable|login|access|closed|reset|authentication|failed|response|unexpected|end|error|json|missing|session|expired|os error \d+|connection|broken|pipe|peer|gateway|answer|http|refused|message|incomplete|before|sending|canceled|pending|file|such|permission|resource|temporarily|open|socket|process|local|grant|verified|protocol|read|closed|timed|out|address|already|bound|use|denied|transport|channel|network|aborted|early|received|client|server|eof|socket|device|not|found|too|many|files|interrupted|reset|access|operation|permitted|by|system)\b",
+        result.stderr.lower(),
+    )
+    return " ".join(categories[:10])
+
+
 class Installation:
     def __init__(self, vis: Path, base: Path, env: dict[str, str]) -> None:
         self.vis = vis
@@ -437,14 +445,22 @@ class Installation:
 
     def status(self) -> bool:
         result = self.cli("gateway", "status")
-        return result.returncode == 0 and "local-identity" in result.stdout
+        require(
+            result.returncode == 0,
+            f"LOCAL status exited {result.returncode}: {cli_error(result)}",
+        )
+        return "local-identity" in result.stdout
 
     def cli_lists(self) -> None:
         for area, expected in (("projects", "Personal"), ("sessions", TOOL)):
             result = self.cli(area, "list")
             require(
-                result.returncode == 0 and expected in result.stdout,
-                f"LOCAL CLI {area} list mismatch",
+                result.returncode == 0,
+                f"LOCAL CLI {area} list exited {result.returncode}: {cli_error(result)}",
+            )
+            require(
+                expected in result.stdout,
+                f"LOCAL CLI {area} list missing expected entry",
             )
 
     @contextmanager
@@ -496,7 +512,13 @@ def verify_sdk_and_cli(fixture: pexpect.spawn, installation: Installation) -> No
             "concurrent LOCAL CLI authentication failed",
         )
     fixture.sendline(ADDRESS)
-    fixture.expect_exact("SDK_OK")
+    try:
+        fixture.expect_exact("SDK_OK")
+    except pexpect.EOF:
+        # Report only source locations, never the fixture output or bearer.
+        sites = re.findall(r"[a-z_]+\.rs:\d+:\d+", fixture.before or "")
+        site = sites[-1] if sites else "unknown location"
+        raise Failure(f"SDK fixture exited during authentication ({site})") from None
 
 
 def start_personal_turn(
@@ -727,9 +749,8 @@ def scenario(
             stage("Stress a restart and confirm LOCAL CLI shutdown"),
             installation.boot(),
         ):
-            require(
-                installation.status(), "LOCAL CLI authentication failed after restart"
-            )
+            verify_sdk_and_cli(fixture, installation)
+            installation.cli_lists()
 
     with installation.boot() as (_, url), owner.session(), member.session():
         with stage("Authenticate CLI and SDK on the second boot"):
@@ -781,6 +802,17 @@ class RemoteCli:
     def cli(self, *args: str) -> subprocess.CompletedProcess[str]:
         return self.local.cli("--gateway", "office", *args)
 
+    def reject_endpoint(self, alias: str, origin: str) -> None:
+        offer = "vis-remote:" + ":".join(token * 64 for token in "123")
+        with terminal(
+            self.local.vis, ["--gateway", alias, "gateway", "pair"], self.local.env
+        ) as child:
+            child.expect_exact("Paste REMOTE invitation (input hidden): ")
+            child.sendline(f"{origin} {offer}")
+            child.expect(pexpect.EOF)
+            child.close()
+            require(child.exitstatus not in (0, None), "invalid TLS pairing succeeded")
+
     def pair(self, offer: str) -> str:
         require(NATIVE_OFFER.fullmatch(offer), "invalid REMOTE Native CLI offer")
         with terminal(
@@ -814,7 +846,11 @@ class RemoteCli:
     def lists(self) -> None:
         projects = self.cli("projects", "list")
         require(
-            projects.returncode == 0 and "Personal" in projects.stdout,
+            projects.returncode == 0,
+            f"REMOTE CLI projects list exited {projects.returncode}",
+        )
+        require(
+            "Personal" in projects.stdout,
             "REMOTE CLI could not list the owner's projects",
         )
         sessions = self.cli("sessions", "list")
@@ -924,6 +960,8 @@ def boot_remote(vis: Path, base: Path, env: dict[str, str]) -> Iterator[None]:
                 HOST,
                 "--port",
                 str(REMOTE_PORT),
+                "--advertise",
+                REMOTE_ORIGIN,
                 "--db",
                 str(base / "home" / "store"),
             ],
@@ -1013,6 +1051,22 @@ def native_scenario(
     remote = RemoteCli(local)
     with boot_remote(vis, base, env), owner.session():
         with local.boot():
+            with stage("Reject a mismatched TLS name and do not follow a redirect"):
+                remote.reject_endpoint("wrong-name", "https://127.0.0.1:8445")
+                remote.reject_endpoint("redirect", "https://localhost:8444")
+                tls = owner.work / "tls"
+                require(
+                    (tls / "wrong.log").read_text().splitlines() == ["403"],
+                    "HTTP sent after TLS mismatch",
+                )
+                require(
+                    (tls / "redirect.log").read_text().splitlines() == ["307"],
+                    "expected one redirect",
+                )
+                require(
+                    (owner.work / "tls/sink.log").stat().st_size == 0,
+                    "CLI followed redirect",
+                )
             with stage("Offer and approve REMOTE Native CLI in Companion"):
                 approve_cli(owner, remote)
             with stage("Authenticate REMOTE CLI twice and verify alias routing"):
@@ -1067,6 +1121,180 @@ def native_scenario(
                 remote.login()
 
 
+@contextmanager
+def tls_proxy(work: Path, env: dict[str, str]) -> Iterator[None]:
+    for port in (8443, 8444, 8445):
+        check_port(port)
+    root = work / "tls"
+    root.mkdir(mode=0o700)
+
+    def tool(*args: str) -> None:
+        subprocess.run(
+            args, cwd=root, env=env, capture_output=True, check=True, timeout=20
+        )
+
+    with stage("Prepare private TLS trust and a loopback reverse proxy"):
+        tool(
+            "openssl",
+            "req",
+            "-x509",
+            "-newkey",
+            "rsa:2048",
+            "-nodes",
+            "-days",
+            "1",
+            "-subj",
+            "/CN=Vis E2E CA",
+            "-addext",
+            "basicConstraints=critical,CA:TRUE",
+            "-addext",
+            "keyUsage=critical,keyCertSign,cRLSign",
+            "-keyout",
+            "ca.key",
+            "-out",
+            "ca.pem",
+        )
+        tool(
+            "openssl",
+            "req",
+            "-new",
+            "-newkey",
+            "rsa:2048",
+            "-nodes",
+            "-subj",
+            "/CN=localhost",
+            "-keyout",
+            "leaf.key",
+            "-out",
+            "leaf.csr",
+        )
+        (root / "extensions").write_text(
+            "subjectAltName=DNS:localhost\nextendedKeyUsage=serverAuth\nbasicConstraints=CA:FALSE\n"
+        )
+        tool(
+            "openssl",
+            "x509",
+            "-req",
+            "-in",
+            "leaf.csr",
+            "-CA",
+            "ca.pem",
+            "-CAkey",
+            "ca.key",
+            "-CAcreateserial",
+            "-days",
+            "1",
+            "-extfile",
+            "extensions",
+            "-out",
+            "leaf.pem",
+        )
+        tool(
+            "openssl",
+            "verify",
+            "-x509_strict",
+            "-verify_hostname",
+            "localhost",
+            "-CAfile",
+            "ca.pem",
+            "leaf.pem",
+        )
+        for parent in (Path(env["HOME"]) / ".pki", Path(env["XDG_DATA_HOME"]) / "pki"):
+            db = parent / "nssdb"
+            db.mkdir(parents=True)
+            tool("certutil", "-N", "-d", f"sql:{db}", "--empty-password")
+            tool(
+                "certutil",
+                "-A",
+                "-d",
+                f"sql:{db}",
+                "-n",
+                "Vis E2E",
+                "-t",
+                "C,,",
+                "-i",
+                "ca.pem",
+            )
+        env["SSL_CERT_FILE"] = str(root / "ca.pem")
+        (root / "nginx.conf").write_text("""daemon off;
+master_process off;
+pid nginx.pid;
+error_log /dev/null;
+events {}
+http {
+ log_format outcome '$status';
+ access_log off;
+ client_body_temp_path body;
+ proxy_temp_path proxy;
+ fastcgi_temp_path fastcgi;
+ uwsgi_temp_path uwsgi;
+ scgi_temp_path scgi;
+ ssl_certificate leaf.pem;
+ ssl_certificate_key leaf.key;
+ server {
+  listen 127.0.0.1:8443 ssl;
+  location / {
+   proxy_pass http://127.0.0.1:7891;
+   proxy_http_version 1.1;
+   proxy_set_header Host $http_host;
+   proxy_set_header Connection "";
+   proxy_buffering off;
+   proxy_next_upstream off;
+  }
+ }
+ server {
+  listen 127.0.0.1:8444 ssl;
+  access_log redirect.log outcome;
+  location = /sink { access_log sink.log outcome; return 403; }
+  location / { return 307 https://localhost:8444/sink; }
+ }
+ server {
+  listen 127.0.0.1:8445 ssl;
+  access_log wrong.log outcome;
+  return 403;
+ }
+}
+""")
+    with subprocess.Popen(
+        ["nginx", "-p", str(root) + "/", "-e", "/dev/null", "-c", "nginx.conf"],
+        env=env,
+        cwd=root,
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+    ) as proxy:
+        try:
+
+            def ready() -> bool:
+                require(proxy.poll() is None, "TLS proxy stopped")
+                try:
+                    with socket.create_connection((HOST, 8443), timeout=1):
+                        return True
+                except OSError:
+                    return False
+
+            wait_for(ready, "TLS proxy not ready")
+            trust = ssl.create_default_context(cafile=str(root / "ca.pem"))
+            with (
+                socket.create_connection((HOST, 8445), timeout=3) as sock,
+                trust.wrap_socket(sock, server_hostname="localhost") as control,
+            ):
+                control.sendall(
+                    b"GET / HTTP/1.1\r\nHost: localhost:8445\r\nConnection: close\r\n\r\n"
+                )
+                require(
+                    control.recv(128).startswith(b"HTTP/1.1 403"),
+                    "wrong-name control failed",
+                )
+            yield
+            require(proxy.poll() is None, "TLS proxy exited early")
+        finally:
+            proxy.terminate()
+            try:
+                proxy.wait(timeout=5)
+            except subprocess.TimeoutExpired:
+                proxy.kill()
+
+
 def run(args: argparse.Namespace) -> None:
     with stage("Validate the isolated installation and build artifacts"):
         require(sys.platform == "linux", "use an isolated Linux runner")
@@ -1117,6 +1345,37 @@ def run(args: argparse.Namespace) -> None:
             VIS_HOME=str(remote_base / "home"),
         )
 
+    with tls_proxy(work, env):
+        exercise(
+            args,
+            work,
+            env,
+            remote_env,
+            vis,
+            remote_vis,
+            remote_base,
+            base,
+            spel,
+            chromium,
+            fixture,
+            runtimes,
+        )
+
+
+def exercise(
+    args: argparse.Namespace,
+    work: Path,
+    env: dict[str, str],
+    remote_env: dict[str, str],
+    vis: Path,
+    remote_vis: Path,
+    remote_base: Path,
+    base: Path,
+    spel: Path,
+    chromium: Path,
+    fixture: Path,
+    runtimes: Path,
+) -> None:
     remote_owner = Browser(
         spel, chromium, work, "remote-owner", env, origin=REMOTE_ORIGIN
     )
