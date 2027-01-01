@@ -268,6 +268,15 @@ fn reload<'a>(g: &'a Gateway, r: &'a Request, _: Params<'a>) -> ApiFuture<'a, Re
     })
 }
 
+/// Only these arguments reach the browser. The route handles the method and engine.
+#[derive(serde::Serialize)]
+struct BrowserArguments {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    tab: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    profile: Option<String>,
+}
+
 fn browser_tool<'a>(g: &'a Gateway, r: &'a Request, p: Params<'a>) -> ApiFuture<'a, Response> {
     use vis_contract::extensions::{
         BrowserCommand, BrowserEngine, BrowserMethod, ClientCall, ClientCallResult,
@@ -329,17 +338,10 @@ fn browser_tool<'a>(g: &'a Gateway, r: &'a Request, p: Params<'a>) -> ApiFuture<
                     "Start this session's background browser first.",
                 )
             })?;
-        let mut kwargs = vis_contract::open::Object::new();
-        if let Some(tab) = tab {
-            kwargs.insert("tab".into(), tab.into());
-        }
-        if let Some(profile) = profile {
-            kwargs.insert("profile".into(), profile.into());
-        }
         let call =
             ClientCall {
                 name: format!("browser.{}", method.wire()),
-                kwargs,
+                kwargs: vis_contract::open::fields_of(BrowserArguments { tab, profile }),
                 args: Vec::new(),
                 id: g.ports().random.uuid().ok_or_else(|| {
                     client::public(500, "internal-error", "Missing browser call ID.")
