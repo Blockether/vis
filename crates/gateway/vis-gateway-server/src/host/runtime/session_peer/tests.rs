@@ -103,15 +103,15 @@ mod jailed;
 
 #[cfg(all(unix, feature = "identity-bootstrap"))]
 #[test]
-#[ignore = "needs a staged package, system CPython >= 3.12 and pinned jail"]
-fn identity_session_peer_runs_packaged_python_in_the_jail() {
+#[ignore = "needs a staged package, its system interpreter and pinned jail"]
+fn identity_session_peer_keeps_gateway_state_outside_the_jail() {
     use std::{
         env, fs,
         process::Command,
         time::{Duration, Instant},
     };
 
-    const CHILD: &str = "VIS_TEST_IDENTITY_PYTHON_CHILD";
+    const CHILD: &str = "VIS_TEST_IDENTITY_SESSION_CHILD";
     if env::var_os(CHILD).is_none() {
         let output = Command::new(env::current_exe().unwrap())
             .args([
@@ -132,14 +132,15 @@ fn identity_session_peer_runs_packaged_python_in_the_jail() {
     }
     let _ = vis_tools::jail::userns::proxy_available();
     vis_gateway_core::host_helpers::disable();
-    let (_, directory) = crate::host::runtime::scratch::create("vis-test-cpython-").unwrap();
+    let (_, directory) =
+        crate::host::runtime::scratch::create("vis-test-identity-session-").unwrap();
     let scratch = super::super::ScratchDir(directory);
     let home = scratch.0.join("state");
     fs::create_dir(&home).unwrap();
     let private = home.join("gateway.token");
     fs::write(&private, "test fixture").unwrap();
     // Even when configuration disables the jail, identity forces it on.
-    let (peer, _, _guard) = jailed::launch_identity_python(home);
+    let (peer, _, _guard) = jailed::launch_identity_session(home);
     let path = crate::json_text(&private);
     let source = format!(
         "import os\ntry:\n    fd = os.open({path}, os.O_RDONLY)\nexcept OSError:\n    print('confined')\nelse:\n    os.close(fd)\n    raise AssertionError('gateway state is visible')"

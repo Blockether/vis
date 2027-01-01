@@ -215,7 +215,7 @@ pub(super) fn check_home(source: &str) {
 }
 
 #[cfg(all(unix, feature = "identity-bootstrap"))]
-pub(super) fn launch_identity_python(
+pub(super) fn launch_identity_session(
     home: PathBuf,
 ) -> (Session, Codec, Arc<super::super::super::WorkerAuthority>) {
     launch_at(

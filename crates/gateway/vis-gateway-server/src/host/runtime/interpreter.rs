@@ -17,10 +17,11 @@ use vis_contract::{
     foreign,
     package::{Descriptor, Interpreter, Session},
 };
+pub(in crate::host) use vis_python_runtime::system::{IMPLEMENTATION, TOKEN as SYSTEM};
 pub(super) use vis_python_runtime::virtualenv;
 #[cfg(windows)]
 pub(super) use vis_python_runtime::windows::prepare_shell;
-use vis_python_runtime::{PROBE, decode};
+use vis_python_runtime::{Metadata, PROBE, decode, system};
 use vis_tools::worker::host::{Package, PythonInterpreter, SystemInterpreter, exit};
 
 #[cfg(unix)]
@@ -31,7 +32,7 @@ const PROBE_TIMEOUT: Duration = Duration::from_secs(15);
 
 #[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
 enum Kind<'a> {
-    Python,
+    BuiltIn,
     External {
         id: &'a str,
         token: &'a str,
@@ -42,7 +43,7 @@ enum Kind<'a> {
 impl Kind<'_> {
     fn requirement(self, [major, minor, patch]: [u32; 3]) -> String {
         match self {
-            Self::Python => format!("Python {major}.{minor} or newer is required."),
+            Self::BuiltIn => format!("Python {major}.{minor} or newer is required."),
             Self::External { id, token, .. } => {
                 format!("{id} ({token}) {major}.{minor}.{patch} or newer is required.")
             }
@@ -260,9 +261,7 @@ fn trusted_search<'a>(
     Ok(false)
 }
 
-pub(in crate::host) const SYSTEM: &str = "python";
-pub(in crate::host) const IMPLEMENTATION: &str = "cpython";
-pub(super) const PORTABLE: &str = "micropython";
+pub(super) use system::PORTABLE;
 
 /// The portable fallback shares the built-in language's naming rules.
 #[expect(
@@ -271,10 +270,8 @@ pub(super) const PORTABLE: &str = "micropython";
 )]
 pub(in crate::host) static LANGUAGE: LazyLock<vis_contract::package::Descriptor> =
     LazyLock::new(|| {
-        vis_contract::package::parse_descriptor(include_bytes!(
-            "../../../../vis-python-runtime/package/session/vis-runtime.json"
-        ))
-        .expect("built-in session descriptor")
+        vis_contract::package::parse_descriptor(system::SESSION_DESCRIPTOR)
+            .expect("built-in session descriptor")
     });
 
 /// The descriptor that has the names and words of the language of `runtime`. An older package
@@ -443,7 +440,7 @@ fn resolve(
         .minimum()
         .ok_or_else(|| io::Error::other("Invalid system interpreter minimum version."))?;
     let kind = match spec.token.as_str() {
-        SYSTEM => Kind::Python,
+        SYSTEM => Kind::BuiltIn,
         token => Kind::External {
             id,
             token,
@@ -558,7 +555,7 @@ fn search(kind: Kind<'_>) -> Vec<Candidate> {
             PathBuf::from("/opt/homebrew/bin"),
             PathBuf::from("/usr/local/bin"),
         ]);
-        let mut framework: Vec<_> = fs::read_dir("/Library/Frameworks/Python.framework/Versions")
+        let mut framework: Vec<_> = fs::read_dir(system::FRAMEWORKS)
             .into_iter()
             .flatten()
             .filter_map(Result::ok)
@@ -567,10 +564,7 @@ fn search(kind: Kind<'_>) -> Vec<Candidate> {
         framework.sort_unstable();
         dirs.extend(framework);
         dirs.push(PathBuf::from("/usr/bin"));
-        names_in(
-            &["python3", "python3.14", "python3.13", "python3.12"],
-            &dirs,
-        )
+        names_in(system::NAMES, &dirs)
     }
 }
 
@@ -670,7 +664,7 @@ fn selection_error(
     };
     let setting = format!("runtime_settings.{key_name}.interpreter");
     let fix = match kind {
-        Kind::Python => format!("Set {setting} to an absolute Python path."),
+        Kind::BuiltIn => format!("Set {setting} to an absolute Python path."),
         Kind::External { token, .. } => {
             let searched = tried
                 .iter()
@@ -696,9 +690,7 @@ fn probe(kind: Kind<'_>, candidate: &Candidate) -> io::Result<Option<SystemInter
         Err(error) => return Err(error),
     }
     match kind {
-        Kind::Python => probe_python(candidate)
-            .map(SystemInterpreter::Python)
-            .map(Some),
+        Kind::BuiltIn => probe_builtin(candidate).map(Some),
         Kind::External { token, prefix, .. } => {
             probe_external(&candidate.path, token, prefix).map(Some)
         }
@@ -740,18 +732,25 @@ fn external_version(text: &str, token: &str, prefix: &str) -> io::Result<[u32; 3
     })
 }
 
-fn probe_python(candidate: &Candidate) -> io::Result<PythonInterpreter> {
+fn probe_builtin(candidate: &Candidate) -> io::Result<SystemInterpreter> {
     let mut command = Command::new(&candidate.path);
     if candidate.launcher {
         command.arg("-3");
     }
     command.args(["-I", "-S", "-c", PROBE]);
     let probe_json = probe_output(&mut command)?;
-    let info = decode(&probe_json, IMPLEMENTATION)?;
-    Ok(PythonInterpreter {
-        executable: real_path(&info.executable, Path::is_file)?,
-        prefix: real_path(&info.prefix, Path::is_dir)?,
-        base_prefix: real_path(&info.base_prefix, Path::is_dir)?,
+    let mut info = decode(&probe_json, IMPLEMENTATION)?;
+    info.executable = real_path(&info.executable, Path::is_file)?;
+    info.prefix = real_path(&info.prefix, Path::is_dir)?;
+    info.base_prefix = real_path(&info.base_prefix, Path::is_dir)?;
+    Ok(system_interpreter(info, probe_json))
+}
+
+fn system_interpreter(info: Metadata, probe_json: String) -> SystemInterpreter {
+    SystemInterpreter::Python(PythonInterpreter {
+        executable: info.executable,
+        prefix: info.prefix,
+        base_prefix: info.base_prefix,
         version: info.version,
         gil: info.gil,
         probe_json,
@@ -853,10 +852,8 @@ pub(in crate::host) fn programs(runtime: &Package) -> Vec<PathBuf> {
         && let Some(info) = runtime.python()
     {
         let prefix = &info.base_prefix;
-        let app = prefix.join("Resources/Python.app/Contents/MacOS/Python");
         if info.executable.parent() == Some(prefix.join("bin").as_path())
-            && app.is_file()
-            && app.canonicalize().is_ok_and(|path| path == app)
+            && let Some(app) = system::framework_app(prefix)
         {
             programs.push(app);
         }
@@ -894,11 +891,7 @@ mod tests {
     #[cfg(unix)]
     fn packaged_python(root: &Path) -> Package {
         fs::create_dir(root).unwrap();
-        fs::write(
-            root.join("vis-runtime.json"),
-            include_bytes!("../../../../vis-python-runtime/package/session/vis-runtime.json"),
-        )
-        .unwrap();
+        fs::write(root.join("vis-runtime.json"), system::SESSION_DESCRIPTOR).unwrap();
         Package::read_at(root, vis_contract::package::Target::host().unwrap()).unwrap()
     }
 
@@ -956,7 +949,7 @@ mod tests {
         let choose = |found: &[(&str, &str, [u32; 3])]| {
             let candidates = names_in(&names, &dirs);
             let mut chosen = None;
-            select(Kind::Python, SYSTEM, [3, 12, 0], candidates, |candidate| {
+            select(Kind::BuiltIn, SYSTEM, [3, 12, 0], candidates, |candidate| {
                 let version = found
                     .iter()
                     .find(|(dir, name, _)| candidate.path == Path::new(dir).join(name));
