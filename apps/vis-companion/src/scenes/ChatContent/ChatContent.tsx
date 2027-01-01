@@ -474,19 +474,8 @@ function ToolSummary({ children, className }: { children: string; className: str
   );
 }
 
-/**
- * THE HEADER BAND OF A TRANSCRIPT CARD, and there is exactly one of it.
- *
- * A tool result with no body, a tool result that opens, and a program's own header
- * are the same row read three times in one column: a name, a state, a duration and
- * — where there is something to take — the `Copy` chip. So the band owns the height
- * (`min-h-8`, the app's compact step) and the side inset, and it CENTRES what it
- * carries: a 24px `CopyChip` gets 4px of air above and below without the row spelling
- * padding, and a 32px `Disclosure` fills the band instead of adding its own height to
- * it. That padding is exactly what left one program header 41px tall beside a 33px
- * one, while a chip in a third header stood rule-to-rule with no air at all.
- */
-const CARD_BAND = 'flex min-h-8 items-center gap-(--layout-compact)';
+// Tool results and program headers share one band. Centre the copy and disclosure controls without extra padding.
+const CARD_BAND = 'flex min-h-(--layout-header) items-center gap-(--layout-compact)';
 
 function toolResult(block: HeldBlock) {
   const stopped = isStopped(block);

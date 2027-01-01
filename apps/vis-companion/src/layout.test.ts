@@ -66,6 +66,34 @@ function cornerStyle(line: string) {
   return line.match(utility) ?? line.match(rect);
 }
 
+it('keeps the old 32px control height out of rows, fields and toolbars', () => {
+  const utility = /\b(?:h|size)-(?:8(?!\.\d)\b|\[(?:32px|2rem)\])/;
+  const length = /\b(?:height|minHeight|block-size|layout-field)\s*:\s*['"]?(?:32(?:px)?\b|2rem\b|--spacing\(8\))/;
+  const fixed = (line: string) => utility.test(line) || length.test(line);
+  for (const sample of ['min-h-8', 'mouse:size-8', 'h-[2rem]', 'min-height: 32px', "minHeight: '32px'", 'height: 32']) {
+    expect(fixed(sample), sample).toBe(true);
+  }
+  // These dimensions belong to media or the empty space between machines.
+  const exceptions = new Map([
+    ['src/App.tsx', '<BrandLogo '],
+    ['src/components/BrandLogo/BrandLogo.example.tsx', '<BrandLogo '],
+    ['src/components/CanvasItem/CanvasItem.tsx', 'isVideo ?'],
+    ['src/components/ImageViewer/ImageViewer.example.tsx', '<ExpandableImage '],
+    ['src/components/MachineSwitcher/MachineSwitcher.tsx', '<div aria-hidden="true" className="h-8"'],
+    ['src/scenes/ComposerPayloadShelf/ComposerPayloadShelf.tsx', 'object-cover'],
+  ]);
+  const failures: string[] = [];
+  for (const { file, source } of sources) {
+    const exception = exceptions.get(file);
+    source.split('\n').forEach((line, index) => {
+      if (!fixed(line) || /^\s*(?:\/\/|\/\*|\*)/.test(line)) return;
+      if (exception && line.includes(exception)) return;
+      failures.push(`${file}:${index + 1}`);
+    });
+  }
+  expect(failures).toEqual([]);
+});
+
 it('reserves the same height before and after a session row enters the viewport', () => {
   const list = readFileSync('src/components/SessionRow/SessionRow.tsx', 'utf8');
   expect(list).toContain('session-row-height');

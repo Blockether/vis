@@ -40,9 +40,9 @@ export function Input(field: FieldProps | EmbeddedField) {
     return <textarea
       rows={autoGrow ? 1 : undefined}
       data-slot="textarea"
-      className={cn(fieldClass, 'py-(--layout-sm)', autoGrow
-        ? 'min-h-(--layout-textarea-min) max-h-[calc(10*var(--space-lg))] resize-none field-sizing-content'
-        : 'min-h-(--layout-textarea-default) resize-y', className)}
+      className={cn(fieldClass, autoGrow
+        ? 'input-padding min-h-(--layout-textarea-min) max-h-[calc(10*var(--space-lg))] resize-none field-sizing-content'
+        : 'min-h-(--layout-textarea-default) py-(--layout-sm) resize-y', className)}
       {...props}
     />;
   }

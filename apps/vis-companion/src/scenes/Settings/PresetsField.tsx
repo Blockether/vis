@@ -252,7 +252,7 @@ function PresetSlots({ model }: { model: PresetEditorModel }) {
             const text = builtin ? builtin.id : (custom?.slots[slot.id] ?? '');
             const key = `active:${slot.id}`;
             return (
-              <li key={slot.id} className="col-span-full grid min-h-8 grid-cols-subgrid items-center mouse:min-h-7">
+              <li key={slot.id} className="col-span-full grid row-reach min-h-(--layout-control-height) grid-cols-subgrid items-center">
                 <Text variant="description">{slot.label}</Text>
                 <Text variant="option" className="min-w-0 break-words">{slotText(text)}</Text>
                 {previewButton(key, slot.id, slot.label, text)}

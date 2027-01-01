@@ -344,7 +344,7 @@ function Destinations({ sessions, busy, choose }: {
     <ul aria-label="Your linked sessions" aria-busy={busy}>
       {sessions.map(session => (
         <li key={session.value}>
-          <Button variant="plain" className="flex min-h-11 w-full items-center gap-(--layout-gap) text-left mouse:min-h-8 mouse:hover:bg-hover"
+          <Button variant="plain" className="flex min-h-(--layout-touch-target) w-full items-center gap-(--layout-gap) text-left mouse:hover:bg-hover"
             disabled={busy} onClick={() => choose(session)}>
             <MessageIcon className="size-(--icon-row) shrink-0" />
             <bdi className="truncate">Attach to {session.label}</bdi>

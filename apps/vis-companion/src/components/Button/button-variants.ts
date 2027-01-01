@@ -82,8 +82,7 @@ export const buttonVariants = cva('', {
       'team-fold': ['absolute inset-0', teamFocus],
       // A compact agent row uses the same focus ring as a wide row.
       'agent-row': ['group py-(--layout-xs) text-left', teamFocus],
-      // A 24px by 32px pager cell has a 36px by 44px target.
-      'pdf-pager': 'relative grid h-8 place-items-center bg-transparent emphasis-strong text-current transition-colors after:absolute after:-inset-1.5 after:content-[""] enabled:hover:text-accent-ink focus-visible:outline focus-visible:outline-(length:--focus-width) focus-visible:-outline-offset-(--focus-width) focus-visible:outline-accent-edge disabled:opacity-[var(--disabled-opacity,0.55)] motion-reduce:transition-none',
+      'pdf-pager': 'relative grid h-(--layout-control-height) vertical-target place-items-center bg-transparent emphasis-strong text-current transition-colors enabled:hover:text-accent-ink focus-visible:outline focus-visible:outline-(length:--focus-width) focus-visible:-outline-offset-(--focus-width) focus-visible:outline-accent-edge disabled:opacity-[var(--disabled-opacity,0.55)] motion-reduce:transition-none',
       // Month navigation keeps the same box for the arrows and Today.
       'calendar-nav': 'grid h-(--layout-menu-action) min-w-(--layout-menu-action) shrink-0 place-items-center text-dialog-hint outline-none transition-colors hover:text-accent-ink focus-visible:ring-(length:--focus-thin-width) focus-visible:ring-inset focus-visible:ring-accent-edge motion-reduce:transition-none',
     },

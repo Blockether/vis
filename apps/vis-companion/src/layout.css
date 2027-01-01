@@ -71,7 +71,7 @@
     }
     --layout-menu-row: max(var(--layout-stacked-min), var(--height-sm));
 
-    --layout-field: --spacing(8);
+    --layout-field: var(--layout-control-height);
     --layout-footer-height: var(--height-md);
     --layout-icon-gap: var(--action-gap);
     --layout-header: var(--height-lg);

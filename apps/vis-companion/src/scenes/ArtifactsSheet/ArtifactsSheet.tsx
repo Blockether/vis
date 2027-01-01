@@ -565,7 +565,7 @@ function FilterStrip({
   onPick: (label: string) => void;
 }) {
   return (
-    <div className="flex min-h-9 shrink-0 items-stretch border-b border-edge-strong bg-panel px-(--layout-gutter) mouse:min-h-8">
+    <div className="flex min-h-(--layout-header) shrink-0 items-stretch border-b border-edge-strong bg-panel px-(--layout-gutter)">
       <ToggleGroup type="single" variant="spaced" value={active} onValueChange={onPick}
         aria-label="Filter artifacts by kind"
         tabIndex={list.length ? undefined : 0}

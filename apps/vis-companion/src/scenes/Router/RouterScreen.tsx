@@ -526,7 +526,7 @@ function ModelDialog({ picker, options }: { picker: PickerView; options: Props }
         )}
         {providers !== null && onManageProvider && (
           <div className="sticky bottom-0 z-10 mt-auto shrink-0 border-t border-edge-strong bg-panel-2">
-            <Item className="min-h-9 min-w-0 gap-(--layout-md) py-0 text-muted mouse:min-h-8" onClick={() => manage()}>
+            <Item className="min-w-0 gap-(--layout-md) py-0 text-muted" onClick={() => manage()}>
               <PlusIcon className="size-(--icon-action)" />
               Add provider
             </Item>

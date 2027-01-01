@@ -27,7 +27,7 @@ function Control({ field, change }: { field: VisualField; change: (value: Visual
       return (
         <div className="flex w-40 max-w-3/5 shrink-0 items-center gap-(--layout-gap)">
           <RangeSlider aria-label={field.label} min={field.min} max={field.max} step={field.step}
-            value={field.value} className="min-h-7! flex-1" onChange={event => change(event.currentTarget.valueAsNumber)} />
+            value={field.value} className="flex-1" onChange={event => change(event.currentTarget.valueAsNumber)} />
           <span className="face-app type-ui figures-table text-dialog-hint">{field.value}{field.unit}</span>
         </div>
       );
@@ -173,7 +173,7 @@ export function VisualizationControls({ view, edit, prepare, expand, collapse, p
   if (!view.groups.length && count < 2 && !prepare && !expand && !collapse) return null;
   return (
     <div role="group" aria-label="Visualization controls" className={`max-h-[45dvh] w-full shrink-0 border-t border-edge ${open ? 'overflow-auto' : 'overflow-clip'}`}>
-      <div onMouseDown={keepKeyboard} className="grid min-h-8 px-(--layout-edge) grid-cols-[1fr_minmax(0,auto)_1fr] gap-x-(--layout-icon-gap) items-center">
+      <div onMouseDown={keepKeyboard} className="grid min-h-(--layout-control-height) px-(--layout-edge) grid-cols-[1fr_minmax(0,auto)_1fr] gap-x-(--layout-icon-gap) items-center">
         <SelectionActions prepare={prepare} picking={picking} picks={picks} togglePicking={togglePicking} />
         {count > 1 && <VariantPicker view={view} edit={edit} />}
         <ViewActions view={view} edit={edit} expand={expand} collapse={collapse} open={open} toggle={() => setOpen(!open)} />
@@ -181,7 +181,7 @@ export function VisualizationControls({ view, edit, prepare, expand, collapse, p
       {open && view.groups.map(group => (
         <SettingsItemList key={group.id} className="border-t border-edge px-(--layout-edge) py-(--layout-sm)">
           {!single && (
-            <div className="flex min-h-8 items-center justify-between gap-x-(--layout-gap)">
+            <div className="flex row-reach min-h-(--layout-header) items-center justify-between gap-x-(--layout-gap)">
               <span className="min-w-0 truncate face-app type-ui text-dialog-hint">{group.label || 'Design settings'}</span>
               <Button {...resetAction(() => edit({ group: group.id, reset: true }))} />
             </div>
@@ -189,7 +189,7 @@ export function VisualizationControls({ view, edit, prepare, expand, collapse, p
           {group.fields.map(field => (
             <Item as="div" key={field.id} className={field.type === 'color'
               ? 'grid min-w-0 gap-(--layout-sm) py-(--layout-xs)'
-              : 'flex min-h-8 items-center justify-between gap-x-(--layout-lg) py-(--layout-xs)'}
+              : 'flex row-reach min-h-(--layout-item) items-center justify-between gap-x-(--layout-lg)'}
               trailing={<Control field={field} change={value => edit({ group: group.id, field: field.id, value })} />}>
               <span className="min-w-0 break-words face-app type-ui emphasis-heading text-white">{field.label}</span>
             </Item>

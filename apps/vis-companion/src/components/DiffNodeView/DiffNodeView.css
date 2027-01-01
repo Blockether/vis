@@ -256,7 +256,7 @@
   align-items: center;
   gap: var(--layout-xs);
   padding: 0 var(--layout-sm);
-  min-height: 32px;
+  min-height: var(--layout-control-height);
 }
 
 .diff-toolbar-summary {
@@ -339,12 +339,8 @@
 }
 
 @media (width >= 40rem) and (pointer: fine) {
-  .diff-toolbar {
-    min-height: 28px;
-  }
-
   .diff-toolbar button.diff-command {
-    height: 24px;
+    height: var(--layout-inline-height);
     padding: 0 var(--layout-fixed-7);
   }
 }
@@ -552,7 +548,7 @@
   display: flex;
   gap: var(--layout-compact);
   align-items: center;
-  height: 32px;
+  height: var(--layout-header);
   padding: 0 var(--layout-sm);
 }
 
@@ -611,7 +607,7 @@
 
 @media (pointer: fine) {
   .diff-file-header {
-    height: 32px;
+    height: var(--layout-header);
   }
 
   .diff-copy {
@@ -658,7 +654,7 @@
   display: flex;
   min-width: 0;
   flex-shrink: 0;
-  min-height: var(--layout-field);
+  min-height: var(--layout-control-height);
   align-items: center;
 }
 

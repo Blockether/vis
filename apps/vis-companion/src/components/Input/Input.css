@@ -11,7 +11,11 @@
 /* Compact fields share a baseline and keep the full touch target. */
 @utility input-height {
   height: var(--layout-control-height);
-  /* Leave the whole line visible, including the larger iOS field font. */
+  @apply input-padding;
+}
+
+/* Leave the whole line visible, including the larger iOS field font. */
+@utility input-padding {
   padding-block: clamp(0px, calc((var(--layout-control-height) - 1lh) / 2 - var(--layout-pixel)), var(--layout-field-block));
 }
 

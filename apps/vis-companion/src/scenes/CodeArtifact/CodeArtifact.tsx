@@ -74,7 +74,7 @@ export const CodeArtifact = memo(function CodeArtifact({
           <FileLines file={file} path={name} notes={notes} />
         </div>
         {shared && mine.length > 0 && (
-          <div className="flex min-h-9 shrink-0 items-center gap-(--layout-md) border-t border-edge-strong edge-start edge-end pb-(--layout-safe-bottom) mouse:min-h-8">
+          <div className="flex min-h-(--layout-footer-height) shrink-0 items-center gap-(--layout-md) border-t border-edge-strong edge-start edge-end pb-(--layout-safe-bottom)">
             <p className="min-w-0 flex-1 truncate face-app type-document-caption text-dialog-hint">
               {mine.length === 1 ? `1 comment · ${commentLines(mine[0])}` : `${mine.length} comments`}
             </p>

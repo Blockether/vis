@@ -27,7 +27,7 @@ function SpaceRow({ space, onOpen }: LinkProps) {
     <li>
       <Button
         variant="plain"
-        className="flex min-h-11 w-full items-center gap-(--layout-gap) text-left hover:text-accent-ink mouse:min-h-8"
+        className="flex min-h-(--layout-touch-target) w-full items-center gap-(--layout-gap) text-left hover:text-accent-ink"
         aria-label={`${space.kind} Space ${space.name}`}
         aria-describedby={space.unread ? status : undefined}
         onClick={() => onOpen(space.id)}

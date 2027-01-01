@@ -195,7 +195,7 @@ function SessionTranscript({ data, client, top, onOpen }: {
                             variant="plain"
                             nativeClick
                             // A failed tool row jumps to its turn and keeps the scope next to the message.
-                            className="flex min-h-8 w-full min-w-0 items-baseline gap-(--layout-gap) text-left mouse:min-h-6 mouse:hover:text-accent-ink"
+                            className="flex min-h-(--layout-transcript-row) w-full min-w-0 items-baseline gap-(--layout-gap) text-left mouse:hover:text-accent-ink"
                             title={failure.message}
                             onClick={() => jumpToTurn(failure.turnId)}
                           >

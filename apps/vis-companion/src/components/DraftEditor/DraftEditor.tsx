@@ -129,13 +129,12 @@ export function DraftEditor({
       }}
     >
       {action}
-      <Input multiline
+      <Input multiline autoGrow
         ref={field}
         autoFocus={isFocusedOnOpen && !wasFocused}
         onFocus={() => setFocused(true)}
-        rows={1}
         placeholder={placeholder}
-        className="field-sizing-content min-h-0 flex-1 max-h-40 resize-none rounded-none border-0 bg-transparent px-0 py-(--layout-field-block) transition-none focus:ring-0 disabled:text-muted"
+        className="min-h-0 flex-1 max-h-40 rounded-none border-0 bg-transparent px-0 transition-none focus:ring-0 disabled:text-muted"
         value={text}
         aria-invalid={isTooLong || Boolean(failureReason) || undefined}
         aria-label={label}

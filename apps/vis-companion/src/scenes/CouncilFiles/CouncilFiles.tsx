@@ -30,7 +30,7 @@ export function CouncilFiles({ call, session }: { call: Call; session: string })
     <ul>
       {files.map(({ id, name, sentAt, mine }) => (
         <li key={id}>
-          <Button variant="plain" aria-expanded={open?.id === id} className="min-h-11 w-full text-left mouse:min-h-8"
+          <Button variant="plain" aria-expanded={open?.id === id} className="min-h-(--layout-touch-target) w-full text-left"
             onClick={() => show(id)}>
             {mine ? 'Sent' : 'Received'} · {stamp.format(sentAt)} · <bdi>{name}</bdi>
           </Button>

@@ -34,6 +34,24 @@ async function checkSections(page, names) {
   assert.deepEqual(chosen.filter(item => item.overflow > 1), [], 'Clipped sections');
 }
 
+async function checkControlHeights(page) {
+  const toolbars = page.locator('.diff-toolbar-controls, [aria-label="Visualization controls"] > :first-child');
+  const note = page.locator('#input textarea[aria-label="Note"]');
+  const draft = page.locator('#draft-editor .draft-row').first();
+  const checkHeight = async height => {
+    assert.deepEqual(await toolbars.evaluateAll(nodes => [...new Set(nodes.map(n => n.offsetHeight))]), [height]);
+    for (const field of [note, draft]) assert.equal(await field.evaluate(node => node.offsetHeight), height);
+  };
+  await checkHeight(28);
+  const heightOverride = await page.addStyleTag({ content: ':root { --height-md: 40px; }' });
+  try {
+    await checkHeight(40);
+  } finally {
+    await heightOverride.evaluate(style => style.remove());
+  }
+  await checkHeight(28);
+}
+
 async function checkLevelSlider(page) {
   const section = page.locator('#level-slider');
   const slider = section.getByRole('slider', { name: 'Thinking' });
@@ -546,6 +564,8 @@ try {
       if (!(await page.locator('header').first().getByRole('button', { name: 'Mode: Auto' }).count())) {
         assert.equal(await page.locator('html').getAttribute('data-theme'), theme);
       }
+      // Clicking outside a draft closes it. Measure the open examples before the first interaction.
+      if (!only.length) await checkControlHeights(page);
       if (!only.length || only.includes('LevelSlider')) await checkLevelSlider(page);
       await (only.length ? checkSections(page, only) : check(page));
       await checkContrast(page);

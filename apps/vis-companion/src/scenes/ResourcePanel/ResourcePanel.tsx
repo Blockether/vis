@@ -4,7 +4,7 @@ import type { GatewayClient } from '@/lib/gateway';
 import type { RunningProcesses } from '@/lib/wire.generated';
 import { onAway, onWake } from '@/lib/wake';
 import { AppIcon, ChevronIcon, RefreshIcon } from '@/components/Icons';
-import { ButtonBase } from '@/components/Button';
+import { Button, ButtonBase } from '@/components/Button';
 import { Popover, PopoverContent } from '@/components/Popover';
 
 type Metric = 'cpu_percent' | 'rss_bytes';
@@ -268,10 +268,12 @@ export function ResourcePanel({ client }: { client: GatewayClient }) {
     <Popover open={open} onOpenChange={setOpen}>
       <PopoverContent label="Memory and CPU utilization" size="browse"
         at={{ left: 0, bottom: 32 }} className="left-auto right-2 h-[min(40rem,70vh)] w-[min(26rem,calc(100vw-16px))] select-none type-detail text-fg figures-table outline-none">
-        <div className="flex min-h-10 items-center gap-(--layout-gap) border-b border-edge px-(--layout-gutter)">
+        <div className="flex row-reach min-h-(--layout-header) items-center gap-(--layout-gap) border-b border-edge px-(--layout-gutter)">
           <span className="emphasis-label">Memory and CPU utilization</span>
-          <ButtonBase type="button" aria-label="Refresh resources" disabled={busy} onClick={() => setRefresh(refresh + 1)}
-            className="app-focus-ring ml-auto grid size-8 place-items-center text-muted hover:text-fg"><RefreshIcon isBusy={busy} className="size-(--icon-action)" /></ButtonBase>
+          <Button variant="plain" size="icon" aria-label="Refresh resources" disabled={busy} onClick={() => setRefresh(refresh + 1)}
+            className="ml-auto">
+            <RefreshIcon isBusy={busy} className="size-(--icon-action)" />
+          </Button>
         </div>
         {failed && <p role="alert" className="px-(--layout-gutter) py-(--layout-sm) text-warn">{snapshot ? 'Refresh failed. Showing the last reading.' : 'Resources unavailable.'}</p>}
         {snapshot ? <ProcessList client={client} snapshot={shareOfCores(snapshot)} /> : !failed && <p className="p-(--layout-md) text-muted">Loading resources…</p>}

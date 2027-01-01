@@ -186,7 +186,7 @@ export function MemberHome({ call, guest = false, onOpenSessions }: {
         {sessions.map(row => (
           <li key={row.id}>
             <Button variant="plain" aria-pressed={open?.project === id && open.session === row.id}
-              className="flex min-h-11 w-full items-center gap-(--layout-gap) text-left mouse:min-h-8 mouse:hover:bg-hover"
+              className="flex min-h-(--layout-touch-target) w-full items-center gap-(--layout-gap) text-left mouse:hover:bg-hover"
               onClick={() => setOpen({ project: id, session: row.id })}>
               <MessageIcon className="size-(--icon-row) shrink-0" />
               <bdi className="truncate">{sessionTitle(row.title)}</bdi>

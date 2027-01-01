@@ -84,7 +84,7 @@ export function ProjectFiles({ call, project }: { call: Call; project: string })
       {found.paths.map(path => (
         <li key={path}>
           <Button variant="plain" aria-pressed={open?.path === path}
-            className="min-h-11 w-full text-left mouse:min-h-8 mouse:hover:bg-hover" onClick={() => { void show(path); }}>
+            className="min-h-(--layout-touch-target) w-full text-left mouse:hover:bg-hover" onClick={() => { void show(path); }}>
             <bdi className="truncate">{path}</bdi>
           </Button>
         </li>
