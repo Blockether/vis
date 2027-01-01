@@ -118,6 +118,8 @@ function referencePages(server: ViteDevServer) {
     if (inputs.has(file)) catalog.change();
   });
 
+  // The manual reuses unchanged buffers across saves. Invalidate those pages if Vite replaces the renderer.
+  const rendered = new WeakMap<Buffer, { render: (html: string, file: string) => string; html: string }>();
   return async (url: string, response: ServerResponse) => {
     const path = url.split('?')[0];
     // Let the first render reuse font preloads. Other preview assets must always reflect the last save.
@@ -145,10 +147,17 @@ function referencePages(server: ViteDevServer) {
       response.end(body);
       return;
     }
-    const html = body.toString().replaceAll('href="/openapi.json"', 'href="openapi.json"');
-    if (new URLSearchParams(url.split('?')[1]).has('article')) return response.end(html);
+    const { renderPreview } = await server.ssrLoadModule('/scripts/prerender-preview.mjs');
+    let cached = rendered.get(body);
+    if (!cached || cached.render !== renderPreview) {
+      const raw = body.toString().replaceAll('href="/openapi.json"', 'href="openapi.json"');
+      cached = { render: renderPreview, html: renderPreview(raw, name) };
+      rendered.set(body, cached);
+    }
+    const styles = '<link rel="stylesheet" href="/src/index.css?direct">' +
+      '<link rel="stylesheet" href="/src/design/reference.css?direct">';
     const entry = '<script data-reference-entry type="module" src="/src/design/main.tsx"></script>';
-    const page = html.replace('</head>', manualHead + entry + '</head>');
+    const page = cached.html.replace('</head>', manualHead + styles + entry + '</head>');
     response.end(await server.transformIndexHtml('/docs/' + name, page));
   };
 }

@@ -8,18 +8,6 @@ const design = (path: string) => path === '/design/' || (docs !== '/' && path ==
 const manual = (path: string) => path === docs ||
   (path.startsWith(docs) && /^[\w.-]+\.html$/.test(path.slice(docs.length)));
 
-// A stalled font request must not block reading. Both faces are preloaded in the head.
-async function manualFonts() {
-  const fonts = Promise.allSettled([
-    document.fonts.load('14px "Hanken Grotesk"'),
-    document.fonts.load('14px "JetBrains Mono"'),
-  ]);
-  let timer: number | undefined;
-  const limit = new Promise<void>(resolve => { timer = window.setTimeout(resolve, 1200); });
-  await Promise.race([fonts, limit]);
-  window.clearTimeout(timer);
-}
-
 async function load(url: URL, first: boolean): Promise<ReferencePage> {
   const path = url.pathname;
   if (design(path)) {
@@ -31,7 +19,7 @@ async function load(url: URL, first: boolean): Promise<ReferencePage> {
     const [{ sdkPages }, catalog] = await Promise.all([import('./sdkPages'), pluginCatalog()]);
     return sdkPages(catalog)(url);
   }
-  const [{ manualPage }] = await Promise.all([import('./manualPage'), first && manualFonts()]);
+  const { manualPage } = await import('./manualPage');
   return manualPage(url, first);
 }
 
@@ -57,10 +45,7 @@ async function navigate(url: URL, mode: 'visit' | 'push' | 'refresh' = 'visit') 
     active = page;
   } catch (error) {
     if (request !== sequence) return;
-    if (!active) {
-      window.dispatchEvent(new Event('vis:manual-failed'));
-      throw error;
-    }
+    if (!active) throw error;
     if (mode === 'refresh') { console.error(error); return; }
     if (mode === 'push') location.assign(url);
     else location.reload();
@@ -82,8 +67,7 @@ document.addEventListener('click', event => {
 });
 
 window.addEventListener('popstate', () => void navigate(new URL(location.href)));
-// If the portal stylesheet failed, keep the standalone manual and its native navigation.
-if (!document.querySelector<HTMLLinkElement>('link[data-reference-style]')?.disabled) void navigate(new URL(location.href));
+void navigate(new URL(location.href));
 
 import.meta.hot?.on('vis:reference', (target: string) => {
   const section = target === 'sdk' ? 'sdk' : 'docs';

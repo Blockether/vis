@@ -23,15 +23,19 @@ export function ThemePicker({ theme, onTheme, saving, iconOnly = false }: ThemeP
   );
 }
 
-export function AppearancePickers({ theme, onTheme }: ThemeProps) {
+const modeIcons = { Auto: DeviceIcon, Light: SunIcon, Dark: MoonIcon };
+
+export function AppearancePickers({ theme, onTheme, prerendered }: ThemeProps & { prerendered: boolean }) {
   const { family, mode } = themeSelection(theme) ?? { family: defaultFamily, mode: 'Auto' };
   const modes = themeModes(family);
-  const Icon = { Auto: DeviceIcon, Light: SunIcon, Dark: MoonIcon }[mode];
+  const Icon = modeIcons[mode];
   const next = modes[(modes.findIndex(item => item.mode === mode) + 1) % modes.length];
   return <>
     {modes.length > 1 && <Button variant="ghost" size="icon"
       aria-label={`Mode: ${mode}`} title={`Switch to ${next.mode}`} onClick={() => onTheme(next.pref)}>
-      <Icon className={iconSize.action} />
+      {prerendered ? Object.entries(modeIcons).map(([name, Glyph]) =>
+        <span key={name} data-initial-icon={name}><Glyph className={iconSize.action} /></span>,
+      ) : <Icon className={iconSize.action} />}
     </Button>}
     <ThemePicker theme={theme} onTheme={onTheme} saving={false} iconOnly />
   </>;

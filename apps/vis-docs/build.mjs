@@ -35,7 +35,7 @@ for (const page of pages) {
       markdown: '/' + page.slug + '.md',
     }),
   );
-  attachManual(document);
+  attachManual(document, page.slug + '.html');
   await writeFile(file, dom.serialize());
   dom.window.close();
   await writeFile(new URL(page.slug + '.md', dist), page.md);

@@ -4,20 +4,33 @@ import assert from 'node:assert/strict';
 export async function checkManualPaint(page, url, entry) {
   const { promise, resolve } = Promise.withResolvers();
   await page.route(entry, async route => { await promise; await route.fallback(); }, { times: 1 });
+  const layout = page.locator('[data-reference-layout="docs"]');
+  const header = layout.locator('header').first();
+  const article = layout.locator('article.content');
+  const bounds = () => Promise.all([header.boundingBox(), article.locator('h1').first().boundingBox()]);
+  let before;
+  let nodes;
   try {
     await page.goto(url, { waitUntil: 'commit' });
     await page.locator('article.content').waitFor({ state: 'attached' });
-    await page.waitForFunction(() => document.readyState !== 'loading');
-    assert(!await page.locator('header.top').isVisible(), 'Never paint the standalone GitHub header');
-    assert(!await page.locator('.shell').isVisible(), 'Do not paint the standalone manual before React');
+    await page.waitForFunction(() => document.readyState !== 'loading' &&
+      [...document.querySelectorAll('link[rel=stylesheet]')].every(link => link.sheet));
+    assert(await header.isVisible(), 'The real Docs header must be visible before React');
+    assert(await article.isVisible(), 'The article must be readable before React');
+    assert.equal(await page.locator('header.top, .shell').count(), 0, 'Render only one manual');
     assert.equal(await page.locator('html').getAttribute('data-theme'), 'blockether-dark');
+    await page.waitForFunction(() => ['Hanken Grotesk', 'JetBrains Mono'].every(name =>
+      [...document.fonts].some(face => face.family.includes(name) && face.status === 'loaded')), undefined, { polling: 25 });
+    assert(await header.locator('[data-initial-icon="Dark"] svg').isVisible(), 'The correct theme icon is visible before hydration');
+    before = await bounds();
+    nodes = await layout.evaluateHandle(el => [el, el.querySelector('header'), el.querySelector('article')]);
   } finally {
     resolve();
   }
-  await page.locator('[data-reference-layout="docs"] article').waitFor();
-  const fonts = await page.evaluate(() => [...document.fonts]
-    .filter(font => font.status === 'loaded').map(font => font.family.replaceAll(/['"]/g, '')));
-  assert(fonts.includes('Hanken Grotesk') && fonts.includes('JetBrains Mono'), 'Use the manual fonts on the first frame');
+  await layout.locator('[data-code-copy]').first().waitFor();
+  assert(await nodes.evaluate(elements => elements.every(el => el.isConnected)), 'Hydrate the existing document');
+  assert.deepEqual(await bounds(), before, 'The header and article must not move during hydration');
+  await nodes.dispose();
   const sources = await page.evaluate(() => performance.getEntriesByType('resource')
     .map(entry => entry.name).filter(name => /\/(hanken-grotesk|jetbrains-mono)(-[\w]+)?\.woff2$/.test(name)));
   assert.equal(new Set(sources).size, 2, 'The manual and the portal use the same font URLs');
@@ -28,7 +41,7 @@ export async function checkManual(browser, base, options) {
   await checkManualPaint(page, base + 'docs/?theme=blockether-dark', '**/src/design/main.tsx*');
   await page.route('**/src/design/main.tsx*', route => route.abort(), { times: 1 });
   await page.goto(base + 'docs/quickstart.html');
-  assert(await page.locator('.shell article.content h1').isVisible(), 'A failed portal leaves the article readable');
+  assert(await page.locator('[data-reference-layout] article.content h1').isVisible(), 'A failed portal leaves the article readable');
   const response = await page.goto(base + 'docs/');
   assert(response?.ok(), 'Open the manual on the design origin');
   const html = await response.text();
@@ -49,6 +62,7 @@ export async function checkManual(browser, base, options) {
   assert.equal(await bullet.evaluate(marker), '"•"', 'Manual lists use the Markdown bullet');
   const example = page.locator('.code-example:has(pre > code)').first();
   const copy = example.getByRole('button', { name: 'Copy code' });
+  await copy.waitFor();
   assert.equal(await copy.count(), 1, 'One design system copy action per example');
   const layout = await example.evaluate(block => {
     const pre = block.querySelector('pre').getBoundingClientRect();

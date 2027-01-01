@@ -1,5 +1,5 @@
 import { createElement } from 'react';
-import { createRoot } from 'react-dom/client';
+import { createRoot, hydrateRoot, type Root } from 'react-dom/client';
 import { referenceTheme } from './referenceTheme';
 import { followSystemTheme, paintThemePref } from '@/lib/theme';
 import { DesignLayout, type ReferencePage } from './DesignLayout';
@@ -9,14 +9,15 @@ export function renderer() {
   const theme = referenceTheme();
   paintThemePref(theme);
   followSystemTheme();
-  let mount = document.getElementById('root');
-  if (!mount) {
-    mount = document.createElement('div');
-    mount.id = 'root';
-    document.body.replaceChildren(mount);
-    const original = document.querySelector<HTMLLinkElement>('link[href="assets/theme.css"]');
-    if (original) original.disabled = true;
-  }
-  const root = createRoot(mount);
-  return (page: ReferencePage) => root.render(createElement(DesignLayout, { page, initial: theme }));
+  const mount = document.getElementById('root')!;
+  let root: Root | undefined;
+  return (page: ReferencePage) => {
+    const layout = createElement(DesignLayout, { page, initial: theme });
+    if (!root && mount.hasAttribute('data-prerendered')) {
+      root = hydrateRoot(mount, layout);
+    } else {
+      root ??= createRoot(mount);
+      root.render(layout);
+    }
+  };
 }

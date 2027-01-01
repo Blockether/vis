@@ -25,7 +25,7 @@ export async function verifyDeployment(hostname) {
   for (let attempt = 0; attempt < 8; attempt++) {
     try {
       for (const [path, marker] of [
-        ['/', 'data-index="assets/search.json"'],
+        ['/', 'data-reference-layout="docs"'],
         ['/quickstart.html', 'Quickstart'],
         ['/assets/search.json', '"pages"'],
         ['/python-sdk-api/blockether/vis.html', 'id="Client"'],

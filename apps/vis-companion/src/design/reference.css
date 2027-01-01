@@ -4,8 +4,24 @@
   --reference-mono: 'JetBrains Mono', monospace;
   font-family: var(--reference-mono);
 }
+[data-reference-layout] > div > aside nav h2 {
+  border-top-color: var(--color-edge-strong);
+  background-color: color-mix(in oklab, var(--color-ink), var(--color-fg) 6%);
+  color: color-mix(in oklab, var(--color-ink), var(--color-fg) 80%);
+}
 [data-reference-layout] > header {
   grid-template-rows: calc(max(var(--layout-header), var(--layout-compact-min)) - var(--layout-pixel));
+}
+/* The static header cannot read session storage. The head selects its matching icon. */
+[data-initial-icon],
+[data-initial-mode="fixed"] button:has([data-initial-icon]) {
+  display: none;
+}
+html:not([data-initial-mode]) [data-initial-icon="Auto"],
+[data-initial-mode="Auto"] [data-initial-icon="Auto"],
+[data-initial-mode="Light"] [data-initial-icon="Light"],
+[data-initial-mode="Dark"] [data-initial-icon="Dark"] {
+  display: contents;
 }
 #reference-search > [data-slot="search-input"] {
   margin: 0;
@@ -19,7 +35,7 @@
     overflow: clip;
     height: var(--layout-touch-target);
   }
-  #reference-search[inert] {
+  #reference-search[data-closed] {
     height: 0;
     opacity: 0;
     visibility: hidden;
@@ -28,7 +44,7 @@
     #reference-search {
       transition: height var(--control-duration) ease-out, opacity var(--zoom-duration) ease-out;
     }
-    #reference-search[inert] {
+    #reference-search[data-closed] {
       transition: height var(--control-duration) ease-in-out, opacity var(--zoom-duration) ease-in,
         visibility 0s var(--control-duration);
     }

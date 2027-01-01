@@ -55,7 +55,5 @@ export async function renderManual(repoRoot: string, out: string, stagedPackages
 
 export function articleCss(css: string) {
   const scoped = css.replace(/@font-face\s*\{[^}]*\}/g, '').replaceAll(':root', ':scope');
-  return 'html[data-manual-pending] body { background: transparent }\n' +
-    'html[data-manual-pending] body > :not(#root) { display: none }\n' +
-    '@scope (.manual-content) to ([data-code-copy]) {\n' + scoped + '\n}';
+  return '@scope (.manual-content) to ([data-code-copy]) {\n' + scoped + '\n}';
 }

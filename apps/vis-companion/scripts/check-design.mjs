@@ -252,14 +252,20 @@ async function check(page) {
   await spacingVariables.click();
   assert.deepEqual(await spacing.locator('[data-preview] code').allTextContents(),
     sizes.map(size => '--space-' + size.toLowerCase()));
-  assert(await page.locator('nav h2').evaluateAll(nodes =>
-    nodes.length > 0 && nodes.every(node => {
+  assert(await page.locator('nav h2').evaluateAll(nodes => {
+    const probe = document.createElement('span');
+    probe.style.borderTopColor = 'var(--color-edge-strong)';
+    nodes[0]?.append(probe);
+    const edge = getComputedStyle(probe).borderTopColor;
+    probe.remove();
+    return nodes.length > 0 && nodes.every(node => {
       const css = getComputedStyle(node);
       return css.backgroundColor !== getComputedStyle(node.closest('aside')).backgroundColor
         && css.color !== getComputedStyle(node.closest('nav')).color && Number(css.fontWeight) >= 600 && parseFloat(css.borderBottomWidth) > 0
         && parseFloat(css.borderTopWidth) > 0 && css.borderTopColor !== css.borderBottomColor
-        && node.style.borderTopColor === 'var(--color-edge-strong)';
-    })));
+        && css.borderTopColor === edge;
+    });
+  }));
   const header = page.locator('header').first();
   const mode = header.getByRole('button', { name: /^Mode: / });
   const initialMode = await mode.getAttribute('aria-label');

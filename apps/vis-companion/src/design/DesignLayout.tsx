@@ -1,9 +1,10 @@
-import { useLayoutEffect, useRef, useState, type ReactNode } from 'react';
+import { useLayoutEffect, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
 import { CodeIcon, PaletteIcon, PluginIcon, SidebarIcon } from '@/components/Icons/Icons';
 import { Button } from '@/components/Button/Button';
 import { useMediaMatch } from '@/lib/fit-rows';
 import { iconSize } from '@/lib/ui/classes';
 import { SearchInput, SearchTrigger } from '@/components/SearchInput/SearchInput';
+import { AUTO_THEME_PREF } from '../lib/themes.generated';
 import { paintThemePref } from '../lib/theme';
 import { AppearancePickers } from '@/scenes/Settings/AppearancePickers';
 import { manualHref } from './reference';
@@ -19,7 +20,7 @@ function ReferenceLinks({ section, theme }: { section: Reference; theme: string 
     className="shrink-0 border-b border-edge py-(--layout-xs)">
     {references.map(({ id, path, title }) => {
       const href = id === 'docs' && section === 'docs' ? './'
-        : id === 'docs' ? manualHref('') : location.protocol === 'file:' ? 'https://vis.blockether.com' + path : path;
+        : id === 'docs' ? manualHref('') : globalThis.location?.protocol === 'file:' ? 'https://vis.blockether.com' + path : path;
       const Icon = id === 'sdk' ? CodeIcon : PaletteIcon;
       return <a key={id} href={href + '?theme=' + encodeURIComponent(theme)}
         aria-current={section === id ? 'page' : undefined}
@@ -49,7 +50,7 @@ function useNavigation({ section, theme, entries, current, close, sections, sdkE
   const sdk = sdkEntries ?? remoteSdk;
   const [errors, setErrors] = useState<string[]>([]);
   const [started, start] = useState(false);
-  const offline = location.protocol === 'file:';
+  const offline = globalThis.location?.protocol === 'file:';
   const term = query.trim().toLowerCase();
   const load = () => { if (!offline) start(true); };
   useLayoutEffect(() => {
@@ -116,12 +117,7 @@ function useNavigation({ section, theme, entries, current, close, sections, sdkE
       {!loading && !filtered.length && <p className="p-(--layout-md) text-dialog-hint">No matching sections</p>}
       {filtered.map(({ group, label, id, href }, index) => <div key={id}>
         {group !== filtered[index - 1]?.group && (
-          <h2 className="border-y border-edge px-(--layout-lg) py-(--layout-sm) type-ui emphasis-strong"
-            style={{
-              borderTopColor: 'var(--color-edge-strong)',
-              backgroundColor: 'color-mix(in oklab, var(--color-ink), var(--color-fg) 6%)',
-              color: 'color-mix(in oklab, var(--color-ink), var(--color-fg) 80%)',
-            }}>{group}</h2>
+          <h2 className="border-y border-edge px-(--layout-lg) py-(--layout-sm) type-ui emphasis-strong">{group}</h2>
         )}
         <a href={href ?? '#' + id} ref={current === id ? active : undefined} onClick={() => { if (compact) setQuery(''); close(); }}
           aria-current={current === id ? 'location' : undefined}
@@ -151,6 +147,9 @@ export type ReferencePage = {
   children: ReactNode;
 };
 
+// The HTML has one neutral set of controls. The head has already painted the reader's palette.
+const subscribe = () => () => {};
+
 /** Reference pages share the header, search, theme and mobile navigation. */
 export function DesignLayout({ page, initial }: { page: ReferencePage; initial: string }) {
   const { section, navigation, children } = page;
@@ -159,6 +158,8 @@ export function DesignLayout({ page, initial }: { page: ReferencePage; initial: 
   const [visible, setVisible] = useState('');
   const title = references.find(item => item.id === section)!.title;
   const [theme, setTheme] = useState(initial);
+  const prerendered = useSyncExternalStore(subscribe, () => false, () => true);
+  const controlsTheme = prerendered ? AUTO_THEME_PREF : theme;
   const [expanded, setExpanded] = useState(false);
 
   const compact = !useMediaMatch('(min-width: 48rem)');
@@ -196,9 +197,10 @@ export function DesignLayout({ page, initial }: { page: ReferencePage; initial: 
 
   useLayoutEffect(() => {
     const node = main.current!;
-    node.scrollTop = page.restore ?? 0;
+    const existing = node.closest('[data-prerendered]');
+    if (existing) existing.removeAttribute('data-prerendered');
+    else node.scrollTop = page.restore ?? 0;
     document.title = page.title ?? title;
-    if (document.documentElement.hasAttribute('data-manual-pending')) window.dispatchEvent(new Event('vis:manual-ready'));
     if (section !== 'design') return;
     const items = [...node.querySelectorAll<HTMLElement>('[data-group] > [data-example], [data-design-item]')];
     setExamples(items.map(({ id, dataset, parentElement }) => ({
@@ -252,7 +254,7 @@ export function DesignLayout({ page, initial }: { page: ReferencePage; initial: 
 
   useLayoutEffect(() => {
     paintThemePref(theme);
-    if (location.protocol === 'file:') return;
+    if (globalThis.location?.protocol === 'file:') return;
     const url = new URL(location.href);
     url.searchParams.set('theme', theme);
     if (section === 'docs') {
@@ -271,18 +273,18 @@ export function DesignLayout({ page, initial }: { page: ReferencePage; initial: 
           src={page.logo ?? (import.meta.env.DEV ? '/vis-logo.png' : '/vis-cut-48.png')} alt="Vis" />
         <h1 className="mr-auto min-w-0 truncate type-title emphasis-heading">{title}</h1>
       </div>
-      <div id="reference-search" inert={compact && !searchOpen}
+      <div id="reference-search" data-closed={!searchOpen || undefined}
         className="col-span-full row-start-2 w-full min-w-0 md:col-span-1 md:col-start-2 md:row-start-1">{search}</div>
       <div className="ml-auto grid min-w-0 auto-cols-(--layout-touch-target) grid-flow-col place-items-center md:flex md:gap-(--layout-xxl) md:pr-(--layout-xs)">
-        {compact && <SearchTrigger ref={trigger} iconOnly label="Search"
+        <div className="contents md:hidden"><SearchTrigger ref={trigger} iconOnly label="Search"
           aria-controls="reference-search" aria-expanded={searchOpen}
-          onPress={() => searchOpen ? dismiss() : setSearchOpen(true)} />}
-        <AppearancePickers theme={theme} onTheme={setTheme} />
+          onPress={() => searchOpen ? dismiss() : setSearchOpen(true)} /></div>
+        <AppearancePickers prerendered={prerendered} theme={controlsTheme} onTheme={setTheme} />
       </div>
     </header>
     <div className="relative flex min-h-0 flex-1">
       <aside className={(expanded ? 'flex' : 'hidden') + ' absolute inset-0 z-10 flex-col border-r border-edge bg-ink md:static md:flex md:w-60 md:shrink-0'}>
-        <ReferenceLinks section={section} theme={theme} />
+        <ReferenceLinks section={section} theme={controlsTheme} />
         {links}
       </aside>
       <main ref={main} className="min-w-0 flex-1 overflow-auto">

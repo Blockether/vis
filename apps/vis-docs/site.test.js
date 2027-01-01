@@ -23,19 +23,19 @@ test('Getting Started links to real steps and keeps advanced guides reachable', 
   const home = new JSDOM(readFileSync('dist/index.html', 'utf8'));
   const start = new JSDOM(readFileSync('dist/quickstart.html', 'utf8'));
   try {
-    const nav = home.window.document.querySelector('.nav');
-    expect([...nav.querySelectorAll(':scope > a')].map((a) => a.textContent)).toEqual([
+    const nav = home.window.document.querySelector('nav[aria-label="Manual sections"]');
+    const gettingStarted = [...nav.children].slice(0, 4);
+    expect(gettingStarted.map(row => row.querySelector('a').textContent)).toEqual([
       'Overview', 'Installation', 'First session', 'Connect Companion',
     ]);
-    expect(nav.querySelector(':scope > a[href="plugin-packages.html"]')).toBeNull();
-    expect(nav.querySelector('.nav-grp a[href="plugin-packages.html"]').textContent).toBe('Install plugins');
-    for (const step of nav.querySelectorAll('[data-step]')) {
+    expect(nav.children[4].querySelector('h2').textContent).toBe('Use Vis');
+    expect(nav.querySelector('a[href="plugin-packages.html"]').textContent).toBe('Install plugins');
+    for (const step of nav.querySelectorAll('a[href^="quickstart.html#"]')) {
       const [page, id] = step.getAttribute('href').split('#');
       expect(page).toBe('quickstart.html');
       expect(start.window.document.getElementById(id)?.tagName).toBe('H2');
     }
-    expect(nav.querySelector('.more-guides').open).toBe(false);
-    expect(nav.querySelector('.more-guides a[href="python-sdk.html"]')).not.toBeNull();
+    expect(nav.querySelector('a[href="python-sdk.html"]')).not.toBeNull();
   } finally {
     home.window.close();
     start.window.close();
@@ -98,8 +98,8 @@ test.skipIf(runtimePages.length === 0)('the staged packages supply the public ru
   const source = JSON.parse(readFileSync('../../target/docs-source.json', 'utf8'));
   const home = new JSDOM(readFileSync('dist/index.html', 'utf8'));
   try {
-    const nav = home.window.document.querySelector('.nav');
-    const section = [...nav.querySelectorAll('.nav-sec')].find(
+    const nav = home.window.document.querySelector('nav[aria-label="Manual sections"]');
+    const section = [...nav.querySelectorAll('h2')].find(
       (heading) => heading.textContent === 'Runtime manuals',
     );
     expect(section).toBeDefined();
@@ -108,7 +108,7 @@ test.skipIf(runtimePages.length === 0)('the staged packages supply the public ru
       expect(page).toMatchObject({ title, blurb, section: 'Runtime manuals' });
       expect(htmlFiles).toContain(`${handle}.html`);
       expect(readFileSync(`dist/${handle}.md`, 'utf8')).toBe(page.md);
-      expect(nav.querySelector(`.nav-grp a[href="${handle}.html"]`).textContent).toBe(label ?? title);
+      expect(nav.querySelector(`a[href="${handle}.html"]`).textContent).toBe(label ?? title);
     }
   } finally {
     home.window.close();
@@ -171,7 +171,12 @@ test('the canonical renderer builds documentation, with one exact CSS and no inl
       const start = document.head.querySelector('script[data-manual-start]');
       expect(start?.getAttribute('src')).toBe('manual-start.js');
       expect(start.matches('[async], [defer], [type="module"]')).toBe(false);
-      expect(document.head.querySelector('[data-reference-style]').media).toBe('(scripting: enabled)');
+      expect(document.head.querySelector('[data-reference-style]').media).toBe('');
+      expect(document.querySelector('header.top, .shell, link[href="assets/theme.css"]')).toBeNull();
+      const layout = document.querySelector('#root[data-prerendered] > [data-reference-layout="docs"]');
+      expect(layout.querySelector('header h1').textContent).toBe('Docs');
+      expect(layout.querySelector('main article.content h1')).not.toBeNull();
+      expect(layout.querySelectorAll('main .foot')).toHaveLength(1);
       expect([...document.querySelectorAll('script[src]')].map(script => script.getAttribute('src'))).toEqual(['manual-start.js', entry]);
       for (const node of document.querySelectorAll('a[href], link[href], script[src], img[src]')) {
         const url = new URL(
@@ -205,7 +210,7 @@ test('the manual search index covers every page and answers with reachable ancho
   const dom = new JSDOM(readFileSync('dist/index.html', 'utf8'));
   try {
     expect(
-      dom.window.document.querySelector('.search[data-index="assets/search.json"] input[type="search"]'),
+      dom.window.document.querySelector('header #reference-search input[type="search"]'),
     ).not.toBeNull();
   } finally {
     dom.window.close();

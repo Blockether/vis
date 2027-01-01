@@ -8,21 +8,25 @@ import references from '../vis-companion/src/design/references.json' with { type
 
 export async function buildPortal(dist) {
   const assets = await buildReferences(fileURLToPath(new URL('reference/', dist)));
-  function attach(document, section) {
+  function attach(document, section, file) {
     document.documentElement.dataset.reference = section;
     const prefix = section === 'docs' ? '' : '../';
-    const links = document.createElement('nav');
-    links.dataset.referenceLinks = '';
-    links.setAttribute('aria-label', 'Vis references');
-    for (const { id, title, path } of references) {
-      const link = document.createElement('a');
-      link.textContent = title;
-      link.href = path;
-      if (id === section) link.setAttribute('aria-current', 'page');
-      links.append(link);
-    }
     const manual = section === 'docs';
-    document.querySelector(manual ? '.side' : '#root').prepend(links);
+    if (manual) {
+      assets.prerender(document, file, '/vis-cut-48.png');
+    } else {
+      const links = document.createElement('nav');
+      links.dataset.referenceLinks = '';
+      links.setAttribute('aria-label', 'Vis references');
+      for (const { id, title, path } of references) {
+        const link = document.createElement('a');
+        link.textContent = title;
+        link.href = path;
+        if (id === section) link.setAttribute('aria-current', 'page');
+        links.append(link);
+      }
+      document.querySelector('#root').prepend(links);
+    }
     document.head.insertAdjacentHTML('beforeend', manual
       ? manualHead
       : '<link rel="stylesheet" href="../assets/fonts/faces.css">');
@@ -30,7 +34,6 @@ export async function buildPortal(dist) {
     style.rel = 'stylesheet';
     style.href = prefix + 'reference/' + assets.css;
     style.dataset.referenceStyle = '';
-    if (manual) style.media = '(scripting: enabled)';
     document.head.append(style);
     const script = document.createElement('script');
     script.type = 'module';
@@ -59,5 +62,5 @@ export async function buildPortal(dist) {
     await writeFile(new URL('index.html', dir), dom.serialize());
     dom.window.close();
   }
-  return document => attach(document, 'docs');
+  return (document, file) => attach(document, 'docs', file);
 }

@@ -1,4 +1,6 @@
 import { designMetadataPlugin } from './design-metadata.ts';
+import { mkdtemp, rm } from 'node:fs/promises';
+import { pathToFileURL } from 'node:url';
 import { join, resolve } from 'node:path';
 import { build } from 'vite';
 import tailwindcss from '@tailwindcss/vite';
@@ -27,14 +29,17 @@ function gallerySamples(root) {
 // The gallery's examples and source code stay out of the manual's startup path.
 export async function buildReferences(outDir) {
   const root = resolve(import.meta.dirname, '..');
-  const { output } = await build({
-    root, base: './', configFile: false, publicDir: false, envFile: false, envPrefix: [], logLevel: 'error',
+  const shared = {
+    root, configFile: false, publicDir: false, envFile: false, envPrefix: [], logLevel: 'error',
     resolve: { alias: { '@': join(root, 'src') } },
     define: {
       __VIS_APP_VERSION__: JSON.stringify(pkg.version),
       __VIS_APP_BUILD_NUMBER__: '"reference"',
       __VIS_APP_BUILD_COMMIT__: '"reference"',
     },
+  };
+  const { output } = await build({
+    ...shared, base: './',
     plugins: [designMetadataPlugin(), gallerySamples(root), tailwindcss()],
     build: {
       outDir, emptyOutDir: true, assetsInlineLimit: 0, cssCodeSplit: false,
@@ -52,5 +57,19 @@ export async function buildReferences(outDir) {
   for (const name of ['portal', 'css']) {
     if (!result[name]) throw Error('Missing reference asset: ' + name);
   }
-  return result;
+  // Keep the server entry outside the public directory. It only runs during generation.
+  const temp = await mkdtemp(join(root, 'node_modules/.vis-prerender-'));
+  try {
+    await build({
+      ...shared,
+      build: {
+        ssr: join(root, 'src/design/prerender.ts'), outDir: temp,
+        rolldownOptions: { output: { entryFileNames: 'prerender.mjs' } },
+      },
+    });
+    const { prerender } = await import(pathToFileURL(join(temp, 'prerender.mjs')));
+    return { ...result, prerender };
+  } finally {
+    await rm(temp, { recursive: true, force: true });
+  }
 }
