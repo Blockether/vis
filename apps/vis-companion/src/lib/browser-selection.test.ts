@@ -265,7 +265,7 @@ it('keeps an element selector when dragging inside one visible control', () => {
   expect(sent()).toMatchObject({ label: 'Save', path: 'button#submit' });
 });
 
-it('repositions numbered markers after scrolling and reopens the selected one', () => {
+it.each([true, false])('reopens the selected marker once after scrolling (click follows release: %s)', click => {
   document.body.innerHTML = '<button id="a">One</button><button id="b">Two</button>';
   const before = document.documentElement.outerHTML;
   let y = 90;
@@ -288,10 +288,12 @@ it('repositions numbered markers after scrolling and reopens the selected one', 
   expect(emit).toHaveBeenLastCalledWith({
     kind: 'position', path: 'button#b', rect: { x: 30, y: 70, width: 80, height: 22 },
   });
-  for (const type of ['pointerdown', 'pointerup', 'click']) {
-    pins[1]!.dispatchEvent(new MouseEvent(type, { bubbles: true, cancelable: true }));
-  }
-  expect(emit).toHaveBeenCalledWith(expect.objectContaining({ kind: 'selection', pin: 2, path: 'button#b' }));
+  emit.mockClear();
+  pins[1]!.dispatchEvent(new MouseEvent('pointerdown', { bubbles: true, cancelable: true, clientX: 5, clientY: 5 }));
+  send('pointerup');
+  if (click) send('click');
+  vi.advanceTimersByTime(1);
+  expect(emit).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ kind: 'selection', pin: 2, path: 'button#b' }));
   expect(host.location.href).toBe(START);
   expectClean(before);
 });

@@ -278,6 +278,12 @@
         press = start;
         // Mobile WebKit suppresses the click after a captured touch.
         if (event.pointerType === 'touch') confirm();
+        else if (press.marker) {
+          // WebKit can also omit a mouse click on a pin in a frame.
+          // Keep the overlay up for the click when it does arrive.
+          const released = press;
+          timer = setTimeout(() => { if (press === released) confirm(); });
+        }
       }
       start = null;
     } else if (type === 'click' && press) {
