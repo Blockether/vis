@@ -587,7 +587,13 @@ fn read<'a>(g: &'a Gateway, req: &'a Request, p: Params<'a>) -> ApiFuture<'a, Re
     })
 }
 
+// Plugin drafts have durable history by ID, outside chat navigation and search.
+const PLUGIN_DRAFT_CHANNEL: &str = "plugin-draft";
+
 pub(super) fn listed(g: &Gateway, s: &SessionFacts, dirty: &BTreeSet<String>) -> bool {
+    if s.session.channel == PLUGIN_DRAFT_CHANNEL {
+        return false;
+    }
     s.session
         .title
         .as_ref()
@@ -914,7 +920,7 @@ fn list<'a>(g: &'a Gateway, req: &'a Request, _: Params<'a>) -> ApiFuture<'a, Re
             .filter(|s| {
                 let r = &s.session;
                 let is_archived = is_archived(s, &archived_spaces);
-                (empty || listed(g, s, &dirty))
+                ((empty && r.channel != PLUGIN_DRAFT_CHANNEL) || listed(g, s, &dirty))
                     && (!project_cut || r.project_id == pid)
                     && space.as_ref().is_none_or(|id| r.space_ids.contains(id))
                     && prefix

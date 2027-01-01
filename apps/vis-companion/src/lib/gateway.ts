@@ -1732,6 +1732,10 @@ type SavedProjectHead = { key: string; limit: number; etag: string; page: Projec
  * parked on a human arrive there too (see `listSessions`).
  */
 const SESSIONS_PAGE = 20;
+const PLUGIN_DRAFT_CHANNEL = 'plugin-draft';
+function isChat(session: Session) {
+  return session.channel !== PLUGIN_DRAFT_CHANNEL;
+}
 
 // Keep one screen-sized head per project, not the wide reads used to jump pages.
 const MAX_PROJECT_HEAD_ROWS = 100;
@@ -4914,7 +4918,7 @@ export class GatewayClient {
       const page = await this.request<SessionList>(
         'GET', `/v1/sessions?order=recent&limit=100${after}`, undefined, signal,
       );
-      for (const { id, title } of page.sessions) rows.set(id, { id, title });
+      for (const { id, title } of page.sessions.filter(isChat)) rows.set(id, { id, title });
       cursor = page.next_cursor ?? '';
     } while (!seen.has(cursor));
     return [...rows.values()];
@@ -5006,7 +5010,7 @@ export class GatewayClient {
         pin ? { 'If-None-Match': pin.etag } : undefined,
       );
       if (res.status === 304 && pin) return pin;
-      const rows = res.data?.sessions ?? [];
+      const rows = res.data?.sessions.filter(isChat) ?? [];
       const overview = after === HEAD_CURSOR ? this.withoutDeletedProjects(res.data?.overview ?? null) : null;
       if (after === HEAD_CURSOR) {
         this.overview = overview;
@@ -5194,14 +5198,14 @@ export class GatewayClient {
     if (res.status === 304 && pin) return remember(pin);
     // A row the wire repeated keeps the object the group is already rendering, so a
     // page that only gained a title does not re-render every row on it.
-    const rows = reconcileRows(pin?.page.rows ?? null, res.data?.sessions ?? []);
-    const awaiting = reconcileRows(pin?.page.awaiting ?? null, res.data?.awaiting ?? []);
+    const rows = reconcileRows(pin?.page.rows ?? null, res.data?.sessions.filter(isChat) ?? []);
+    const awaiting = reconcileRows(pin?.page.awaiting ?? null, res.data?.awaiting?.filter(isChat) ?? []);
     // The shelves ride with the HEAD window alone, so a tail answer OMITS the key.
     // Absent means "unchanged here"; an empty array means the project really has no
     // bands. Collapsing the two wiped the shelves as soon as a reader paged.
     const shelved = res.data?.space_sessions;
     const spaceSessions = shelved
-      ? reconcileRows(pin?.page.spaceSessions ?? null, shelved)
+      ? reconcileRows(pin?.page.spaceSessions ?? null, shelved.filter(isChat))
       : (pin?.page.spaceSessions ?? []);
     // Every row names the model it runs on, so opening any of them paints the right
     // chip on the FIRST frame instead of after a per-session round trip.
@@ -5357,7 +5361,7 @@ export class GatewayClient {
       undefined,
       signal,
     );
-    const rows = res.sessions.filter((row) => !this.isSessionDeleted(row.id));
+    const rows = res.sessions.filter((row) => isChat(row) && !this.isSessionDeleted(row.id));
     // Every row names the model it runs on, exactly as a list row does.
     this.seedSessionModels(rows);
     return {

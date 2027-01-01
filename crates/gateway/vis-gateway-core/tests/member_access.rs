@@ -492,7 +492,12 @@ impl Store for SpaceStore {
                 BOB => BOB_SESSION,
                 _ => return Ok(Vec::new()),
             };
-            Ok(self.session_record(id.into()).await?.into_iter().collect())
+            let chat = self.session_record(id.into()).await?.unwrap();
+            let mut draft = chat.clone();
+            draft.session.id = "61332012-6871-4973-9354-21492a75e260".into();
+            draft.session.channel = "plugin-draft".into();
+            draft.session.title = Some("Private draft".into());
+            Ok(vec![chat, draft])
         })
     }
 

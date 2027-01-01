@@ -284,7 +284,7 @@ describe('GatewayClient session-list validators', () => {
   it('includes older private sessions in the Space shortcut picker', async () => {
     const older = { id: 'older', title: 'Older' };
     const fetch = vi.fn().mockResolvedValueOnce(Response.json({ sessions, next_cursor: 'older/1' }))
-      .mockResolvedValueOnce(Response.json({ sessions: [older] }));
+      .mockResolvedValueOnce(Response.json({ sessions: [older, { id: 'hidden', title: 'Draft', channel: 'plugin-draft' }] }));
     vi.stubGlobal('fetch', fetch);
     const { GatewayClient } = await import('./gateway');
     expect(await new GatewayClient(conn).shortcutSessions(new AbortController().signal)).toEqual([...sessions, older]);

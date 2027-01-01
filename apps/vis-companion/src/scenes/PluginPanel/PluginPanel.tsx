@@ -130,12 +130,14 @@ function EnabledPlugin({ client, sid, manifest, active, onUninstalled }: Props) 
     return () => controller.abort();
   }, [client, manifest.id, manifest.digest, attempt]);
 
+  const ownsSidebar = !manifest.surfaces.includes('fullscreen')
+    && manifest.actions.some(action => action.params.includes('sessionId'));
   const screen = expanded && active;
   const label = screen ? 'Exit full screen' : 'Full screen';
   return <section aria-label={manifest.title} ref={panel} onKeyDown={event => {
       if (screen && event.key === 'Escape') expand(false);
     }} className={'flex min-h-0 flex-1 flex-col bg-panel type-ui text-fg' + (screen ? ' fixed inset-0 z-30' : '')}>
-    {sid && <header className="flex shrink-0 flex-wrap items-center justify-end icon-row gap-y-(--layout-icon-gap) border-b border-edge edge-start edge-end py-(--layout-sm)">
+    {sid && !ownsSidebar && <header className="flex shrink-0 flex-wrap items-center justify-end icon-row gap-y-(--layout-icon-gap) border-b border-edge edge-start edge-end py-(--layout-sm)">
       <span className="mr-auto truncate type-control-caption text-dialog-hint">{manifest.title} · {manifest.version}</span>
       {active && state && web && manifest.actions.length > 0 && <PluginAgent client={client} sid={sid} manifest={manifest} onState={accept} />}
       {manifest.surfaces.includes('fullscreen') && <Button variant="ghost" size="icon"

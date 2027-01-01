@@ -218,3 +218,14 @@ it('binds a session action to the visible panel and rejects it outside a session
     operation: 'dispatch', revision: 0, action: { kind: 'save', sessionId: 'current' },
   }));
 });
+
+it('leaves the full sidebar to a session-bound panel', async () => {
+  const scoped = { ...manifest, surfaces: ['sidebar'], actions: [{ kind: 'generate', params: ['sessionId'], description: 'Draft.' }] };
+  mockGateway({ pluginPackage: { ...pkg, manifest: scoped }, runPlugin: installed });
+  const client = new GatewayClient({ url: 'https://gateway.test', token: 'test-token' });
+  render(<PluginPanel client={client} sid="current" manifest={scoped} onUninstalled={vi.fn()} active />);
+  await screen.findByTitle('Notes');
+  expect(screen.queryByText(/Notes ·/)).toBeNull();
+  expect(screen.queryByRole('button', { name: 'Plugin options' })).toBeNull();
+  expect(screen.queryByText('Agent')).toBeNull();
+});
