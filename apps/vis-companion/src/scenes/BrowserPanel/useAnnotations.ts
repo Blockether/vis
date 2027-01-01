@@ -1,7 +1,7 @@
 import { useEffect, useEffectEvent, useMemo, useRef, useState, type RefObject } from 'react';
 import type { BrowserComment } from '@/components/BrowserComments/BrowserComments';
 import type { PageHandle } from '@/components/DesktopPage/DesktopPage';
-import { pickerTheme, readSelection, type PagePin, type ParentAction, type Selection } from '@/lib/browser-annotations';
+import { pickerTheme, readBounds, readSelection, type PickerPosition, type PagePin, type ParentAction, type Selection } from '@/lib/browser-annotations';
 import { record } from '@/lib/unchecked';
 
 type Options = {
@@ -20,6 +20,7 @@ type Options = {
 export function useAnnotations({ enabled, native, frame, url, proxy, notes, edit, parentAction, select, cancel }: Options) {
   const [connected, setConnected] = useState(false);
   const channel = useRef<MessagePort | null>(null);
+  const [position, setPosition] = useState<PickerPosition>();
   const review = !!edit;
   const { id, url: page, path, rect, number } = edit ?? {};
   const pins = useMemo(() => {
@@ -33,11 +34,17 @@ export function useAnnotations({ enabled, native, frame, url, proxy, notes, edit
   }, [notes, url, id, page, path, rect, number]);
   const options = useMemo(() => ({
     active: true, review, multiple: review, pins,
-    ...(parentAction && review && { currentPin: pins.at(-1)?.index, parentAction }),
-  }), [review, pins, parentAction]);
+    ...(review && page === url && { currentPin: pins.at(-1)?.index, parentAction }),
+  }), [review, page, url, pins, parentAction]);
   const receive = useEffectEvent((data: unknown) => {
     if (!enabled) return;
     const kind = record<{ kind: string }>(data)?.kind;
+    if (kind === 'position') {
+      const update = record<PickerPosition>(data);
+      if (!path || update?.path !== path) return;
+      const rect = update.rect === null ? null : readBounds(update.rect);
+      if (rect !== undefined) setPosition({ kind, path, rect });
+    }
     if (kind === 'cancel') cancel();
     if (kind === 'selection') {
       const area = readSelection(data);
@@ -83,5 +90,6 @@ export function useAnnotations({ enabled, native, frame, url, proxy, notes, edit
     if (native.current) native.current.send({ kind: 'annotate', ...message });
     else channel.current?.postMessage(message);
   }, [enabled, native, options, url]);
-  return { pins, connected };
+  const anchor = connected && position && position.path === path && page === url ? position.rect : rect;
+  return { pins, connected, anchor };
 }

@@ -47,10 +47,10 @@ export function DraftSubmit(props: DraftActionsProps & { submitIcon?: ReactNode 
   return (
     <>
       {mic}
-      <Button nativeClick type="submit" variant="composer-send" disabled={saving || disabled}
+      {props.submitIcon !== null && <Button nativeClick type="submit" variant="composer-send" disabled={saving || disabled}
         aria-label={submitLabel} title={submitLabel} onMouseDown={keepKeyboard}>
         {props.submitIcon ?? <SendIcon />}
-      </Button>
+      </Button>}
       {alert}
     </>
   );

@@ -18,7 +18,7 @@ export default function BrowserCommentsExample() {
   const [edit, setEdit] = useState<BrowserComment | null>(button);
   const [preview, show] = useState(false);
   return (
-    <Example component="BrowserComments" summary="Add a comment to an element or an area. Drag the editor to move it.">
+    <Example component="BrowserComments" summary="Add a comment to an element or an area. The editor follows the selection.">
       <Row label="page">
         <div className="relative flex h-48 w-full flex-col items-center border border-edge">
           <div className={`flex gap-(--layout-sm) p-(--layout-md) ${preview ? 'bg-accent-surface' : ''}`}>

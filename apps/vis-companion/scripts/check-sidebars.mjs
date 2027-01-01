@@ -281,8 +281,8 @@ async function checkAnnotations(page, panel, base, touch) {
   const url = 'http://127.0.0.1:19190/';
   await page.route(url, route => route.fulfill({
     contentType: 'text/html',
-    body: `<!doctype html><script data-vis-parent="${new URL(base).origin}">${source}</script>
-      <h2>News</h2><p class="controls"><button id="save" onclick="this.remove()">Subscribe</button></p>
+    body: `<!doctype html><meta name="viewport" content="width=device-width, initial-scale=1"><script data-vis-parent="${new URL(base).origin}">${source}</script>
+      <style>body{min-height:200vh}</style><h2>News</h2><p class="controls"><button id="save" onclick="this.remove()">Subscribe</button></p>
       <input placeholder="Email" value="private">`,
   }));
   const address = panel.getByRole('textbox', { name: 'Address' });
@@ -310,6 +310,18 @@ async function checkAnnotations(page, panel, base, touch) {
   await pick('#save');
   const height = () => comment.evaluate(node => node.parentElement.offsetHeight);
   assert.equal(await height(), 28);
+  assert.equal(await panel.getByLabel('Add comment', { exact: true }).count(), 0);
+  const initial = (await comment.boundingBox()).y;
+  const scroll = y => frame.locator('body').evaluate((body, offset) => body.ownerDocument.defaultView.scrollTo(0, offset), y);
+  await scroll(24);
+  await page.waitForFunction(top => {
+    const field = document.querySelector('[data-browser-panel] [aria-label="Comment"]');
+    return field && Math.abs(field.getBoundingClientRect().y - top + 24) < 2;
+  }, initial);
+  await scroll(240);
+  await comment.waitFor({ state: 'hidden' });
+  await scroll(0);
+  await comment.waitFor();
   await comment.fill('Wrapped comment '.repeat(12));
   assert.equal(await height(), 28);
   await comment.fill('Update button');
@@ -342,6 +354,7 @@ async function checkAnnotations(page, panel, base, touch) {
   await panel.waitFor();
   if (!await frame.locator('vis-pick').isVisible()) await click('Annotate');
   await frame.locator('vis-pick-pin').nth(1).waitFor();
+  await frame.locator('vis-pick-pin').nth(2).waitFor({ state: 'detached' });
   assert.deepEqual(await frame.locator('vis-pick-pin').allTextContents(), ['1', '3']);
   assert.equal(await frame.locator('#save').evaluate(node => node.style.width), '');
 }

@@ -1,7 +1,7 @@
 import { useRef, useState } from 'react';
 import { Button } from '@/components/Button/Button';
 import { DraftSubmit } from '@/components/DraftActions/DraftActions';
-import { CheckIcon, KeyArrowIcon, PlusIcon, TrashIcon } from '@/components/Icons/Icons';
+import { CheckIcon, CloseIcon, MoveUpIcon, TrashIcon } from '@/components/Icons/Icons';
 import { Input } from '@/components/Input/Input';
 import type { ParentAction, Selection } from '@/lib/browser-annotations';
 import { isSubmitEnter } from '@/lib/keyboard';
@@ -18,11 +18,12 @@ type Props = {
   onEdit: (note: BrowserComment | null) => void;
   onChange: (notes: BrowserComment[]) => void;
   floating?: boolean;
+  anchor?: Selection['rect'] | null;
   scale?: number;
   onParent?: (action: ParentAction | undefined) => void;
 };
 
-export function BrowserComments({ notes, edit, onEdit, onChange, floating, scale, onParent }: Props) {
+export function BrowserComments({ notes, edit, onEdit, onChange, floating, anchor, scale, onParent }: Props) {
   const field = useRef<HTMLTextAreaElement>(null);
   const preview = useRef(false);
   const [busy, setBusy] = useState(false);
@@ -40,8 +41,8 @@ export function BrowserComments({ notes, edit, onEdit, onChange, floating, scale
   const number = edit.number ?? (index < 0 ? notes.length : index) + 1;
   const tag = /^[a-z][a-z0-9-]*(?=[:#.]|$)/i.exec(edit.path.split(' > ').at(-1) ?? '')?.[0];
   const editor = (
-    <div className={`min-h-0 overflow-auto border-edge bg-panel edge-start edge-end py-(--layout-xs) type-ui ${floating ? 'min-w-0 flex-1 border-l' : 'max-h-1/2 shrink-0 border-t'}`}>
-      <form key={edit.id} className="flex flex-col gap-(--layout-xs)" onSubmit={event => { event.preventDefault(); commit(); }}
+    <div className={`min-h-0 overflow-auto border-edge bg-panel px-(--layout-sm) py-(--layout-xs) type-ui ${floating ? 'min-w-0 flex-1' : 'max-h-1/2 shrink-0 border-t'}`}>
+      <form key={edit.id} className="flex flex-col" onSubmit={event => { event.preventDefault(); commit(); }}
         onKeyDown={event => {
           if (event.key === 'Escape') {
             event.preventDefault();
@@ -52,10 +53,10 @@ export function BrowserComments({ notes, edit, onEdit, onChange, floating, scale
             commit();
           }
         }}>
-        <div className="flex min-h-(--layout-touch-target) items-center icon-row">
-          <div className="flex min-w-0 items-center">
-            <span className={inlineChip()}>
-              <span className="truncate" title={area ? undefined : edit.path}>{area ? number : edit.target || tag || edit.label}</span>
+        <div className="flex h-6 items-center icon-row">
+          <div className="flex min-w-0 max-w-[16ch] items-center">
+            <span className={inlineChip({ split: true })}>
+              <span className="truncate px-(--layout-xs)" title={area ? undefined : edit.path}>{area ? number : edit.target || tag || edit.label}</span>
             </span>
           </div>
           {!area && edit.parent && onParent &&
@@ -72,24 +73,26 @@ export function BrowserComments({ notes, edit, onEdit, onChange, floating, scale
               onClick={() => {
                 preview.current = false;
                 onParent('select');
-              }}><KeyArrowIcon direction="up" /></Button>}
+              }}><MoveUpIcon className="size-(--icon-row)" /></Button>}
           <span className="flex-1" />
           {index >= 0 &&
             <Button size="icon" variant="ghost" aria-label="Delete comment" onClick={() => {
               onChange(notes.filter(note => note.id !== edit.id));
               cancel();
             }}><TrashIcon /></Button>}
-          <Button variant="close" aria-label="Cancel comment" onClick={cancel} />
         </div>
         <div className="draft-frame min-h-7 flex flex-wrap items-center icon-row px-(--layout-field-inset) text-muted [&>p]:basis-full">
           <Input ref={field} multiline rows={1} autoFocus={hasHardwarePointer()} aria-label="Comment"
-            className="h-lh min-h-0 flex-1 resize-none overflow-y-auto overscroll-contain border-0 bg-transparent p-0" placeholder="Add a comment…"
+            className="h-lh min-h-0 flex-1 resize-none overflow-y-auto overscroll-contain border-0 bg-transparent p-0" placeholder="Add comment…"
             value={edit.comment} maxLength={2000} onChange={event => change(event.target.value)} />
           <DraftSubmit field={field} onChange={change} onBusy={setBusy} disabled={disabled}
-            submitLabel={index < 0 ? 'Add comment' : 'Save comment'} submitIcon={index < 0 ? <PlusIcon /> : <CheckIcon />} />
+            submitLabel={index < 0 ? 'Add comment' : 'Save comment'} submitIcon={edit.comment.trim() ? <CheckIcon /> : null} />
+          <Button type="button" size="icon" variant="ghost" aria-label="Cancel comment" title="Cancel comment" onClick={cancel}>
+            <CloseIcon className="size-(--icon-row)" />
+          </Button>
         </div>
       </form>
     </div>
   );
-  return floating ? <AnnotationDock key={edit.id} target={edit.rect ?? null} scale={scale}>{editor}</AnnotationDock> : editor;
+  return floating ? <AnnotationDock key={edit.id} target={anchor === undefined ? edit.rect : anchor} scale={scale}>{editor}</AnnotationDock> : editor;
 }

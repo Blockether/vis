@@ -1,4 +1,4 @@
-import type { Picker, Selection } from '../lib/browser-annotations';
+import type { Picker, PickerPosition, Selection } from '../lib/browser-annotations';
 import type { BrowserCommand, BrowserUiCommand } from '../lib/browser-command';
 
 type PageKey = Extract<BrowserCommand, { kind: 'press' }>['key'];
@@ -88,7 +88,7 @@ interface State {
 // A cooperating website loads this script with data-vis-parent set to its exact Vis origin.
 // The desktop host invokes the returned function on the same child webview for each operation.
 export function createBrowserRunner(keys: readonly PageKey[], installPicker: (
-  options: Picker, emit: (event: ({ kind: 'selection' } & Selection) | { kind: 'cancel' }) => void,
+  options: Picker, emit: (event: ({ kind: 'selection' } & Selection) | PickerPosition | { kind: 'cancel' }) => void,
 ) => () => void) {
   const key = Symbol.for('vis.browser.document');
   const host: Window & { [key]?: State } = window;

@@ -273,7 +273,7 @@ it('repositions numbered markers after scrolling and reopens the selected one', 
   under.getBoundingClientRect = () => new DOMRect(30, y, 80, 22);
   document.querySelector('#a')!.getBoundingClientRect = () => new DOMRect(30, 12, 80, 22);
   const emit = vi.fn();
-  new Function('window', 'emit', `(${script})({pins:[{index:1,path:"button#a"},{index:2,path:"button#b"}]},emit)`)(host, emit);
+  new Function('window', 'emit', `(${script})({currentPin:2,pins:[{index:1,path:"button#a"},{index:2,path:"button#b"}]},emit)`)(host, emit);
   const pins = overlay()!.querySelectorAll<HTMLElement>('vis-pick-pin');
   expect([...pins].map(pin => pin.textContent)).toEqual(['1', '2']);
   // A marker can sit over a different element from the one it describes.
@@ -285,6 +285,9 @@ it('repositions numbered markers after scrolling and reopens the selected one', 
   send('scroll');
   vi.advanceTimersByTime(20);
   expect(parseFloat(pins[1]!.style.top)).toBe(top - 20);
+  expect(emit).toHaveBeenLastCalledWith({
+    kind: 'position', path: 'button#b', rect: { x: 30, y: 70, width: 80, height: 22 },
+  });
   for (const type of ['pointerdown', 'pointerup', 'click']) {
     pins[1]!.dispatchEvent(new MouseEvent(type, { bubbles: true, cancelable: true }));
   }
@@ -460,7 +463,8 @@ it('previews the active marker parent alongside all selected children, then pick
   width = 280;
   vi.advanceTimersByTime(40);
   expect(outline.style.width).toBe('280px');
-  expect(emit).not.toHaveBeenCalled();
+  expect(emit.mock.calls.every(([event]) => event.kind === 'position')).toBe(true);
+  emit.mockClear();
   install(host, { ...options, parentAction: 'select' }, emit);
   expect(emit).toHaveBeenCalledExactlyOnceWith({
     kind: 'selection', label: 'article', path: 'article:nth-child(2)', target: 'article.card', parent: true,

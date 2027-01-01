@@ -28,7 +28,8 @@ it('leaves the page clear between selections even when notes exist', () => {
 it('previews the parent on hover, restores the child on leave, and selects once on click', () => {
   const { parent } = setup({ ...selected, parent: true, target: 'button.primary' }, true);
   expect(screen.getByText('button.primary')).toHaveAttribute('title', selected.path);
-  expect(button('Move annotation editor')).toBeVisible();
+  expect(screen.queryByLabelText('Move annotation editor')).toBeNull();
+  expect(screen.getByLabelText('Comment').parentElement).toContainElement(button('Cancel comment'));
   expect(screen.queryByRole('button', { name: 'Accept' })).toBeNull();
   const arrow = button('Select parent element');
   fireEvent.pointerEnter(arrow, { pointerType: 'mouse' });
@@ -43,7 +44,7 @@ it('adds a new comment directly and keeps earlier notes', () => {
   const fresh = { ...selected, id: 'new', comment: '  Adjust  ' };
   const { change, select, notes } = setup(fresh);
   expect(screen.queryByRole('button', { name: 'Delete comment' })).toBeNull();
-  expect(button('Add comment').querySelector('.lucide-plus')).not.toBeNull();
+  expect(button('Add comment').querySelector('.lucide-plus')).toBeNull();
   fireEvent.click(button('Add comment'));
   expect(change).toHaveBeenCalledExactlyOnceWith([...notes, { ...fresh, comment: 'Adjust' }]);
   expect(select).toHaveBeenCalledExactlyOnceWith(null);
@@ -64,7 +65,7 @@ it('never saves empty targets and updates existing annotations in place', () => 
   expect(saveNote(notes, { ...selected, id: 'other', comment: '  ' })).toBe(notes);
   expect(saveNote(notes, { ...selected, comment: '  New  ' })).toEqual([{ ...selected, comment: 'New' }]);
   setup({ ...selected, comment: '' });
-  expect(button('Save comment')).toBeDisabled();
+  expect(screen.queryByLabelText('Save comment')).toBeNull();
 });
 
 it.each([['new', '3'], ['next', '2']])('shows just the marker number for area %s', (id, number) => {

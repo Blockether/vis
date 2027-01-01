@@ -108,6 +108,10 @@
       const { el, outline } = marker;
       const box = marker.box = measure(marker);
       const visible = box && (marker.area || (box.width > 0 && box.height > 0)) && box.x < innerWidth && box.y < innerHeight && box.x + box.width >= 0 && box.y + box.height >= 0;
+      if (emit && marker.pin.index === currentPin) {
+        const rect = visible ? { x: box.x, y: box.y, width: box.width, height: box.height } : null;
+        emit({ kind: 'position', path: marker.pin.path, rect });
+      }
       el.style.display = visible ? 'grid' : 'none';
       outline.style.display = visible ? 'block' : 'none';
       if (!visible) continue;

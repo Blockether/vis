@@ -215,7 +215,7 @@ export function BrowserPanel({ slot, active, session, scope, focused = true }: {
   });
 
   const annotating = active && focused && ready && !sheet && !privatePage && picking;
-  const { pins, connected } = useAnnotations({
+  const { pins, connected, anchor } = useAnnotations({
     enabled: annotating, native, frame, url, proxy, notes, edit, parentAction,
     select: selected, cancel: () => annotate(false),
   });
@@ -430,7 +430,7 @@ export function BrowserPanel({ slot, active, session, scope, focused = true }: {
   if (!active && !url) return null;
   const floating = !invoke && !!url && !privateLink;
   const annotationUI = (scale?: number) => picking && edit && (
-    <BrowserComments scale={scale} notes={notes} edit={edit} onEdit={setEdit}
+    <BrowserComments anchor={anchor} scale={scale} notes={notes} edit={edit} onEdit={setEdit}
       floating={floating} onChange={setNotes} onParent={setParentAction} />
   );
   return (
