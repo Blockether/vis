@@ -1,7 +1,7 @@
 import { useContext, useRef, useState } from 'react';
 import { Button } from '@/components/Button/Button';
 import { DraftSubmit } from '@/components/DraftActions/DraftActions';
-import { CheckIcon, TrashIcon, VisibilityIcon } from '@/components/Icons/Icons';
+import { CheckIcon, DropdownChevronIcon, TrashIcon, VisibilityIcon } from '@/components/Icons/Icons';
 import { Input } from '@/components/Input/Input';
 import { Separator } from '@/components/Separator/Separator';
 import type { Selection } from '@/lib/browser-annotations';
@@ -90,27 +90,33 @@ export function BrowserComments({ notes, edit, onEdit, onChange, onClose, expand
       {expanded && !edit && notes.length > 0 && (
         <div className="flex min-h-0 flex-col overflow-auto border-b border-edge edge-start edge-end">
           {notes.map((note, index) => (
-            <Button key={note.id} size="inline" variant="ghost" className="min-h-(--layout-touch-target) shrink-0 px-0 type-ui"
+            <Button key={note.id} size="inline" variant="ghost" className="min-h-(--layout-touch-target) min-w-0 shrink-0 self-stretch px-0 type-ui"
               onClick={() => onEdit(note)}>
               <span className="w-full truncate text-left">{index + 1}. {!isArea(note) && note.label + ' · '}{note.comment}</span>
             </Button>
           ))}
+          <Button size="inline" variant="ghost" className="min-h-(--layout-touch-target) shrink-0 self-stretch justify-start gap-(--layout-sm) px-0 text-muted type-ui"
+            onClick={() => {
+              onChange([]);
+              if (markersHidden) onToggleMarkers();
+              onReview();
+            }}><TrashIcon />Clear all</Button>
         </div>
       )}
       <div role="group" aria-label="Annotations" className="flex h-(--height-md) shrink-0 items-center icon-row pe-(--layout-sm)">
         <Button size="inline" variant="ghost" className="min-w-0 flex-1 justify-start gap-(--layout-sm) ps-(--layout-xs) truncate type-ui"
           aria-label={review} aria-expanded={!!expanded} disabled={!notes.length || !!edit} onClick={onReview}>
-          <span className="truncate">Annotating</span><span className="figures-table text-accent-ink">{pending.length}</span>
+          <span className="truncate">Annotating</span>
+          {pending.length > 0 && <span className="figures-table text-accent-ink">{pending.length}</span>}
+          {!!notes.length && !edit && <DropdownChevronIcon className={expanded ? '' : 'rotate-180'} />}
         </Button>
-        <Button size="icon" variant="ghost" aria-label={visibility} title={visibility} disabled={!notes.length}
-          onClick={onToggleMarkers}><VisibilityIcon shown={!!markersHidden} /></Button>
-        <Button size="icon" variant="ghost" aria-label="Clear all" title="Clear all" disabled={!notes.length || !!edit}
-          onClick={() => onChange([])}><TrashIcon /></Button>
-        {prepare && <>
+        {notes.length > 0 && <Button size="icon" variant="ghost" aria-label={visibility} title={visibility}
+          onClick={onToggleMarkers}><VisibilityIcon shown={!!markersHidden} /></Button>}
+        {prepare && pending.length > 0 && <>
           <Button size="icon" variant="ghost" aria-label="Accept" title="Accept"
-            className="enabled:text-accent-ink" disabled={busy || !pending.length} onClick={() => {
-              if (pending !== notes) onChange(pending);
+            className="enabled:text-accent-ink" disabled={busy} onClick={() => {
               pending.forEach((note, i) => prepare(describe(note), isArea(note) ? String(i + 1) : note.label, 'Browser'));
+              onChange([]);
               onClose();
             }}><CheckIcon /></Button>
           <Separator decorative className="mx-(--layout-xs)" />

@@ -12,7 +12,7 @@ const selected = {
 };
 const button = (name: string) => screen.getByRole('button', { name });
 
-function setup(edit: typeof selected | null = null) {
+function setup(edit: typeof selected | null = null, expanded = false) {
   const prepare = vi.fn();
   const close = vi.fn();
   const change = vi.fn();
@@ -22,30 +22,36 @@ function setup(edit: typeof selected | null = null) {
   const notes = [selected, { ...selected, id: 'next', label: 'Logo', path: 'img', comment: 'Move this up' }];
   render(<VisualizationPrompt.Provider value={prepare}>
     <BrowserComments notes={notes} edit={edit} onEdit={select} onChange={change} onClose={close}
-      onReview={review} onToggleMarkers={toggle} />
+      expanded={expanded} onReview={review} onToggleMarkers={toggle} />
   </VisualizationPrompt.Provider>);
   return { prepare, close, change, select, review, toggle };
 }
 
 it('keeps only the annotation controls and the count between selections', () => {
-  const { review, toggle, change } = setup();
+  const { review, toggle } = setup();
   expect(screen.queryByRole('textbox')).toBeNull();
   expect(screen.queryByText(/Shorten this/)).toBeNull();
   fireEvent.click(button('Review 2 annotations'));
   expect(review).toHaveBeenCalledOnce();
   fireEvent.click(button('Hide markers'));
   expect(toggle).toHaveBeenCalledOnce();
+  expect(screen.queryByRole('button', { name: 'Clear all' })).toBeNull();
+});
+
+it('keeps bulk deletion in the expanded list', () => {
+  const { change } = setup(null, true);
   fireEvent.click(button('Clear all'));
   expect(change).toHaveBeenCalledWith([]);
 });
 
 it('adds an independent chat chip per target without URL secrets or CSS', () => {
-  const { prepare, close } = setup();
+  const { prepare, close, change } = setup();
   fireEvent.click(button('Accept'));
   expect(prepare.mock.calls).toEqual([
     ['Browser feedback\n- "https://example.org/form" "Save" "form > button#save"\n  Comment: "Shorten this"', 'Save', 'Browser'],
     ['Browser feedback\n- "https://example.org/form" "Logo" "img"\n  Comment: "Move this up"', 'Logo', 'Browser'],
   ]);
+  expect(change).toHaveBeenCalledWith([]);
   expect(close).toHaveBeenCalledOnce();
 });
 
@@ -80,6 +86,6 @@ it('keeps the annotation bar while editing and adds the current text when accept
   expect(add.querySelector('svg')).not.toBeNull();
   expect(add.textContent).toBe('');
   fireEvent.click(add);
-  expect(change).toHaveBeenCalledOnce();
+  expect(change).toHaveBeenCalledExactlyOnceWith([]);
   expect(prepare.mock.calls[0][0]).toContain('Updated');
 });
