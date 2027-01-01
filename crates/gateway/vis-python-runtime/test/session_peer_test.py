@@ -433,8 +433,14 @@ assert loop_type() is before, loop_type()
         peer = self.peer.Peer(wire, None)
         peer.hello = True
         peer.transfer = lambda frame, stream: None
-        with self.assertRaises(StopIteration):
+        # On Windows the loop of a session would stay in this process. It opens no
+        # connection, so a later test of the SDK could fail.
+        with (
+            patch("session_eval.install_loop") as install,
+            self.assertRaises(StopIteration),
+        ):
             peer.run()
+        install.assert_called_once()
         self.assertTrue(wire.released)
 
 
