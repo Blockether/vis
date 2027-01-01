@@ -869,7 +869,7 @@ fn start(
     if mode == IdentityMode::Remote
         && store == KeyStore::Passphrase
         && DEVELOPMENT_IDENTITY
-        && let Err(message) = server::identity::local::check_development(&options)
+        && let Err(message) = server::identity::local::check_development(&options, Some(args))
     {
         return vis_cli::Output::user_error(message);
     }

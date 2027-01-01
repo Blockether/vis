@@ -54,7 +54,7 @@ Direct database commands, legacy Web launches and managed stop are not IPC
 operations. REMOTE never starts the LOCAL agent.
 
 Both modes use the same gateway, signed login and data routes. Choose a numeric
-loopback address and a stable nonzero port. No public bind, advertisement,
+loopback address and a stable nonzero port. No public bind, automatic advertisement,
 legacy token or registry. REMOTE describes key custody, not network exposure.
 
 - LOCAL: `gateway start --identity=local --db PATH` in a foreground terminal.
@@ -62,6 +62,20 @@ legacy token or registry. REMOTE describes key custody, not network exposure.
   Auto only verifies the LOCAL installation offline. `owner_projects` is optional.
 - REMOTE: `gateway start --identity=remote --key-store=passphrase` with the
   operator pipe. Do not put a password in arguments or environment variables.
+
+For a REMOTE browser behind a trusted reverse proxy, add exactly one
+`--advertise https://office.example` to the foreground start command. Use an
+origin only, not a path. Use the same HTTPS address for the owner invitation
+(`VIS_GATEWAY_ADVERTISE` for `identity invite-owner`). Unset that variable
+for start. It cannot authorize an external origin. LOCAL does not accept one.
+
+The proxy must terminate TLS for this host only. Never forward plaintext HTTP
+requests. Preserve the exact `Host` (including a non-default port) and any
+`Origin`. Strip forwarding headers. Vis does not trust them. Keep the upstream
+HTTP listener private on numeric loopback. Vis cannot verify TLS at the proxy
+or identify the proxy by these headers. Trust the host and the proxy. This
+origin replaces the loopback authority; direct loopback clients, including the
+current REMOTE CLI, cannot use this configuration.
 
 For REMOTE CLI, unlock LOCAL on the client. Use a separate, trusted loopback
 endpoint for each REMOTE. For another host use an authenticated tunnel.

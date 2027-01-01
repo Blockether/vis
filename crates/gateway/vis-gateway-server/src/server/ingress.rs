@@ -29,7 +29,9 @@ pub(crate) fn authority(address: SocketAddr) -> String {
     }
 }
 
+#[derive(Clone)]
 pub(super) struct Policy {
+    origin: String,
     authority: String,
     pub(super) local: bool,
 }
@@ -46,19 +48,38 @@ impl Policy {
             ));
         }
         Ok(Self {
+            origin: format!("http://{authority}"),
             authority,
             local: local.is_some(),
         })
     }
 
+    pub(super) fn advertised(mut self, address: Option<&str>) -> io::Result<Self> {
+        if let Some(address) = address {
+            let origin = crate::endpoint::HttpsOrigin::parse(address)
+                .filter(|_| !self.local)
+                .ok_or_else(|| io::Error::other("Expected one REMOTE HTTPS origin."))?
+                .to_string();
+            self.authority = origin
+                .strip_prefix("https://")
+                .ok_or_else(|| io::Error::other("Invalid origin"))?
+                .to_owned();
+            self.origin = origin;
+        }
+        Ok(self)
+    }
+
     pub(super) fn origin(&self) -> String {
-        format!("http://{}", self.authority)
+        self.origin.clone()
     }
 
     pub(super) fn entry<B>(&self, raw: &Request<B>, peer: Peer) -> Entry {
         let headers = raw.headers();
         let uri = raw.uri();
-        if peer.jailed || !peer.loopback || !allows(headers, uri, Some(&self.authority)) {
+        if peer.jailed
+            || !peer.loopback
+            || !matches_origin(headers, uri, &self.authority, &self.origin)
+        {
             return Entry::Denied;
         }
         let path = uri.path();
@@ -112,8 +133,12 @@ pub(super) enum Entry {
 }
 
 /// Check the request envelope before serving any bytes or collapsing headers.
-/// The serving path supplies the exact authority of its bound listener.
+/// IPC is independent of the externally advertised origin.
 pub(super) fn allows(headers: &HeaderMap, uri: &Uri, local: Option<&str>) -> bool {
+    local.is_some_and(|host| matches_origin(headers, uri, host, &format!("http://{host}")))
+}
+
+fn matches_origin(headers: &HeaderMap, uri: &Uri, expected: &str, origin: &str) -> bool {
     if uri.scheme().is_some()
         || uri.authority().is_some()
         || !uri.path().starts_with('/')
@@ -132,22 +157,10 @@ pub(super) fn allows(headers: &HeaderMap, uri: &Uri, local: Option<&str>) -> boo
     else {
         return false;
     };
-    if !local.map_or_else(|| loopback_authority(host), |expected| expected == host) {
-        return false;
-    }
-    headers
-        .get(Header::Origin.name())
-        .is_none_or(|value| value.as_bytes().strip_prefix(b"http://") == Some(host.as_bytes()))
-}
-
-fn loopback_authority(host: &str) -> bool {
-    let Ok(addr) = host.parse::<hyper::http::uri::Authority>() else {
-        return false;
-    };
-    let Ok(ip) = host_name(addr.host()).parse::<IpAddr>() else {
-        return false;
-    };
-    ip.is_loopback() && authority(SocketAddr::new(ip, addr.port_u16().unwrap_or(80))) == host
+    host == expected
+        && headers
+            .get(Header::Origin.name())
+            .is_none_or(|value| value.as_bytes() == origin.as_bytes())
 }
 
 #[cfg(test)]
@@ -165,6 +178,60 @@ mod tests {
             .header(Header::Host.name(), HOST)
             .body(())
             .unwrap()
+    }
+
+    #[test]
+    fn identity_ingress_uses_only_the_configured_https_origin() {
+        let address = HOST.parse().unwrap();
+        let policy = Policy::new(address, None).unwrap();
+        let mut raw = Request::get("/v1/identity/status")
+            .header(Header::Host.name(), "office.example:8443")
+            .header(Header::Origin.name(), "https://office.example:8443")
+            .header("x-forwarded-host", "other.example")
+            .header("x-forwarded-proto", "http")
+            .body(())
+            .unwrap();
+        assert_eq!(policy.entry(&raw, PEER), Entry::Denied);
+        let policy = policy
+            .advertised(Some("https://Office.Example:8443/"))
+            .unwrap();
+        assert_eq!(policy.origin(), "https://office.example:8443");
+        assert_eq!(policy.entry(&raw, PEER), Entry::Identity);
+        assert_eq!(policy.entry(&request("/"), PEER), Entry::Denied);
+        for origin in [
+            "http://office.example:8443",
+            "https://office.example",
+            "https://other.example",
+            "null",
+        ] {
+            raw.headers_mut()
+                .insert(Header::Origin.name(), origin.parse().unwrap());
+            assert_eq!(policy.entry(&raw, PEER), Entry::Denied);
+        }
+        raw.headers_mut().remove(Header::Origin.name());
+        assert_eq!(policy.entry(&raw, PEER), Entry::Identity);
+        raw.headers_mut()
+            .insert(Header::Host.name(), "other.example".parse().unwrap());
+        assert_eq!(policy.entry(&raw, PEER), Entry::Denied);
+        assert!(
+            Policy::new(address, Some(HOST))
+                .unwrap()
+                .advertised(Some("https://office.example"))
+                .is_err()
+        );
+        for url in [
+            "http://office.example",
+            "office.example",
+            "https://office.example/sub",
+            "https://[::ffff:c000:201]",
+        ] {
+            assert!(
+                Policy::new(address, None)
+                    .unwrap()
+                    .advertised(Some(url))
+                    .is_err()
+            );
+        }
     }
 
     #[test]

@@ -49,14 +49,20 @@ fn no_plaintext_login_off_host() {
     }
 }
 
-pub(crate) fn check_development(options: &Options) -> Result<(), &'static str> {
+pub(crate) fn check_development(
+    options: &Options,
+    remote: Option<&vis_cli::Arguments>,
+) -> Result<(), &'static str> {
     if !crate::DEVELOPMENT_IDENTITY
         || crate::release_tag().is_some()
         || options.managed
         || options.detached
         || options.owner.is_some()
         || options.pair
-        || options.advertise.is_some()
+        || options
+            .advertise
+            .as_deref()
+            .is_some_and(|origin| !explicit_https(remote, origin))
         || options.port == 0
     {
         return Err(
@@ -68,6 +74,28 @@ pub(crate) fn check_development(options: &Options) -> Result<(), &'static str> {
         "VIS-FED development: workers share the operator account. Use trusted projects only."
     );
     Ok(())
+}
+
+fn explicit_https(remote: Option<&vis_cli::Arguments>, origin: &str) -> bool {
+    remote.is_some_and(|args| args.repeated(vis_cli::Name::Advertise).eq([origin]))
+        && crate::endpoint::HttpsOrigin::parse(origin).is_some()
+}
+
+#[test]
+fn external_origin_is_explicit_and_remote_only() {
+    let origin = "https://office.example";
+    assert!(!explicit_https(None, origin));
+    assert!(!explicit_https(
+        Some(&vis_cli::Arguments::default()),
+        origin
+    ));
+    let (_, command) =
+        vis_cli::parse(["gateway", "start", "--advertise", origin].map(str::to_owned));
+    let vis_cli::Command::Local(_, args) = command else {
+        panic!("expected gateway start")
+    };
+    assert!(explicit_https(Some(&args), origin));
+    assert!(!explicit_https(Some(&args), "https://other.example"));
 }
 
 type Owner<'a> = Site<LocalOwner<'a>>;

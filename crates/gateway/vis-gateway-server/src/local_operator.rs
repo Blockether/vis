@@ -121,7 +121,7 @@ fn execute(
             let serve = crate::DEVELOPMENT_IDENTITY
                 && (action == Action::Pair || IdentityMode::parse(args)? == IdentityMode::Local);
             let result = if serve {
-                crate::server::identity::local::check_development(&options)?;
+                crate::server::identity::local::check_development(&options, None)?;
                 #[cfg(target_os = "linux")]
                 let _ = vis_tools::jail::userns::proxy_available();
                 launcher.start_local(options, action == Action::Pair)

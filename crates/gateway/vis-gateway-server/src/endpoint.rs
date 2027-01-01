@@ -81,6 +81,11 @@ mod https {
             } else {
                 Endpoint::parse(address)?
             };
+            // Browsers and Rust serialize IPv4-mapped IPv6 hosts differently.
+            if matches!(&endpoint, Endpoint::Ip(std::net::SocketAddr::V6(v6)) if v6.ip().to_ipv4_mapped().is_some())
+            {
+                return None;
+            }
             Some(Self(endpoint))
         }
     }

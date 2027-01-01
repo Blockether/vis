@@ -932,6 +932,7 @@ pub(crate) async fn serve_test_connection(
     gateway: Arc<vis_gateway_core::Gateway>,
 ) {
     let (requested, stop) = tokio::sync::watch::channel(false);
+    let policy = super::identity_policy(socket.local_addr().unwrap()).unwrap();
     super::connection(
         socket,
         peer,
@@ -940,7 +941,7 @@ pub(crate) async fn serve_test_connection(
         stop,
         requested,
         Default::default(),
-        true,
+        Some(Arc::new(super::IdentityConnection::open(policy))),
     )
     .await;
 }

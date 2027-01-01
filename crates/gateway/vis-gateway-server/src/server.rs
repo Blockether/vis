@@ -640,7 +640,7 @@ fn interface_ipv4() -> Vec<std::net::Ipv4Addr> {
 ))]
 #[test]
 fn local_policy_rejects_an_ephemeral_port_before_bind() {
-    assert!(IdentityBind::plan("127.0.0.1", 0, Some("127.0.0.1:7890")).is_err());
+    assert!(IdentityBind::plan("127.0.0.1", 0, Some("127.0.0.1:7890"), None).is_err());
 }
 
 struct IdentityBind {
@@ -657,13 +657,18 @@ struct IdentityBind {
     any(target_os = "macos", target_os = "linux")
 ))]
 impl IdentityBind {
-    fn plan(host: &str, port: u16, local: Option<&str>) -> io::Result<Self> {
+    fn plan(
+        host: &str,
+        port: u16,
+        local: Option<&str>,
+        advertised: Option<&str>,
+    ) -> io::Result<Self> {
         let address = SocketAddr::new(ingress::bind_host(host)?, port);
         // Only unpinned test portals may request a system-assigned port.
-        let policy = if cfg!(test) && port == 0 && local.is_none() {
+        let policy = if cfg!(test) && port == 0 && local.is_none() && advertised.is_none() {
             None
         } else {
-            Some(ingress::Policy::new(address, local)?)
+            Some(ingress::Policy::new(address, local)?.advertised(advertised)?)
         };
         Ok(Self { address, policy })
     }
@@ -960,6 +965,7 @@ pub(crate) async fn serve_with_agent(
                 &options.host,
                 options.port,
                 identity::local::authority_for_listener().as_deref(),
+                options.advertise.as_deref(),
             )
         })
         .transpose()?;
@@ -997,6 +1003,21 @@ pub(crate) async fn serve_with_agent(
         any(target_os = "macos", target_os = "linux")
     ))]
     let identity_ingress = binding.map(|plan| plan.bound(address)).transpose()?;
+    #[cfg(all(
+        feature = "identity-bootstrap",
+        any(target_os = "macos", target_os = "linux")
+    ))]
+    let ingress_for_connection = || {
+        identity_ingress
+            .clone()
+            .map(IdentityConnection::open)
+            .map(Arc::new)
+    };
+    #[cfg(not(all(
+        feature = "identity-bootstrap",
+        any(target_os = "macos", target_os = "linux")
+    )))]
+    let ingress_for_connection = || None;
     let token = if has_identity {
         let mut bytes = [0; 32];
         if !NativeRandom.fill(&mut bytes) {
@@ -1264,9 +1285,9 @@ pub(crate) async fn serve_with_agent(
             }
             _ = tasks.join_next(), if !tasks.is_empty() => (),
             accepted = accept(&listeners), if !has_identity || !store_starting => match accepted {
-                Ok((socket, peer)) => { tasks.spawn(connection(socket, peer, gateway.clone(), registry.clone(), stop.subscribe(), requested.clone(),
-                    voice.clone(), has_identity,
-                )); }
+            Ok((socket, peer)) => { tasks.spawn(connection(socket, peer, gateway.clone(), registry.clone(), stop.subscribe(), requested.clone(),
+                voice.clone(), ingress_for_connection(),
+            )); }
                 Err(error) if matches!(error.kind(), io::ErrorKind::Interrupted | io::ErrorKind::ConnectionAborted | io::ErrorKind::ConnectionReset) => (),
                 Err(error) => return Err(error),
             }
@@ -1426,19 +1447,12 @@ impl IdentityConnection {
         feature = "identity-bootstrap",
         any(target_os = "macos", target_os = "linux")
     ))]
-    fn open(socket: &TcpStream) -> io::Result<Self> {
-        Ok(Self {
-            policy: identity_policy(socket.local_addr()?)?,
+    fn open(policy: ingress::Policy) -> Self {
+        Self {
+            policy,
             native: None,
             finish: std::sync::atomic::AtomicBool::new(false),
-        })
-    }
-    #[cfg(not(all(
-        feature = "identity-bootstrap",
-        any(target_os = "macos", target_os = "linux")
-    )))]
-    fn open(_: &TcpStream) -> io::Result<Self> {
-        Err(io::Error::other("Identity unavailable"))
+        }
     }
     #[cfg(all(
         feature = "identity-bootstrap",
@@ -1460,14 +1474,8 @@ async fn connection(
     mut stop: watch::Receiver<bool>,
     requested: watch::Sender<bool>,
     voice: Arc<voice::Registry>,
-    has_identity: bool,
+    ingress: Option<Arc<IdentityConnection>>,
 ) {
-    let Ok(ingress) = has_identity
-        .then(|| IdentityConnection::open(&socket).map(Arc::new))
-        .transpose()
-    else {
-        return;
-    };
     #[cfg(all(
         feature = "identity-bootstrap",
         any(target_os = "macos", target_os = "linux")
