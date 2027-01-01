@@ -46,7 +46,7 @@ if [[ ! -e $run && ! -L $run ]]; then mkdir -m 700 -- "$run"; fi
     [[ ${#entries[@]} == 0 ]]
 ) || fail 'the run directory must be empty'
 export VIS_BUILD_IDENTITY_ROOT="$run/fed/gateway"
-# LOCAL requires an untagged debug build.
+# Development Identity serving requires an untagged debug build.
 unset VIS_VERSION
 
 stage_assets() (

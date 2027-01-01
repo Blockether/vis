@@ -22,10 +22,11 @@ import subprocess
 import sys
 from collections.abc import Callable, Iterator
 from concurrent.futures import ThreadPoolExecutor
-from contextlib import contextmanager, redirect_stderr
+from contextlib import contextmanager, redirect_stderr, suppress
 from importlib import import_module
 from mmap import ACCESS_READ, mmap
 from pathlib import Path
+from tempfile import TemporaryFile
 from threading import Lock
 from time import monotonic, sleep
 from typing import TypedDict
@@ -46,6 +47,10 @@ ORIGIN = f"http://{ADDRESS}"
 IDENTITY = f"{ORIGIN}/#/identity"
 DEVICE_LINK = re.escape(IDENTITY) + r"\?device=[a-f0-9]{64}(?![a-f0-9])"
 PASSPHRASE = "device recovery fixture passphrase"
+REMOTE_PASSPHRASE = b"remote identity fixture passphrase"
+OWNER_LINK = re.compile(
+    re.escape(IDENTITY) + r"\?invite=vis%3A%2F%2Fowner%2F[a-f0-9]{64}%23[a-f0-9]{64}"
+)
 MEMBER = "Test Ada"
 MEMBER_PROMPT = "Ada personal calculation."
 OWNER_REPLY = "Verified the owner’s Python result: 42."
@@ -54,7 +59,8 @@ COMPOSER = '[contenteditable="true"]'
 MODEL_SWITCH = '[role="switch"][aria-label^="Allow gateway models"]'
 FILES_BUTTON = '[aria-label="Files in Personal"]'
 SHARING_ACTIONS = f'section[aria-label="{MEMBER}"] [aria-label="Actions for Personal"]'
-DOWNLOAD_ROUTE = "/projects/files/download"
+DOWNLOAD_ROUTE = "/v1/identity/projects/files/download"
+SEARCH_ROUTE = "/v1/identity/projects/files/search"
 
 
 class Failure(Exception):
@@ -204,12 +210,16 @@ class Browser:
             yield
         finally:
             if self.active:
+                failed = sys.exc_info()[0] is not None
                 self.active = False
                 try:
                     self.run("close", timeout=12)
                 except Exception:
                     # Nothing printed by Spel, including errors, belongs in CI logs.
-                    raise Failure("could not close the isolated Spel session") from None
+                    if not failed:
+                        raise Failure(
+                            "could not close the isolated Spel session"
+                        ) from None
 
     def open(self, url: str) -> None:
         require(
@@ -603,14 +613,16 @@ def check_file_access(
         marker not in member.body(), "the stale panel retained the private file preview"
     )
     denied = member.evaluate(
-        "performance.getEntriesByType('resource').some(e => "
-        f"new URL(e.name).pathname.endsWith({json.dumps(DOWNLOAD_ROUTE)}) "
-        "&& e.responseStatus === 403)"
+        "(()=>{const errors = performance.getEntriesByType('resource').filter(e => e.responseStatus >= 400);"
+        "return errors.length > 0 && errors.every((e, i) => e.responseStatus === 403 && "
+        f"new URL(e.name).pathname === (i === 0 ? {json.dumps(DOWNLOAD_ROUTE)} : {json.dumps(SEARCH_ROUTE)}))"
+        "})()"
     )
     require(denied == "true", "stale download was not refused with HTTP 403")
-    member.button("Refresh")
+    member.evaluate("performance.clearResourceTimings(); true")
     # Wait for the shared project to reload, not just for its old button to vanish.
-    wait_for(
+    refresh_grant(
+        member,
         lambda: TOOL in member.body() and not member.selector(FILES_BUTTON),
         "file grant still visible",
     )
@@ -744,6 +756,137 @@ def scenario(
             owner.see(MEMBER)
 
 
+class RemoteGrant(TypedDict):
+    home: str
+    installation: str
+    group: str
+    allow_first_use: bool
+    mode: str
+
+
+def invite_remote_owner(vis: Path, base: Path, env: dict[str, str]) -> str:
+    root = base / "gateway"
+    base.mkdir(mode=0o700)
+    root.mkdir(mode=0o700)
+    home = base / "home"
+    home.mkdir(mode=0o700)
+    grant: RemoteGrant = {
+        "home": str(home),
+        "installation": "identity-e2e-remote",
+        "group": "passphrase",
+        "allow_first_use": True,
+        "mode": "remote",
+    }
+    # The runner has umask 077. No keys or claimed state are preseeded.
+    with (root / "host.json").open("x", encoding="utf-8") as file:
+        json.dump(grant, file)
+    issued = subprocess.run(
+        [str(vis), "identity", "invite-owner", "--key-store=passphrase"],
+        cwd=REPO,
+        env=env,
+        input=REMOTE_PASSPHRASE,
+        capture_output=True,
+        timeout=30,
+    )
+    require(issued.returncode == 0, "REMOTE owner invitation failed")
+    links = [
+        line
+        for line in issued.stdout.decode().splitlines()
+        if OWNER_LINK.fullmatch(line)
+    ]
+    require(len(links) == 1, "missing REMOTE owner invitation for the fixture origin")
+    return links[0]
+
+
+def no_remote_agent(base: Path) -> None:
+    require(
+        not os.path.lexists(base / "gateway" / "cli.sock"),
+        "REMOTE exposed a LOCAL CLI agent socket",
+    )
+
+
+@contextmanager
+def boot_remote(vis: Path, base: Path, env: dict[str, str]) -> Iterator[None]:
+    check_port()
+    no_remote_agent(base)
+    # REMOTE accepts exact bytes through a pipe, with EOF and no newline. Do not
+    # use a PTY or let the subprocess print unsanitized output into the CI log.
+    with TemporaryFile(dir=base) as output:
+        gateway = subprocess.Popen(
+            [
+                str(vis),
+                "gateway",
+                "start",
+                "--identity=remote",
+                "--key-store=passphrase",
+                "--host",
+                HOST,
+                "--port",
+                str(PORT),
+                "--db",
+                str(base / "home" / "store"),
+            ],
+            cwd=REPO,
+            env=env,
+            stdin=subprocess.PIPE,
+            stdout=output,
+            stderr=subprocess.DEVNULL,
+            start_new_session=True,
+        )
+        try:
+            assert gateway.stdin is not None
+            with gateway.stdin as pipe:
+                pipe.write(REMOTE_PASSPHRASE)
+            banner = f"vis-agent gateway (VIS-FED development) listening on {ORIGIN}\n"
+
+            def ready() -> bool:
+                require(
+                    gateway.poll() is None, "REMOTE gateway exited before readiness"
+                )
+                # pread does not move the child's write offset.
+                return banner.encode() in os.pread(output.fileno(), 65536, 0)
+
+            wait_for(ready, "REMOTE gateway did not become ready", timeout=60)
+            no_remote_agent(base)
+            yield
+            require(gateway.poll() is None, "REMOTE gateway exited before shutdown")
+            gateway.terminate()
+            require(
+                gateway.wait(timeout=20) == 0, "REMOTE gateway did not stop cleanly"
+            )
+        finally:
+            with suppress(ProcessLookupError):
+                os.killpg(gateway.pid, signal.SIGKILL)
+            gateway.wait(timeout=10)
+    no_remote_agent(base)
+    check_port()
+
+
+def remote_scenario(vis: Path, base: Path, owner: Browser, env: dict[str, str]) -> None:
+    with stage("Issue a REMOTE owner invitation offline"):
+        link = invite_remote_owner(vis, base, env)
+    with stage("Claim REMOTE in Companion without starting a CLI agent"):
+        with boot_remote(vis, base, env), owner.session():
+            owner.open(link)
+            owner.see("Owner link or invitation")
+            owner.button("Continue")
+            owner.see("Invite person")
+            owner.see("Sign out of Vis")
+            no_remote_agent(base)
+    with stage("Restore REMOTE after restart, sign out, and sign in again"):
+        with boot_remote(vis, base, env), owner.session():
+            owner.open(IDENTITY)
+            owner.see("Invite person")
+            owner.button("Sign out of Vis")
+            owner.see("Signed out on this browser.")
+            owner.run("reload")
+            owner.see("Signed out on this browser.")
+            owner.button("Sign in")
+            owner.see("Invite person")
+            owner.see("Sign out of Vis")
+            no_remote_agent(base)
+
+
 def run(args: argparse.Namespace) -> None:
     with stage("Validate the isolated installation and build artifacts"):
         require(sys.platform == "linux", "use an isolated Linux runner")
@@ -776,6 +919,21 @@ def run(args: argparse.Namespace) -> None:
         )
         check_port()
         env = private_env(work)
+        remote_work = work / "remote"
+        remote_work.mkdir(mode=0o700)
+        remote_env = dict(private_env(remote_work), VIS_HOME=str(base / "home"))
+
+    remote_owner = Browser(spel, chromium, work, "remote-owner", env)
+    # A cold Spel install resolves the browser driver. Do this before the
+    # short-lived owner invitation and without sending the invitation to setup.
+    with stage("Prepare the isolated browser driver"), remote_owner.session():
+        remote_owner.active = True
+        remote_owner.run("open", "about:blank", timeout=240)
+    remote_scenario(vis, base, remote_owner, remote_env)
+    with stage("Set aside the stopped REMOTE installation before LOCAL activation"):
+        # The binary has a single absolute build pin. Move all REMOTE state away
+        # before the LOCAL fixture creates its own installation at that pin.
+        base.rename(remote_work / "installation")
 
     installation = Installation(vis, base, env)
     owner = Browser(spel, chromium, work, "owner", env)

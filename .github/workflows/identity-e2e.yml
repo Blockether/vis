@@ -29,7 +29,7 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: . -> target/identity-e2e
-      - name: Prepare disposable LOCAL and browser tools
+      - name: Prepare disposable Identity installations and browser tools
         run: |
           set -euo pipefail
           work=$(mktemp -d "$HOME/identity-XXXXXXXX")
