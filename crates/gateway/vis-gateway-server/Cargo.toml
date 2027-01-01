@@ -55,6 +55,10 @@ vis-gateway-core = { path = "../vis-gateway-core", features = ["check-answers"] 
 vis-store-sqlite = { path = "../vis-store-sqlite", features = ["test-space-opens"] }
 vis-testkit = { path = "../../testkit" }
 
+[target.'cfg(unix)'.dev-dependencies]
+tokio-rustls = { version = "=0.26.6", default-features = false, features = ["ring", "tls12"] }
+rcgen = { version = "=0.14.10", default-features = false, features = ["pem", "ring"] }
+
 [target.'cfg(unix)'.dependencies]
 argon2 = { version = "=0.6.0", default-features = false, features = ["zeroize"], optional = true }
 vis-transport = { path = "../vis-transport", optional = true }

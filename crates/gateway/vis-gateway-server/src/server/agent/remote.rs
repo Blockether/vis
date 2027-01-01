@@ -416,6 +416,105 @@ async fn forward(
 mod tests {
     use super::*;
     #[tokio::test]
+    async fn alias_writes_use_their_own_permit_without_replay() {
+        use http_body_util::Full;
+        use tokio::{
+            io::{AsyncBufReadExt, AsyncReadExt, BufReader},
+            net::TcpListener,
+        };
+        let (_scratch, vault) = RemoteVault::for_test();
+        let pool = Arc::new(Pool::new(vault));
+        async fn write(pool: Arc<Pool>, name: &'static str, marker: &'static str) {
+            let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let (commands, mut rx) = mpsc::channel(2);
+            let address = listener.local_addr().unwrap();
+            pool.seats.lock().await.insert(
+                name.to_owned(),
+                Seat {
+                    address: RemoteEndpoint::Loopback(address),
+                    commands,
+                    admission: watch::channel(()).0,
+                },
+            );
+            let (tx, rx_io) = tokio::io::duplex(8192);
+            let (updates, _events) = mpsc::unbounded_channel();
+            let agent = tokio::spawn(async move {
+                let svc = hyper::service::service_fn(move |request| {
+                    let pool = pool.clone();
+                    let updates = updates.clone();
+                    async move {
+                        assert!(
+                            pool.handle(request, "127.0.0.1:1".parse().unwrap(), &updates)
+                                .await
+                                .is_none()
+                        );
+                        Ok::<_, std::convert::Infallible>(hyper::Response::new(Full::new(
+                            Bytes::new(),
+                        )))
+                    }
+                });
+                hyper::server::conn::http1::Builder::new()
+                    .serve_connection(hyper_util::rt::TokioIo::new(rx_io), svc)
+                    .await
+                    .unwrap();
+            });
+            let request = Request::post(format!("/remote/{name}/v1/sessions"))
+                .header(header::CONNECTION, "close")
+                .header(header::HOST, "localhost")
+                .body(Full::new(Bytes::from_static(b"{}")))
+                .unwrap();
+            let caller = tokio::spawn(async move {
+                crate::client::send_http(tx, request, &hyper::client::conn::http1::Builder::new())
+                    .await
+                    .unwrap()
+            });
+            let cmd = rx.recv().await.unwrap();
+            assert!(matches!(cmd.operation, Operation::Authorize));
+            let (done, finished) = oneshot::channel();
+            assert!(
+                cmd.reply
+                    .send(ResultKind::Authorized(Permit {
+                        header: HeaderValue::from_static(marker),
+                        done
+                    }))
+                    .is_ok()
+            );
+            let mut socket = BufReader::new(listener.accept().await.unwrap().0);
+            let mut head = String::new();
+            while !head.ends_with("\r\n\r\n") {
+                assert_ne!(socket.read_line(&mut head).await.unwrap(), 0);
+            }
+            assert!(head.starts_with("POST /v1/sessions HTTP/1.1\r\n"));
+            assert_eq!(
+                head.lines()
+                    .filter_map(|line| line.strip_prefix("authorization: "))
+                    .collect::<Vec<_>>(),
+                [marker]
+            );
+            let mut body = [0; 2];
+            socket.read_exact(&mut body).await.unwrap();
+            assert_eq!(&body, b"{}");
+            drop(socket);
+            let (_, driver) = caller.await.unwrap();
+            driver.await.unwrap().unwrap();
+            agent.await.unwrap();
+            assert!(finished.await.is_err());
+            assert!(rx.try_recv().is_err());
+            assert_eq!(
+                listener.into_std().unwrap().accept().unwrap_err().kind(),
+                std::io::ErrorKind::WouldBlock
+            );
+        }
+        tokio::time::timeout(std::time::Duration::from_secs(8), async {
+            tokio::join!(
+                write(pool.clone(), "office", "office-test"),
+                write(pool, "home", "home-test")
+            );
+        })
+        .await
+        .unwrap();
+    }
+    #[tokio::test]
     async fn logout_cancels_the_alias_stream_even_if_the_caller_disconnects() {
         let (commands, mut rx) = mpsc::channel(16);
         let seat = Seat {

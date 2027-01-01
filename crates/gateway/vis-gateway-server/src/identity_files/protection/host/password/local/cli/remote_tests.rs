@@ -25,6 +25,13 @@ fn fixture() -> (Scratch, LocalFiles, Installation) {
     (Scratch(root), files, pair)
 }
 
+impl RemoteVault {
+    pub(crate) fn for_test() -> (impl Drop, Self) {
+        let (scratch, files, pair) = fixture();
+        (scratch, Self::bind(&files, pair, &[31; 32]).unwrap())
+    }
+}
+
 #[test]
 fn remote_vault_retains_the_pending_target_and_independent_device_across_unlocks() {
     let (scratch, files, pair) = fixture();

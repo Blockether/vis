@@ -1344,14 +1344,40 @@ mod tests {
         503
     }
 
+    mod streams;
+
+    fn fixture(entry: &str) -> (Child, impl Iterator<Item = io::Result<String>>) {
+        use std::{
+            io::BufRead,
+            process::{Command, Stdio},
+        };
+        let (_, dir) = crate::host::runtime::scratch::create("vis-entry-").unwrap();
+        let dir = dir.canonicalize().unwrap();
+        std::fs::create_dir(dir.join("state")).unwrap();
+        let name = "server::identity::tests::a_gateway_with_identity_gives_nobody_the_rights_of_the_owner_without_a_login";
+        let child = Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", name, "--nocapture"])
+            .env_clear()
+            .current_dir(&dir)
+            .env("HOME", &dir)
+            .env("VIS_HOME", dir.join("state"))
+            .env("TMPDIR", &dir)
+            .env(ENTRY, entry)
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .spawn()
+            .unwrap();
+        let mut child = Child(child, dir);
+        let lines = io::BufReader::new(child.0.stdout.take().unwrap()).lines();
+        (child, lines)
+    }
+
     #[test]
     fn a_gateway_with_identity_gives_nobody_the_rights_of_the_owner_without_a_login() {
-        use std::io::BufRead;
-        use std::process::{Command, Stdio};
         if let Ok(entry) = std::env::var(ENTRY) {
             if entry != "ordinary" {
                 *ENTRANT.lock() = match entry.as_str() {
-                    "owner" => Some(Entrant::Owner),
+                    "owner" | "proxy" => Some(Entrant::Owner),
                     "member" => Some(Entrant::Member([1; 32])),
                     _ => None,
                 };
@@ -1364,6 +1390,12 @@ mod tests {
             options.db = "state/vis.mdb".into();
             options.db_default = false;
             options.port = 0;
+            if entry == "proxy" {
+                let socket = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+                options.port = socket.local_addr().unwrap().port();
+                std::fs::write("backend", options.port.to_string()).unwrap();
+                options.advertise = Some("https://localhost".to_owned());
+            }
             options.host = "127.0.0.1".into();
             {
                 use vis_store::SessionStore as _;
@@ -1403,24 +1435,7 @@ mod tests {
         let mut statuses = Vec::new();
         let login = format!("Vis-Identity {}.{}", "1".repeat(64), "2".repeat(128));
         for entry in ["identity", "owner", "member", "ordinary"] {
-            let (_, dir) = crate::host::runtime::scratch::create("vis-entry-").unwrap();
-            let dir = dir.canonicalize().unwrap();
-            std::fs::create_dir(dir.join("state")).unwrap();
-            let name = "server::identity::tests::a_gateway_with_identity_gives_nobody_the_rights_of_the_owner_without_a_login";
-            let child = Command::new(std::env::current_exe().unwrap())
-                .args(["--exact", name, "--nocapture"])
-                .env_clear()
-                .current_dir(&dir)
-                .env("HOME", &dir)
-                .env("VIS_HOME", dir.join("state"))
-                .env("TMPDIR", &dir)
-                .env(ENTRY, entry)
-                .stdin(Stdio::null())
-                .stdout(Stdio::piped())
-                .spawn()
-                .unwrap();
-            let mut child = Child(child, dir);
-            let mut lines = io::BufReader::new(child.0.stdout.take().unwrap()).lines();
+            let (child, mut lines) = fixture(entry);
             let port = lines
                 .find_map(|line| {
                     let line = line.unwrap();
