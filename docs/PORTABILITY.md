@@ -63,6 +63,24 @@ legacy token or registry. REMOTE describes key custody, not network exposure.
 - REMOTE: `gateway start --identity=remote --key-store=passphrase` with the
   operator pipe. Do not put a password in arguments or environment variables.
 
+For REMOTE CLI, unlock LOCAL on the client. Use a separate, trusted loopback
+endpoint for each REMOTE. For another host use an authenticated tunnel.
+The existing pairing protocol sends the offer before any proof from the
+server. Loopback and an unsigned status reply do not authenticate a peer.
+In the REMOTE owner browser, open My devices and
+choose Add CLI device. Run `vis --gateway office gateway pair` with the LOCAL
+executable. Paste the offer at the hidden prompt, compare the six digits and
+approve the CLI device in Companion. Never put the offer on the command line.
+Use `vis --gateway office gateway status`, `vis --gateway office projects list`
+or `vis --gateway office sessions list`. Use `gateway logout` and `gateway login`
+with the same alias to end and resume access. Omit the alias for LOCAL.
+To replace a device, revoke it in Companion, then use
+`vis --gateway office gateway forget` to remove its local key and pair again.
+Forgetting an alias does not revoke a device on the server.
+The unlocked LOCAL agent holds separate Native credentials for each alias.
+The REMOTE gateway never hosts the client key. This is not a public network
+transport. No system keychain or additional daemon is needed.
+
 Before enabling production service, the launcher must enforce all of these conditions:
 
 - Workers and descendants cannot read keys, agent state or gateway home. They

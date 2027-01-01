@@ -1,22 +1,30 @@
 // @vitest-environment jsdom
+declare const jsdom: { reconfigure(options: { url: string }): void };
 import '@testing-library/jest-dom/vitest';
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { OwnerDevices } from './OwnerDevices';
+import type { Device, DeviceRequest } from '@/lib/identity-devices';
 
 const desktop = 'a'.repeat(64);
 const phone = 'b'.repeat(64);
 const address = 'https://gateway.example';
 const pages = [{ address, link: `${address}/#/identity?device=${'cd'.repeat(32)}`, modules: Array.from({ length: 441 }, () => true) }];
-const shown = { request: 'r1', number: '042137', document: '{}', client: phone };
+const shown: DeviceRequest = { request: 'r1', number: '042137', document: '{}', client: phone, surface: 'browser' };
+const pairing = `vis-remote:${desktop}:${phone}:${'cd'.repeat(32)}`;
+const devices: Device[] = [
+  { client: desktop, isCurrent: true, surface: 'browser' },
+  { client: phone, isCurrent: false, surface: 'browser' },
+];
 
 function access(changes: object = {}) {
   return {
     canDecide: vi.fn(async () => true),
     offer: vi.fn(async () => pages),
-    review: vi.fn(async (): Promise<typeof shown | null> => shown),
+    offerNative: vi.fn(async () => pairing),
+    review: vi.fn(async (): Promise<DeviceRequest | null> => shown),
     approve: vi.fn(async () => {}),
-    list: vi.fn(async () => [{ client: desktop, isCurrent: true }, { client: phone, isCurrent: false }]),
+    list: vi.fn(async () => ({ devices, canOfferNative: false })),
     remove: vi.fn(async () => {}),
     ...changes,
   };
@@ -26,13 +34,14 @@ const pass = (ms: number) => act(async () => { await vi.advanceTimersByTimeAsync
 const press = (name: string) => act(async () => { fireEvent.click(screen.getByRole('button', { name })); });
 
 beforeEach(() => { vi.useFakeTimers(); });
-afterEach(() => { cleanup(); vi.useRealTimers(); });
+afterEach(() => { cleanup(); vi.unstubAllGlobals(); vi.useRealTimers(); });
 
 it('approves the device only after the owner saw its number', async () => {
   const value = access();
   value.review.mockResolvedValueOnce(null);
   show(value);
   await pass(0);
+  expect(screen.queryByRole('button', { name: 'Add CLI device' })).toBeNull();
   await press('Add my device');
   expect(screen.getByRole('img', { name: 'Device QR code' })).toBeVisible();
   await pass(2_000);
@@ -41,10 +50,53 @@ it('approves the device only after the owner saw its number', async () => {
   expect(screen.getByLabelText('Number')).toHaveTextContent('042137');
   expect(value.approve).not.toHaveBeenCalled();
   await press('Approve device');
-  expect(value.approve).toHaveBeenCalledWith(shown);
+  expect(value.approve).toHaveBeenCalledWith(shown, 'browser');
   expect(screen.getByText('Device added')).toBeVisible();
   expect(value.list).toHaveBeenCalledTimes(2);
 });
+
+it.each(['127.0.0.1:7891', '[::1]:7891'])('copies the exact CLI pairing line for %s and labels its approval', async (host) => {
+  jsdom.reconfigure({ url: `http://${host}` });
+  const writeText = vi.fn(async () => {});
+  vi.stubGlobal('navigator', { ...navigator, clipboard: { writeText } });
+  const value = access();
+  const native: DeviceRequest = { ...shown, surface: 'native' };
+  value.list.mockResolvedValue({ devices, canOfferNative: true });
+  value.review.mockResolvedValue(native);
+  show(value);
+  await pass(0);
+  await press('Add CLI device');
+  const line = `${host} ${pairing}`;
+  await press('Copy CLI pairing code');
+  expect(writeText).toHaveBeenCalledExactlyOnceWith(line);
+  expect(screen.getByLabelText('CLI pairing code').textContent).toBe(line);
+  expect(screen.queryByRole('img', { name: 'Device QR code' })).toBeNull();
+  expect(value.offer).not.toHaveBeenCalled();
+  expect(value.offerNative).toHaveBeenCalledOnce();
+  await pass(2_000);
+  expect(value.review).toHaveBeenCalledWith('native');
+  expect(screen.getByLabelText('Number')).toHaveTextContent('042137');
+  expect(screen.queryByRole('button', { name: 'Approve device' })).toBeNull();
+  expect(value.approve).not.toHaveBeenCalled();
+  value.list.mockResolvedValue({ devices: [{ ...devices[0] }, { ...devices[1], surface: 'native' }], canOfferNative: true });
+  await press('Approve CLI device');
+  expect(value.approve).toHaveBeenCalledWith(native, 'native');
+  expect(screen.getByText('CLI device added')).toBeVisible();
+  expect(screen.getByText('CLI device ·')).toBeVisible();
+});
+
+it.each(['localhost:7891', '127.0.0.1', '127.0.0.1:0', '192.0.2.1:7891'])(
+  'does not offer CLI pairing for %s', async (host) => {
+    jsdom.reconfigure({ url: `http://${host}` });
+    const value = access();
+    value.list.mockResolvedValue({ devices, canOfferNative: true });
+    show(value);
+    await pass(0);
+    await press('Add CLI device');
+    expect(value.offerNative).not.toHaveBeenCalled();
+    expect(screen.queryByRole('button', { name: 'Copy CLI pairing code' })).toBeNull();
+  },
+);
 
 it('offers no late approval', async () => {
   const value = access();
@@ -78,9 +130,13 @@ it('removes another device after a second click and never this one', async () =>
 });
 
 it('only lists devices without the key of the person', async () => {
-  show(access({ canDecide: vi.fn(async () => false) }));
+  const value = access();
+  value.canDecide.mockResolvedValue(false);
+  value.list.mockResolvedValue({ devices, canOfferNative: true });
+  show(value);
   await pass(0);
   expect(screen.getByText(/in the browser where you claimed/)).toBeVisible();
   expect(screen.queryByRole('button', { name: 'Add my device' })).toBeNull();
+  expect(screen.queryByRole('button', { name: 'Add CLI device' })).toBeNull();
   expect(screen.queryByRole('button', { name: /^Remove/ })).toBeNull();
 });

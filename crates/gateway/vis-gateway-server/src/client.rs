@@ -194,8 +194,7 @@ impl Endpoint {
             any(target_os = "macos", target_os = "linux")
         ))]
         if let Some(root) = local::root()? {
-            local::validate(globals, args)?;
-            return Ok(Some(Self::local_agent(root)));
+            return Self::pinned(root, globals, args).map(Some);
         }
         let _ = (globals, args);
         Ok(None)
@@ -205,11 +204,20 @@ impl Endpoint {
         feature = "identity-bootstrap",
         any(target_os = "macos", target_os = "linux")
     ))]
-    fn local_agent(root: &Path) -> Self {
+    fn pinned(root: &Path, globals: &Globals, args: &Arguments) -> io::Result<Self> {
+        local::validate(globals, args)?;
+        Ok(Self::local_agent(root, globals.gateway.as_deref()))
+    }
+
+    #[cfg(all(
+        feature = "identity-bootstrap",
+        any(target_os = "macos", target_os = "linux")
+    ))]
+    fn local_agent(root: &Path, alias: Option<&str>) -> Self {
         Self {
             transport: Transport::Local(root.to_owned()),
             authority: "localhost".into(),
-            prefix: String::new(),
+            prefix: alias.map_or_else(String::new, |alias| format!("/remote/{alias}")),
             token: None,
             local_pid: None,
             lifecycle_min: None,
@@ -219,6 +227,10 @@ impl Endpoint {
 
     fn is_local_agent(&self) -> bool {
         !matches!(self.transport, Transport::Tcp)
+    }
+
+    fn is_named_remote(&self) -> bool {
+        self.is_local_agent() && !self.prefix.is_empty()
     }
 
     /// The error of a gateway that does not accept the connection, as Vis words it.
@@ -396,36 +408,25 @@ impl Endpoint {
         limit: usize,
         accept: &str,
     ) -> io::Result<Reply> {
-        let rt = tokio::runtime::Builder::new_current_thread()
-            .enable_all()
-            .build()?;
-        rt.block_on(async {
-            tokio::time::timeout(timeout, async {
-                let (response, driver) = self.send(method, path, body, accept).await?;
-                let status = response.status();
-                let media = if accept == "application/json" {
-                    None
-                } else {
-                    response
-                        .headers()
-                        .get(Header::ContentType.name())
-                        .and_then(|value| value.to_str().ok())
-                        .map(str::to_owned)
-                };
-                let body = http_body_util::Limited::new(response.into_body(), limit)
-                    .collect()
-                    .await
-                    .map_err(|_| io::Error::other("Invalid gateway response body"))?
-                    .to_bytes();
-                driver.abort();
-                Ok(Reply {
-                    status,
-                    body,
-                    media,
-                })
+        exchange_http(timeout, async {
+            let (response, driver) = self.send(method, path, body, accept).await?;
+            let status = response.status();
+            let media = if accept == "application/json" {
+                None
+            } else {
+                response
+                    .headers()
+                    .get(Header::ContentType.name())
+                    .and_then(|value| value.to_str().ok())
+                    .map(str::to_owned)
+            };
+            let body = read_http(response, limit).await?;
+            driver.abort();
+            Ok(Reply {
+                status,
+                body,
+                media,
             })
-            .await
-            .map_err(|_| io::Error::new(io::ErrorKind::TimedOut, "Gateway request timed out"))?
         })
     }
 
@@ -445,7 +446,7 @@ impl Endpoint {
                 let socket = tokio::net::TcpStream::connect(&self.authority)
                     .await
                     .map_err(|error| self.unanswered(&error))?;
-                send_http(socket, request).await
+                send_http(socket, request, &hyper::client::conn::http1::Builder::new()).await
             }
             #[cfg(all(
                 feature = "identity-bootstrap",
@@ -455,7 +456,7 @@ impl Endpoint {
                 let socket = crate::local_agent::connect(root).await.map_err(|error| {
                     io::Error::new(error.kind(), "Cannot connect to a verified LOCAL gateway. Check that it is running and unlocked.")
                 })?;
-                send_http(socket, request).await
+                send_http(socket, request, &hyper::client::conn::http1::Builder::new()).await
             }
         }
     }
@@ -469,11 +470,14 @@ impl Endpoint {
     ) -> io::Result<Request<Full<Bytes>>> {
         if self.is_local_agent() {
             let route = path.split('?').next().unwrap_or_default();
-            if !route.starts_with("/v1/")
-                || matches!(route, "/v1/clients" | "/v1/identity")
-                || route.starts_with("/v1/clients/")
-                || route.starts_with("/v1/identity/")
-            {
+            let data = route.starts_with("/v1/")
+                && !matches!(route, "/v1/clients" | "/v1/identity")
+                && !route.starts_with("/v1/clients/")
+                && !route.starts_with("/v1/identity/");
+            let remote_control = self.is_named_remote()
+                && method == Method::POST
+                && matches!(path, "/pair" | "/login" | "/logout" | "/forget");
+            if !data && !remote_control {
                 return Err(argument("This route is unavailable through LOCAL CLI."));
             }
         }
@@ -522,17 +526,46 @@ impl Endpoint {
     }
 }
 
-async fn send_http<S>(
+pub(crate) fn exchange_http<T>(
+    timeout: std::time::Duration,
+    request: impl std::future::Future<Output = io::Result<T>>,
+) -> io::Result<T> {
+    tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()?
+        .block_on(async {
+            tokio::time::timeout(timeout, request)
+                .await
+                .map_err(|_| io::Error::new(io::ErrorKind::TimedOut, "Gateway request timed out"))?
+        })
+}
+
+pub(crate) async fn read_http(
+    response: hyper::Response<hyper::body::Incoming>,
+    limit: usize,
+) -> io::Result<Bytes> {
+    Ok(http_body_util::Limited::new(response.into_body(), limit)
+        .collect()
+        .await
+        .map_err(|_| io::Error::other("Invalid gateway response body"))?
+        .to_bytes())
+}
+
+pub(crate) async fn send_http<S, B>(
     socket: S,
-    request: Request<Full<Bytes>>,
+    request: Request<B>,
+    config: &hyper::client::conn::http1::Builder,
 ) -> io::Result<(
     hyper::Response<hyper::body::Incoming>,
     tokio::task::JoinHandle<Result<(), hyper::Error>>,
 )>
 where
     S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Send + Unpin + 'static,
+    B: hyper::body::Body<Data = Bytes> + Send + Unpin + 'static,
+    B::Error: Into<Box<dyn std::error::Error + Send + Sync>>,
 {
-    let (mut client, connection) = hyper::client::conn::http1::handshake(TokioIo::new(socket))
+    let (mut client, connection) = config
+        .handshake(TokioIo::new(socket))
         .await
         .map_err(io::Error::other)?;
     let driver = tokio::spawn(connection);
@@ -1021,7 +1054,10 @@ fn execute(
                 any(target_os = "macos", target_os = "linux")
             ))]
             if let Some(root) = local::root()? {
-                local::reject_remote(globals)?;
+                if let Some(alias) = globals.gateway.as_deref() {
+                    return local::pair(&Endpoint::pinned(root, globals, args)?, alias);
+                }
+                local::reject_gateway_overrides(globals)?;
                 return crate::local_operator::run(
                     Some(root),
                     crate::local_operator::Action::Pair,
@@ -1045,9 +1081,24 @@ fn execute(
             )?;
             launch::web(globals, args)
         }
+        GatewayCommand::Login => {
+            remote_control_command(globals, args, "/login")?;
+            Ok(Output::stdout("Signed in to REMOTE.\n"))
+        }
+        GatewayCommand::Logout => {
+            remote_control_command(globals, args, "/logout")?;
+            Ok(Output::stdout("Signed out of REMOTE.\n"))
+        }
+        GatewayCommand::Forget => {
+            remote_control_command(globals, args, "/forget")?;
+            Ok(Output::stdout("Forgot REMOTE alias.\n"))
+        }
         GatewayCommand::Status => status_command(globals, args),
         GatewayCommand::Stop => stop_command(globals, args),
-        GatewayCommand::Desktop => desktop(globals, args, temp),
+        GatewayCommand::Desktop => {
+            require_legacy(globals, args, "Desktop is unavailable for LOCAL CLI.")?;
+            desktop(globals, args, temp)
+        }
     }
 }
 
@@ -1068,6 +1119,17 @@ fn local_agent_status_process() {
     crate::main_with(["gateway", "status"].map(str::to_owned).into()).unwrap();
 }
 
+fn remote_control_command(globals: &Globals, args: &Arguments, path: &str) -> io::Result<()> {
+    let Some(endpoint) = Endpoint::local(globals, args)?.filter(Endpoint::is_named_remote) else {
+        return Err(argument("Use a pinned LOCAL CLI with --gateway NAME."));
+    };
+    let reply = endpoint.exchange(Method::POST, path, None, SLOW, ANSWER_LIMIT, "text/plain")?;
+    if reply.accepted()?.as_ref() != b"ok" {
+        return Err(io::Error::other("Invalid REMOTE control response."));
+    }
+    Ok(())
+}
+
 fn status_command(globals: &Globals, args: &Arguments) -> io::Result<Output> {
     if args.flag(Name::Native) {
         #[cfg(all(
@@ -1081,7 +1143,13 @@ fn status_command(globals: &Globals, args: &Arguments) -> io::Result<Output> {
         return Err(io::Error::other("Native status unavailable."));
     }
     if let Some(endpoint) = Endpoint::local(globals, args)? {
-        return Ok(Output::stdout(endpoint.status()?.report_local_identity()));
+        let peer = endpoint.status()?;
+        let report = if endpoint.is_named_remote() {
+            peer.report_remote_identity()
+        } else {
+            peer.report_local_identity()
+        };
+        return Ok(Output::stdout(report));
     }
     if let Some(endpoint) = Endpoint::remote(globals)? {
         endpoint.health()?;
@@ -1200,7 +1268,7 @@ mod tests {
     ))]
     #[test]
     fn local_requests_keep_origin_form_and_carry_no_legacy_credentials() {
-        let endpoint = Endpoint::local_agent(Path::new("/protected"));
+        let endpoint = Endpoint::local_agent(Path::new("/protected"), None);
         let request = endpoint
             .http_request(
                 Method::GET,
@@ -1241,10 +1309,130 @@ mod tests {
         feature = "identity-bootstrap",
         any(target_os = "macos", target_os = "linux")
     ))]
+    #[test]
+    fn named_remote_argv_uses_the_pinned_transport_without_legacy_credentials() {
+        use vis_cli::{Command, LocalCommand};
+
+        let root = Path::new("/protected");
+        let prefix = "/remote/office-2";
+        let commands = [
+            (
+                ["projects", "list"],
+                None,
+                Method::GET,
+                "/v1/projects?archived=include",
+            ),
+            (
+                ["sessions", "list"],
+                None,
+                Method::GET,
+                "/v1/sessions?archived=include&include_empty=true",
+            ),
+            (
+                ["gateway", "status"],
+                Some(GatewayCommand::Status),
+                Method::GET,
+                "/v1/admin/status",
+            ),
+            (
+                ["gateway", "pair"],
+                Some(GatewayCommand::Pair),
+                Method::POST,
+                "/pair",
+            ),
+            (
+                ["gateway", "login"],
+                Some(GatewayCommand::Login),
+                Method::POST,
+                "/login",
+            ),
+            (
+                ["gateway", "logout"],
+                Some(GatewayCommand::Logout),
+                Method::POST,
+                "/logout",
+            ),
+            (
+                ["gateway", "forget"],
+                Some(GatewayCommand::Forget),
+                Method::POST,
+                "/forget",
+            ),
+        ];
+        for (words, expected, method, path) in commands {
+            let (globals, command) = vis_cli::parse(
+                ["--gateway", "office-2"]
+                    .into_iter()
+                    .chain(words)
+                    .map(str::to_owned),
+            );
+            let args = match command {
+                Command::Gateway(command, args) if Some(command) == expected => args,
+                Command::Local(LocalCommand::Projects(Projects::List), args)
+                    if words[0] == "projects" =>
+                {
+                    args
+                }
+                Command::Local(LocalCommand::Sessions(Sessions::List), args)
+                    if words[0] == "sessions" =>
+                {
+                    args
+                }
+                _ => panic!("unexpected dispatch for {words:?}"),
+            };
+            let endpoint = Endpoint::pinned(root, &globals, &args).unwrap();
+            assert!(matches!(&endpoint.transport, Transport::Local(pinned) if pinned == root));
+            let body = (expected == Some(GatewayCommand::Pair))
+                .then(|| ("text/plain", Bytes::from_static(b"invitation fixture")));
+            let request = endpoint
+                .http_request(method, path, body, "text/plain")
+                .unwrap();
+            assert_eq!(
+                request.uri().path_and_query().unwrap().as_str(),
+                format!("{prefix}{path}")
+            );
+            assert_eq!(request.headers()[Header::Host.name()], "localhost");
+            assert_eq!(
+                request
+                    .headers()
+                    .get(Header::ContentType.name())
+                    .and_then(|value| value.to_str().ok()),
+                (expected == Some(GatewayCommand::Pair)).then_some("text/plain")
+            );
+            for header in [
+                Header::Authorization,
+                Header::GatewaySecret,
+                Header::ClientId,
+                Header::ClientPid,
+            ] {
+                assert!(!request.headers().contains_key(header.name()));
+            }
+        }
+        let endpoint = Endpoint::local_agent(root, Some("office-2"));
+        for (method, path) in [
+            (Method::POST, "/pair?other=1"),
+            (Method::GET, "/logout"),
+            (Method::GET, "/forget"),
+            (Method::GET, "/v1/identity/state"),
+            (Method::POST, "/v1/clients"),
+            (Method::GET, "/healthz"),
+        ] {
+            assert!(
+                endpoint
+                    .http_request(method, path, None, "text/plain")
+                    .is_err()
+            );
+        }
+    }
+
+    #[cfg(all(
+        feature = "identity-bootstrap",
+        any(target_os = "macos", target_os = "linux")
+    ))]
     #[tokio::test]
     async fn unix_http_returns_a_redirect_without_following_it() {
         let (client, server) = tokio::net::UnixStream::pair().unwrap();
-        let endpoint = Endpoint::local_agent(Path::new("/protected"));
+        let endpoint = Endpoint::local_agent(Path::new("/protected"), None);
         let request = endpoint
             .http_request(Method::GET, "/v1/admin/status", None, "application/json")
             .unwrap();
@@ -1265,10 +1453,13 @@ mod tests {
                 .serve_connection(TokioIo::new(server), service)
                 .await
         });
-        let (answer, driver) = tokio::time::timeout(SLOW, send_http(client, request))
-            .await
-            .unwrap()
-            .unwrap();
+        let (answer, driver) = tokio::time::timeout(
+            SLOW,
+            send_http(client, request, &hyper::client::conn::http1::Builder::new()),
+        )
+        .await
+        .unwrap()
+        .unwrap();
         assert_eq!(answer.status(), hyper::StatusCode::FOUND);
         driver.abort();
         server.abort();

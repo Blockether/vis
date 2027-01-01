@@ -29,6 +29,11 @@ use zeroize::Zeroizing;
 pub struct IdentityId([u8; 32]);
 
 impl IdentityId {
+    /// Restore a previously pinned digest. This does not verify a genesis or establish trust.
+    pub fn from_digest(digest: [u8; 32]) -> Self {
+        Self(digest)
+    }
+
     pub fn from_genesis(body: &[u8]) -> Result<Self, jws::Invalid> {
         if canonicalize(body)? != body {
             return Err(jws::Invalid);

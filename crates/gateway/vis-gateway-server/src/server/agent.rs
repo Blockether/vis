@@ -1,4 +1,5 @@
 //! One verified command per stream. Admission and session rechecks use the gateway itself.
+mod remote;
 use super::{Gateway, Header, IdentityConnection, Peer, TokioIo, answer, identity, ingress, voice};
 use crate::{
     client_proof::native::NativeClient,
@@ -15,6 +16,27 @@ impl Drop for Session<'_> {
     }
 }
 
+const DATA_SLOTS: usize = 16;
+
+fn control(method: &hyper::Method, path: &str) -> bool {
+    *method == hyper::Method::POST
+        && path
+            .strip_prefix("/remote/")
+            .and_then(|route| route.split_once('/'))
+            .is_some_and(|(alias, command)| {
+                crate::local_agent::valid_alias(alias) && matches!(command, "logout" | "forget")
+            })
+}
+
+#[test]
+fn reserve_only_admits_remote_shutdown() {
+    use hyper::Method;
+    assert!(control(&Method::POST, "/remote/office/logout"));
+    assert!(control(&Method::POST, "/remote/office/forget"));
+    assert!(!control(&Method::POST, "/remote/office/v1/logout"));
+    assert!(!control(&Method::GET, "/remote/office/logout"));
+}
+
 pub(super) async fn serve(
     listener: Listener,
     device: Device,
@@ -26,81 +48,114 @@ pub(super) async fn serve(
     // One generation per device. Rotate between commands, never underneath a request.
     // Bound a batch to less than the five-minute access lifetime, even under
     // sustained load. Let admitted requests drain before replacing their ticket.
+    let remotes = Arc::new(remote::Pool::new(device.remotes));
+    let (mut batch, _) = watch::channel(());
+    let (mut next, _) = watch::channel(());
+    let mut current = watch::channel(None).0;
+    let mut tickets = watch::channel(None).0;
     let mut rotate = tokio::time::Instant::now();
     let mut tasks = JoinSet::new();
     let mut session: Option<Session<'_>> = None;
     loop {
+        // Keep accepting control operations while LOCAL drains. Connections
+        // admitted during a drain can only use the following LOCAL ticket.
         let socket = tokio::select! {
             biased;
             _ = tasks.join_next(), if !tasks.is_empty() => {continue;}
-            () = tokio::time::sleep_until(rotate), if !tasks.is_empty() => {
-                while tasks.join_next().await.is_some() {}
-                continue;
-            }
-            result = listener.accept(), if tasks.len()<16 => match result {Ok(socket)=>socket,Err(_)=>return},
+            () = batch.closed(), if !next.is_closed() => None,
+            result = listener.accept(), if tasks.len()<DATA_SLOTS+2 => match result {Ok(socket)=>Some(socket),Err(_)=>return},
         };
-        if tasks.is_empty() {
+        let control_only = tasks.len() >= DATA_SLOTS;
+        if batch.is_closed() {
+            batch = std::mem::replace(&mut next, watch::channel(()).0);
             rotate = tokio::time::Instant::now() + Duration::from_secs(30);
-        }
-        let client = match &mut session {
-            None => {
-                let Ok(client) = NativeClient::login(
-                    identity::LocalChannel,
-                    device.target,
-                    [0; 3],
-                    &device.keys,
-                ) else {
-                    return;
-                };
-                session.insert(Session(client))
-            }
-            Some(client) => {
-                if tasks.is_empty() && client.0.renew().is_err() {
-                    return;
+            let client = match &mut session {
+                None => {
+                    let Ok(client) = NativeClient::login(
+                        identity::LocalChannel,
+                        device.target,
+                        [0; 3],
+                        &device.keys,
+                    ) else {
+                        return;
+                    };
+                    session.insert(Session(client))
                 }
-                client
-            }
-        };
-        let Ok(bearer) = client.0.bearer() else {
-            return;
-        };
+                Some(client) => {
+                    if client.0.renew().is_err() {
+                        return;
+                    }
+                    client
+                }
+            };
+            let Ok(bearer) = client.0.bearer() else {
+                return;
+            };
+            let Ok(policy) = super::identity_policy(address) else {
+                return;
+            };
+            tickets.send_replace(Some(Arc::new(IdentityConnection {
+                policy,
+                finish: Default::default(),
+                native: Some(bearer.into()),
+            })));
+            current = std::mem::replace(&mut tickets, watch::channel(None).0);
+        }
+        let waiting = tokio::time::Instant::now() >= rotate;
         #[cfg(test)]
-        println!(
-            "LOCAL test admission generation {}",
-            client.0.test_generation()
-        );
-        let Ok(policy) = super::identity_policy(address) else {
-            return;
+        if !waiting {
+            println!(
+                "LOCAL test admission generation {}",
+                session.as_ref().unwrap().0.test_generation()
+            );
+        }
+        let Some(socket) = socket else { continue };
+        let (local, access) = if waiting {
+            (next.subscribe(), tickets.subscribe())
+        } else {
+            (batch.subscribe(), current.subscribe())
         };
-        let ingress = Arc::new(IdentityConnection {
-            policy,
-            finish: Default::default(),
-            native: Some(bearer.into()),
-        });
         let gateway = gateway.clone();
         let requested = requested.clone();
         let voice = voice.clone();
+        let remotes = remotes.clone();
         tasks.spawn(async move {
+            let (updates, mut events) = tokio::sync::mpsc::unbounded_channel();
             let service = service_fn(move |mut request: Request<Incoming>| {
-                let (ingress, gateway, requested, voice) = (
-                    ingress.clone(),
+                let remotes = remotes.clone();
+                let updates = updates.clone();
+                let (mut access, gateway, requested, voice) = (
+                    access.clone(),
                     gateway.clone(),
                     requested.clone(),
                     voice.clone(),
                 );
                 async move {
                     let headers = request.headers();
-                    if !ingress::allows(headers, request.uri(), Some("localhost"))
+                    if (control_only && !control(request.method(),request.uri().path())) || !ingress::allows(headers, request.uri(), Some("localhost"))
                         || headers.contains_key(Header::Authorization.name())
                         || headers.contains_key(Header::Origin.name())
                         || headers.contains_key(hyper::header::UPGRADE)
-                        || !request.uri().path().starts_with("/v1/")
+                    {
+                        return Ok(remote::local(super::identity_login_required()));
+                    }
+                    if request.uri().path().starts_with("/remote/") {
+                        let _ = updates.send(None);
+                        return Ok(remotes
+                            .handle(request, address, &updates)
+                            .await
+                            .unwrap_or_else(|| remote::local(super::identity_login_required())));
+                    }
+                    if !request.uri().path().starts_with("/v1/")
                         || request.uri().path().starts_with("/v1/identity/")
                     {
-                        return Ok(super::identity_login_required());
+                        return Ok(remote::local(super::identity_login_required()));
                     }
+                    let Ok(Some(ingress)) = access.wait_for(Option::is_some).await.map(|ticket|ticket.clone()) else {
+                        return Ok(remote::local(super::identity_login_required()));
+                    };
                     let Ok(host) = ingress::authority(address).parse() else {
-                        return Ok(super::identity_login_required());
+                        return Ok(remote::local(super::identity_login_required()));
                     };
                     request.headers_mut().insert(Header::Host.name(), host);
                     answer(
@@ -116,12 +171,29 @@ pub(super) async fn serve(
                         Some(&ingress),
                     )
                     .await
+                    .map(remote::local)
                 }
             });
             let connection = hyper::server::conn::http1::Builder::new()
                 .keep_alive(false)
                 .serve_connection(TokioIo::new(socket), service);
-            let _ = tokio::time::timeout(Duration::from_secs(240), connection).await;
+            // REMOTE streams do not hold up the LOCAL generation. Drop the
+            // entire HTTP connection on logout, including a stalled body.
+            let cancelled = async move {
+                let mut local = Some(local);
+                while let Some(event) = events.recv().await {
+                    drop(local.take());
+                    if let Some(mut generation) = event {
+                        let _ = generation.changed().await;
+                        return;
+                    }
+                }
+                std::future::pending::<()>().await;
+            };
+            tokio::select! {
+                _ = cancelled => {},
+                _ = tokio::time::timeout(Duration::from_secs(if control_only { 10 } else { 240 }), connection) => {},
+            }
         });
     }
 }

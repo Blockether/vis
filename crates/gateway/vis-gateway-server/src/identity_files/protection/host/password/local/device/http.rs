@@ -82,6 +82,14 @@ async fn rejected(http: &Http<'_, '_>, ticket: &str) {
     ] {
         post(http, path, &[valid], b"{}", StatusCode::FORBIDDEN).await;
     }
+    post(
+        http,
+        "/v1/identity/device/offer",
+        &[valid],
+        br#"{"native":true}"#,
+        StatusCode::FORBIDDEN,
+    )
+    .await;
 }
 
 #[cfg(debug_assertions)]
@@ -350,6 +358,21 @@ fn gateway_commands(scenario: Scenario) {
                             admissions.try_recv(),
                             Err(std::sync::mpsc::TryRecvError::Empty)
                         ));
+                        // One slow command and one queued read occupy two slots.
+                        // Fill all normal slots without completing the headers.
+                        let mut held = Vec::new();
+                        for _ in 2..16 {
+                            let mut stream = crate::local_agent::connect(socket.parent().unwrap()).await.unwrap();
+                            stream.write_all(start.as_bytes()).await.unwrap();
+                            held.push(stream);
+                        }
+                        let mut control = crate::local_agent::connect(socket.parent().unwrap()).await.unwrap();
+                        let forget = format!("POST /remote/office/forget HTTP/1.1\r\nHost: localhost\r\n{}: 26\r\nContent-Length: 0\r\n\r\n", Header::Protocol.name());
+                        control.write_all(forget.as_bytes()).await.unwrap();
+                        let mut receipt = Vec::new();
+                        tokio::time::timeout(Duration::from_secs(3), control.read_to_end(&mut receipt)).await.unwrap().unwrap();
+                        assert!(receipt.starts_with(b"HTTP/1.1 200 "));
+                        drop(held);
                         slow.write_all(b"\r\n").await.unwrap();
                         let mut response = Vec::new();
                         slow.read_to_end(&mut response).await.unwrap();

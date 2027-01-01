@@ -1,5 +1,5 @@
 //! One operation on the local pair under the host grant and startup locks.
-mod cli;
+pub(crate) mod cli;
 #[cfg(test)]
 pub(super) mod device;
 mod exchange;

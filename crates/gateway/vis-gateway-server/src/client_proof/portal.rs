@@ -9,7 +9,7 @@ pub(crate) use chat::Response as ChatResponse;
 use super::{
     Invalid, Kind,
     credentials::Credential,
-    enrollment::Target,
+    enrollment::{Surface, Target},
     site::{
         Installation, Site,
         council::{Council, Places},
@@ -18,7 +18,7 @@ use super::{
         seats::{EndWork, Seats, Taking},
     },
 };
-use serde::{Deserialize, de::DeserializeOwned};
+use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use serde_json::{Value, json};
 use vis_crypto::genesis::HumanId;
 use vis_gateway_core::membership::Role;
@@ -32,7 +32,7 @@ pub(crate) struct Bearer {
     ticket: Zeroizing<[u8; 64]>,
 }
 
-fn unhex<const N: usize>(text: &str) -> Option<[u8; N]> {
+pub(crate) fn unhex<const N: usize>(text: &str) -> Option<[u8; N]> {
     let digit = |b: u8| {
         char::from(b)
             .to_digit(16)
@@ -138,17 +138,61 @@ struct Invite {
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
-struct BeginDevice {
-    secret: String,
-    client: String,
-    nonce: [u8; 32],
+struct OfferDevice {
+    page: Option<String>,
+    #[serde(default)]
+    native: bool,
 }
 
-#[derive(Deserialize)]
+#[derive(Serialize)]
+struct NativeDeviceOffer {
+    pairing: String,
+}
+
+#[derive(Serialize)]
+struct DeviceReview {
+    request: String,
+    number: String,
+    document: String,
+    client: String,
+    surface: Surface,
+}
+
+#[derive(Serialize)]
+struct DeviceList {
+    devices: Vec<ListedDevice>,
+    can_offer_native: bool,
+}
+
+#[derive(Serialize)]
+struct ListedDevice {
+    client: String,
+    is_current: bool,
+    surface: Surface,
+    document: String,
+}
+
+pub(crate) const DEVICE_BEGIN: &str = "/v1/identity/device/begin";
+pub(crate) const DEVICE_FINISH: &str = "/v1/identity/device/finish";
+const DEVICE_BEGIN_OPERATION: &str = identity_operation(DEVICE_BEGIN);
+const DEVICE_FINISH_OPERATION: &str = identity_operation(DEVICE_FINISH);
+
+const fn identity_operation(path: &'static str) -> &'static str {
+    path.split_at("/v1/identity/".len()).1
+}
+
+#[derive(Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
-struct FinishDevice {
-    attempt: [u8; 32],
-    proof: String,
+pub(crate) struct BeginDevice<S> {
+    pub(crate) secret: S,
+    pub(crate) client: S,
+    pub(crate) nonce: [u8; 32],
+}
+
+#[derive(Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct DeviceApproval {
+    pub(crate) number: String,
 }
 
 #[derive(Deserialize)]
@@ -812,17 +856,19 @@ impl<I: Installation> Site<I> {
                 empty(body)?;
                 Ok(json!({"gateway": self.gateway().as_bytes(), "claimed": self.claimed()}))
             }
-            ("device/begin", None) => {
-                let input: BeginDevice = read(body)?;
+            (DEVICE_BEGIN_OPERATION, None) => {
+                let input: BeginDevice<String> = read(body)?;
                 let secret = unhex(&input.secret).ok_or(Invalid)?;
-                let (attempt, document) =
-                    self.begin_device(&secret, input.client.into_bytes(), input.nonce)?;
-                Ok(json!({"attempt": attempt, "document": text(document)?}))
+                challenge_response(self.begin_device(
+                    &secret,
+                    input.client.into_bytes(),
+                    input.nonce,
+                )?)
             }
-            ("device/finish", None) => {
-                let FinishDevice { attempt, proof } = read(body)?;
+            (DEVICE_FINISH_OPERATION, None) => {
+                let LoginFinish { attempt, proof } = read(body)?;
                 let number = self.finish_device(&attempt, proof.into_bytes())?;
-                Ok(json!({"number": number}))
+                serde_json::to_value(DeviceApproval { number }).map_err(|_| Invalid)
             }
             ("claim/begin", None) => {
                 let input: BeginClaim = read(body)?;
@@ -1007,8 +1053,21 @@ impl<I: Installation> Site<I> {
                 }))
             }
             "device/offer" => {
-                let Invite { page } = read(body)?;
-                let secret = hex(&self.offer_device(target, credential)?);
+                let OfferDevice { page, native } = read(body)?;
+                let surface = if native {
+                    Surface::Native
+                } else {
+                    Surface::Browser
+                };
+                let secret = hex(&self.offer_device(target, credential, surface)?);
+                if native {
+                    let gateway = hex(target.gateway.as_bytes());
+                    let human = hex(target.human.as_bytes());
+                    return serde_json::to_value(NativeDeviceOffer {
+                        pairing: format!("vis-remote:{gateway}:{human}:{secret}"),
+                    })
+                    .map_err(|_| Invalid);
+                }
                 let addresses = pages::offered(&self.addresses, page.as_deref());
                 let mut rows = Vec::new();
                 for (address, link) in pages::named(addresses, "device", &secret) {
@@ -1020,12 +1079,14 @@ impl<I: Installation> Site<I> {
             "device/review" => {
                 empty(body)?;
                 let shown = self.review_device(target, credential)?;
-                Ok(json!({
-                    "request": shown.request,
-                    "number": shown.number,
-                    "document": text(shown.document)?,
-                    "client": hex(shown.client.as_bytes()),
-                }))
+                serde_json::to_value(DeviceReview {
+                    request: shown.request,
+                    number: shown.number,
+                    document: text(shown.document)?,
+                    client: hex(shown.client.as_bytes()),
+                    surface: shown.surface,
+                })
+                .map_err(|_| Invalid)
             }
             "device/approve" => {
                 let ApproveDevice { request, proof } = read(body)?;
@@ -1035,11 +1096,20 @@ impl<I: Installation> Site<I> {
             "device/list" => {
                 empty(body)?;
                 let rows = self.devices(target, credential)?;
-                let row = |(id, document): (super::IdentityId, String)| {
-                    json!({"client": hex(id.as_bytes()), "is_current": id == target.client,
-                        "document": document})
-                };
-                Ok(json!({"devices": rows.into_iter().map(row).collect::<Vec<_>>()}))
+                let devices = rows
+                    .into_iter()
+                    .map(|(device, document)| ListedDevice {
+                        client: hex(device.client.as_bytes()),
+                        is_current: device.client == target.client,
+                        surface: device.surface,
+                        document,
+                    })
+                    .collect();
+                serde_json::to_value(DeviceList {
+                    devices,
+                    can_offer_native: self.can_offer_native(target),
+                })
+                .map_err(|_| Invalid)
             }
             "device/remove" => {
                 let RemoveDevice { client, proof } = read(body)?;

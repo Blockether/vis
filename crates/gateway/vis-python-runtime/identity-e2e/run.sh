@@ -25,4 +25,5 @@ CARGO_PROFILE_TEST_DEBUG=0 CARGO_INCREMENTAL=0 cargo test --locked -p vis-gatewa
     --test provider_routes member_model_choice_is_not_provider_access -- --exact \
     | grep -E '^test result: ok\. 1 passed; 0 failed; 0 ignored;'
 exec "$VENV_PYTHON" -B -u "$here/scenario.py" \
-    "$CARGO_TARGET_DIR/debug/vis" "$fixture" "$work/run" "$@"
+    "$CARGO_TARGET_DIR/debug/vis" "$CARGO_TARGET_DIR/debug/identity-remote/vis" \
+    "$fixture" "$work/run" "$@"

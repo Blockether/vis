@@ -340,11 +340,12 @@ impl LocalPassphrase<'_> {
                     let device = if agent {
                         store
                             .cli
-                            .unlock(store.startup.gateway.files, active.installation, &site)
+                            .unlock_agent(store.startup.gateway.files, active.installation, &site)
                             .ok()
-                            .map(|key| crate::local_agent::Device {
+                            .map(|(key, remotes)| crate::local_agent::Device {
                                 target: key.target,
                                 keys: key.keys,
+                                remotes,
                             })
                     } else {
                         None

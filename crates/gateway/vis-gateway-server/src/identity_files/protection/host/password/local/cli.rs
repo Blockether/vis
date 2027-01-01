@@ -16,7 +16,13 @@ use crate::identity_files::{
 use std::{cell::Cell, ffi::CStr};
 use vis_crypto::jws::Invalid;
 
+mod remote;
+pub(crate) use remote::RemoteVault;
+
 const FILE: &CStr = c"local.cli";
+
+#[cfg(test)]
+mod remote_tests;
 
 #[derive(Default)]
 pub(super) struct Vault(Cell<Option<Zeroizing<Vec<u8>>>>);
@@ -65,10 +71,30 @@ impl Vault {
         pair: Installation,
         site: &Site<LocalOwner<'_>>,
     ) -> Result<CliKey, StoreError> {
-        // Consume and wipe the input even when the record is missing or unreadable.
-        let mut secret = self.0.take().ok_or(Conflict)?;
+        Self::open(files, pair, site, &mut self.0.take().ok_or(Conflict)?)
+    }
+
+    pub(super) fn unlock_agent(
+        &self,
+        files: &LocalFiles,
+        pair: Installation,
+        site: &Site<LocalOwner<'_>>,
+    ) -> Result<(CliKey, RemoteVault), StoreError> {
+        // Access::Cli supplies the unwrapped random installation input, never a password.
+        let secret = self.0.take().ok_or(Conflict)?;
+        let device = Self::open(files, pair, site, &mut secret.clone())?;
+        let remotes = RemoteVault::bind(files, pair, &secret)?;
+        Ok((device, remotes))
+    }
+
+    fn open(
+        files: &LocalFiles,
+        pair: Installation,
+        site: &Site<LocalOwner<'_>>,
+        secret: &mut [u8],
+    ) -> Result<CliKey, StoreError> {
         let saved = files.load_named(FILE)?.ok_or(Conflict)?;
-        let provider = Passphrase::unlock(Gateway, slot(pair)?.id, &mut secret, &saved)?;
+        let provider = Passphrase::unlock(Gateway, slot(pair)?.id, secret, &saved)?;
         let device = CliKey::load(pair, &(&provider).open(&saved)?)?;
         site.require_device(device.target).map_err(|_| Conflict)?;
         Ok(device)

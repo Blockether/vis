@@ -343,10 +343,10 @@ impl Roster {
     }
 
     /// The devices of the owner in a stable order.
-    pub(super) fn devices(&self) -> Vec<IdentityId> {
+    pub(super) fn devices(&self) -> Vec<Target> {
         let own = self.clients.iter().filter(|r| r.target.human == self.owner);
-        let mut rows: Vec<_> = own.map(|r| r.target.client).collect();
-        rows.sort_by_key(|id| *id.as_bytes());
+        let mut rows: Vec<_> = own.map(|r| r.target).collect();
+        rows.sort_by_key(|target| *target.client.as_bytes());
         rows
     }
 

@@ -5,6 +5,9 @@
 pub enum GatewayCommand {
     Status,
     Stop,
+    Login,
+    Logout,
+    Forget,
     Pair,
     Desktop,
     Web,

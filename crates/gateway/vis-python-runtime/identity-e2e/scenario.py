@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
 """Run Identity E2E on an isolated Linux runner, never against a host gateway.
 
-Build both executables with VIS_BUILD_IDENTITY_ROOT set to the canonical
-WORK/fed/gateway path. Stage Companion beside Vis and the runtime packages in
-resources/runtimes beside Vis. Prepare the SDK virtualenv in the repository.
+Build LOCAL Vis and its fixture with VIS_BUILD_IDENTITY_ROOT set to the canonical
+WORK/fed/gateway path. Build REMOTE Vis for WORK/remote/installation/gateway.
+Stage Companion and resources beside each binary. Prepare the SDK virtualenv in
+the repository.
 Requires pexpect, Spel on PATH, and an absolute CHROMIUM executable path.
 Keep the work directory private; it contains browser profiles and screenshots.
 """
@@ -45,11 +46,20 @@ PORT = 7890
 ADDRESS = f"{HOST}:{PORT}"
 ORIGIN = f"http://{ADDRESS}"
 IDENTITY = f"{ORIGIN}/#/identity"
+REMOTE_PORT = 7891
+REMOTE_ADDRESS = f"{HOST}:{REMOTE_PORT}"
+REMOTE_ORIGIN = f"http://{REMOTE_ADDRESS}"
+REMOTE_IDENTITY = f"{REMOTE_ORIGIN}/#/identity"
+NATIVE_OFFER = re.compile(
+    rf"{re.escape(REMOTE_ADDRESS)} vis-remote:[0-9a-f]{{64}}:[0-9a-f]{{64}}:[0-9a-f]{{64}}"
+)
+REMOVE_OTHER_DEVICE = 'button[aria-label^="Remove device "]'
 DEVICE_LINK = re.escape(IDENTITY) + r"\?device=[a-f0-9]{64}(?![a-f0-9])"
 PASSPHRASE = "device recovery fixture passphrase"
 REMOTE_PASSPHRASE = b"remote identity fixture passphrase"
 OWNER_LINK = re.compile(
-    re.escape(IDENTITY) + r"\?invite=vis%3A%2F%2Fowner%2F[a-f0-9]{64}%23[a-f0-9]{64}"
+    re.escape(REMOTE_IDENTITY)
+    + r"\?invite=vis%3A%2F%2Fowner%2F[a-f0-9]{64}%23[a-f0-9]{64}"
 )
 MEMBER = "Test Ada"
 MEMBER_PROMPT = "Ada personal calculation."
@@ -98,12 +108,12 @@ def stage(name: str) -> Iterator[None]:
     print(f"PASS: {name}", flush=True)
 
 
-def check_port() -> None:
+def check_port(port: int = PORT) -> None:
     # Never probe or reuse a listener already running on the gateway port.
     with socket.socket() as test:
         test.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
         try:
-            test.bind((HOST, PORT))
+            test.bind((HOST, port))
         except OSError:
             raise Failure("the isolated loopback port is not available") from None
 
@@ -119,7 +129,7 @@ def check_build_pin(binary: Path, root: Path) -> None:
     with binary.open("rb") as file, mmap(file.fileno(), 0, access=ACCESS_READ) as data:
         require(
             data.find(os.fsencode(root)) >= 0,
-            "both executables must be built for this work directory’s identity root",
+            "an executable was not built for its fixture identity root",
         )
 
 
@@ -175,8 +185,16 @@ def terminal(
 
 class Browser:
     def __init__(
-        self, spel: Path, chromium: Path, work: Path, name: str, env: dict[str, str]
+        self,
+        spel: Path,
+        chromium: Path,
+        work: Path,
+        name: str,
+        env: dict[str, str],
+        *,
+        origin: str = ORIGIN,
     ) -> None:
+        self.origin = origin
         self.member = name == "member"
         self.env = env
         self.work = work
@@ -223,7 +241,7 @@ class Browser:
 
     def open(self, url: str) -> None:
         require(
-            url.startswith(f"{ORIGIN}/#/"),
+            url.startswith(f"{self.origin}/#/"),
             "browser destination is not the fixture gateway",
         )
         self.active = True
@@ -756,7 +774,86 @@ def scenario(
             owner.see(MEMBER)
 
 
+class RemoteCli:
+    def __init__(self, local: Installation) -> None:
+        self.local = local
+
+    def cli(self, *args: str) -> subprocess.CompletedProcess[str]:
+        return self.local.cli("--gateway", "office", *args)
+
+    def pair(self, offer: str) -> str:
+        require(NATIVE_OFFER.fullmatch(offer), "invalid REMOTE Native CLI offer")
+        with terminal(
+            self.local.vis, ["--gateway", "office", "gateway", "pair"], self.local.env
+        ) as child:
+            child.expect_exact("Paste REMOTE invitation (input hidden): ")
+            child.sendline(offer)
+            child.expect(r"Comparison code: ([0-9]{6})(?![0-9])")
+            match = child.match
+            if not isinstance(match, re.Match):
+                raise Failure("missing REMOTE comparison code")
+            code = match[1]
+            child.expect(pexpect.EOF)
+            child.close()
+            require(child.exitstatus == 0, "REMOTE CLI did not submit enrollment")
+        return code
+
+    def status(self) -> None:
+        result = self.cli("gateway", "status")
+        require(
+            result.returncode == 0
+            and "gateway running" in result.stdout
+            and "auth=remote-identity" in result.stdout,
+            "REMOTE CLI status did not authenticate the selected gateway",
+        )
+
+    def refused(self, message: str, action: str = "status") -> None:
+        result = self.cli("gateway", action)
+        require(result.returncode > 0, message)
+
+    def lists(self) -> None:
+        projects = self.cli("projects", "list")
+        require(
+            projects.returncode == 0 and "Personal" in projects.stdout,
+            "REMOTE CLI could not list the owner's projects",
+        )
+        sessions = self.cli("sessions", "list")
+        require(
+            sessions.returncode == 0 and "No sessions found." in sessions.stdout,
+            "REMOTE CLI sessions did not come from the fresh REMOTE store",
+        )
+
+    def login(self) -> None:
+        result = self.cli("gateway", "login")
+        require(
+            result.returncode == 0 and "Signed in to REMOTE." in result.stdout,
+            "REMOTE CLI login failed",
+        )
+        self.status()
+
+    def logout(self) -> None:
+        result = self.cli("gateway", "logout")
+        require(
+            result.returncode == 0 and "Signed out of REMOTE." in result.stdout,
+            "REMOTE CLI logout failed",
+        )
+        self.refused("REMOTE CLI automatically signed back in after logout")
+        require(
+            self.cli("projects", "list").returncode > 0,
+            "REMOTE project access survived CLI logout",
+        )
+        require(self.local.status(), "REMOTE CLI logout ended LOCAL CLI access")
+
+    def check_routing(self) -> None:
+        unknown = self.local.cli("--gateway", "unknown", "gateway", "status")
+        require(unknown.returncode > 0, "unknown CLI alias fell back to LOCAL")
+        require(self.local.status(), "unqualified status did not select LOCAL")
+        self.local.cli_lists()
+        self.lists()
+
+
 class RemoteGrant(TypedDict):
+    owner_projects: str
     home: str
     installation: str
     group: str
@@ -770,7 +867,10 @@ def invite_remote_owner(vis: Path, base: Path, env: dict[str, str]) -> str:
     root.mkdir(mode=0o700)
     home = base / "home"
     home.mkdir(mode=0o700)
+    projects = base / "projects"
+    projects.mkdir(mode=0o700)
     grant: RemoteGrant = {
+        "owner_projects": str(projects),
         "home": str(home),
         "installation": "identity-e2e-remote",
         "group": "passphrase",
@@ -783,7 +883,8 @@ def invite_remote_owner(vis: Path, base: Path, env: dict[str, str]) -> str:
     issued = subprocess.run(
         [str(vis), "identity", "invite-owner", "--key-store=passphrase"],
         cwd=REPO,
-        env=env,
+        # Only the offline invitation needs the advertised origin.
+        env=dict(env, VIS_GATEWAY_ADVERTISE=REMOTE_ORIGIN),
         input=REMOTE_PASSPHRASE,
         capture_output=True,
         timeout=30,
@@ -807,7 +908,7 @@ def no_remote_agent(base: Path) -> None:
 
 @contextmanager
 def boot_remote(vis: Path, base: Path, env: dict[str, str]) -> Iterator[None]:
-    check_port()
+    check_port(REMOTE_PORT)
     no_remote_agent(base)
     # REMOTE accepts exact bytes through a pipe, with EOF and no newline. Do not
     # use a PTY or let the subprocess print unsanitized output into the CI log.
@@ -822,7 +923,7 @@ def boot_remote(vis: Path, base: Path, env: dict[str, str]) -> Iterator[None]:
                 "--host",
                 HOST,
                 "--port",
-                str(PORT),
+                str(REMOTE_PORT),
                 "--db",
                 str(base / "home" / "store"),
             ],
@@ -837,7 +938,7 @@ def boot_remote(vis: Path, base: Path, env: dict[str, str]) -> Iterator[None]:
             assert gateway.stdin is not None
             with gateway.stdin as pipe:
                 pipe.write(REMOTE_PASSPHRASE)
-            banner = f"vis-agent gateway (VIS-FED development) listening on {ORIGIN}\n"
+            banner = f"vis-agent gateway (VIS-FED development) listening on {REMOTE_ORIGIN}\n"
 
             def ready() -> bool:
                 require(
@@ -859,7 +960,7 @@ def boot_remote(vis: Path, base: Path, env: dict[str, str]) -> Iterator[None]:
                 os.killpg(gateway.pid, signal.SIGKILL)
             gateway.wait(timeout=10)
     no_remote_agent(base)
-    check_port()
+    check_port(REMOTE_PORT)
 
 
 def remote_scenario(vis: Path, base: Path, owner: Browser, env: dict[str, str]) -> None:
@@ -875,7 +976,7 @@ def remote_scenario(vis: Path, base: Path, owner: Browser, env: dict[str, str]) 
             no_remote_agent(base)
     with stage("Restore REMOTE after restart, sign out, and sign in again"):
         with boot_remote(vis, base, env), owner.session():
-            owner.open(IDENTITY)
+            owner.open(REMOTE_IDENTITY)
             owner.see("Invite person")
             owner.button("Sign out of Vis")
             owner.see("Signed out on this browser.")
@@ -885,6 +986,85 @@ def remote_scenario(vis: Path, base: Path, owner: Browser, env: dict[str, str]) 
             owner.see("Invite person")
             owner.see("Sign out of Vis")
             no_remote_agent(base)
+
+
+def approve_cli(owner: Browser, remote: RemoteCli) -> None:
+    owner.open(REMOTE_IDENTITY)
+    owner.see("Invite person")
+    owner.button("My devices")
+    owner.see("My devices")
+    owner.button("Add CLI device")
+    owner.see("Waiting for the CLI device…")
+    code = remote.pair(owner.copy("Copy CLI pairing code"))
+    remote.refused("REMOTE CLI authenticated without owner approval")
+    owner.see("Approve CLI device")
+    require(
+        owner.run("get", "text", "output[aria-label=Number]") == code,
+        "Native CLI and owner comparison codes differ",
+    )
+    owner.button("Approve CLI device")
+    owner.see("CLI device added")
+    owner.button("Back to People")
+
+
+def native_scenario(
+    local: Installation, vis: Path, base: Path, owner: Browser, env: dict[str, str]
+) -> None:
+    remote = RemoteCli(local)
+    with boot_remote(vis, base, env), owner.session():
+        with local.boot():
+            with stage("Offer and approve REMOTE Native CLI in Companion"):
+                approve_cli(owner, remote)
+            with stage("Authenticate REMOTE CLI twice and verify alias routing"):
+                remote.status()
+                remote.status()
+                remote.check_routing()
+        with stage("Refuse REMOTE CLI while its LOCAL agent is offline"):
+            offline = remote.cli("gateway", "status")
+            require(
+                offline.returncode > 0
+                and "Cannot connect to a verified LOCAL gateway." in offline.stderr,
+                "REMOTE CLI did not require a running verified LOCAL agent",
+            )
+        with local.boot():
+            with stage("Restore REMOTE CLI enrollment after restarting LOCAL"):
+                remote.status()
+                remote.check_routing()
+            with stage("Sign out of REMOTE Web without ending REMOTE CLI access"):
+                owner.open(REMOTE_IDENTITY)
+                owner.see("Sign out of Vis")
+                owner.button("Sign out of Vis")
+                owner.see("Signed out on this browser.")
+                remote.status()
+                owner.button("Sign in")
+                owner.see("Invite person")
+            with stage("Sign out and explicitly sign back in to REMOTE CLI"):
+                remote.logout()
+                remote.login()
+                remote.lists()
+            with stage("Revoke REMOTE CLI from Companion and keep LOCAL access"):
+                owner.button("My devices")
+                owner.see("CLI device ·")
+                wait_for(
+                    lambda: owner.selector(REMOVE_OTHER_DEVICE),
+                    "CLI device is not listed",
+                )
+                owner.run("click", REMOVE_OTHER_DEVICE)
+                owner.button("Remove device")
+                wait_for(
+                    lambda: "CLI device ·" not in owner.body(),
+                    "revoked CLI device is still listed",
+                )
+                remote.refused("REMOTE CLI status survived owner revocation")
+                remote.refused("revoked REMOTE CLI could sign in again", "login")
+                require(local.status(), "REMOTE revocation ended LOCAL CLI access")
+            with stage("Forget the revoked alias and pair a new CLI device"):
+                require(
+                    remote.cli("gateway", "forget").returncode == 0, "forget failed"
+                )
+                remote.refused("forgotten device could still log in", "login")
+                approve_cli(owner, remote)
+                remote.login()
 
 
 def run(args: argparse.Namespace) -> None:
@@ -901,7 +1081,14 @@ def run(args: argparse.Namespace) -> None:
             "work directory must be empty, owned by this user, and mode 0700",
         )
         base = work / "fed"
-        vis = executable(args.vis, "Vis is not executable")
+        remote_work = work / "remote"
+        remote_base = remote_work / "installation"
+        vis = executable(args.vis, "LOCAL Vis is not executable")
+        remote_vis = executable(args.remote_vis, "REMOTE Vis is not executable")
+        require(
+            not vis.samefile(remote_vis), "LOCAL and REMOTE must use separate binaries"
+        )
+        check_build_pin(remote_vis, remote_base / "gateway")
         fixture = executable(args.fixture, "fixture is not executable")
         for binary in (vis, fixture):
             check_build_pin(binary, base / "gateway")
@@ -917,23 +1104,28 @@ def run(args: argparse.Namespace) -> None:
             any(runtimes.glob("*/*/vis-runtime.json")),
             "staged runtime packages were not found",
         )
+        require(
+            (remote_vis.parent / "vis-web" / "index.html").is_file(),
+            "staged REMOTE Companion assets were not found",
+        )
         check_port()
+        check_port(REMOTE_PORT)
         env = private_env(work)
-        remote_work = work / "remote"
         remote_work.mkdir(mode=0o700)
-        remote_env = dict(private_env(remote_work), VIS_HOME=str(base / "home"))
+        remote_env = dict(
+            private_env(remote_work),
+            VIS_HOME=str(remote_base / "home"),
+        )
 
-    remote_owner = Browser(spel, chromium, work, "remote-owner", env)
+    remote_owner = Browser(
+        spel, chromium, work, "remote-owner", env, origin=REMOTE_ORIGIN
+    )
     # A cold Spel install resolves the browser driver. Do this before the
     # short-lived owner invitation and without sending the invitation to setup.
     with stage("Prepare the isolated browser driver"), remote_owner.session():
         remote_owner.active = True
         remote_owner.run("open", "about:blank", timeout=240)
-    remote_scenario(vis, base, remote_owner, remote_env)
-    with stage("Set aside the stopped REMOTE installation before LOCAL activation"):
-        # The binary has a single absolute build pin. Move all REMOTE state away
-        # before the LOCAL fixture creates its own installation at that pin.
-        base.rename(remote_work / "installation")
+    remote_scenario(remote_vis, remote_base, remote_owner, remote_env)
 
     installation = Installation(vis, base, env)
     owner = Browser(spel, chromium, work, "owner", env)
@@ -959,6 +1151,10 @@ def run(args: argparse.Namespace) -> None:
             adapter.configure(base, port, state=installation.home)
         with stage("Exercise both LOCAL gateway boots"):
             scenario(installation, host, owner, member, probe, args.restarts)
+        with stage("Exercise REMOTE Native CLI using the separate LOCAL agent"):
+            native_scenario(
+                installation, remote_vis, remote_base, remote_owner, remote_env
+            )
         with stage("Finish the Rust fixture"):
             host.sendline("done")
             host.expect_exact("test result: ok. 1 passed")
@@ -974,6 +1170,7 @@ def interrupted(_number: int, _frame: object) -> None:
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("vis", type=Path, metavar="PATH_TO_VIS")
+    parser.add_argument("remote_vis", type=Path, metavar="PATH_TO_REMOTE_VIS")
     parser.add_argument("fixture", type=Path, metavar="PATH_TO_FIXTURE")
     parser.add_argument("work", type=Path, metavar="EMPTY_PRIVATE_WORK_DIRECTORY")
     parser.add_argument(

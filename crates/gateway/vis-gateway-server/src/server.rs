@@ -1551,7 +1551,7 @@ pub(crate) mod identity;
     feature = "identity-bootstrap",
     any(target_os = "macos", target_os = "linux")
 ))]
-mod ingress;
+pub(crate) mod ingress;
 
 /// Copy the text headers. Several `accept-encoding` lines become one.
 fn copy_headers(from: &hyper::HeaderMap, request: &mut Request) {

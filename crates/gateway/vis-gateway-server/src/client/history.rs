@@ -811,15 +811,35 @@ mod local_tests {
             .write_all(br#"{"home":"/unused","installation":"test","group":"passphrase","allow_first_use":false,"mode":"local"}"#)
             .unwrap();
         local::FIXTURE.with(|slot| slot.set(Some(Box::leak(root.clone().into_boxed_path()))));
-        let globals = Globals::default();
-        let args = Arguments::default();
+        let dispatch = |argv: &str| {
+            let (globals, command) =
+                vis_cli::parse(argv.split_ascii_whitespace().map(str::to_owned));
+            let mut client = Client { temp: None };
+            let mut native = crate::NativeLocal(
+                |_: &Path, _: crate::IdentityMode, _: crate::KeyStore| {
+                    panic!("the pinned CLI must never start a gateway")
+                },
+                Some(root.as_path()),
+            );
+            vis_cli::dispatch(&globals, command, "dev", &mut client, &mut native)
+        };
         let outputs = [
-            projects_command(&globals, Projects::List, &args),
-            sessions_command(&globals, Sessions::List, &args),
-        ];
+            "projects list",
+            "sessions list",
+            "--gateway office projects list",
+            "--gateway office sessions list",
+            "--gateway office gateway status",
+            "--gateway office gateway login",
+            "--gateway office gateway logout",
+            "--gateway office gateway forget",
+        ]
+        .map(dispatch);
+        let without_alias = dispatch("gateway forget");
         local::FIXTURE.with(|slot| slot.set(None));
         fs::remove_dir_all(root).unwrap();
 
+        assert_eq!(without_alias.code, 2);
+        assert!(without_alias.stderr.contains("--gateway NAME"));
         for output in outputs {
             assert_eq!(output.code, 2);
             assert!(output.stdout.is_empty());

@@ -136,8 +136,8 @@ export function OwnerHome(props: Props) {
   }
   function manageDevices() {
     const access = ownerDevices(call, module);
-    setDevices(decide ? { ...access, approve: shown => decide('device approval',
-      next => ownerDevices(next, module).approve(shown)) } : access);
+    setDevices(decide ? { ...access, approve: (shown, surface) => decide('device approval',
+      next => ownerDevices(next, module).approve(shown, surface)) } : access);
   }
   if (invite) return <InvitePerson access={invite} onBack={() => { setInvite(null); refresh(); }} />;
   if (devices) return <OwnerDevices access={devices} decisionPending={decisionPending} onBack={() => setDevices(null)} />;

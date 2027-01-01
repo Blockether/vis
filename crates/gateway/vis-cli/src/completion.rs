@@ -642,12 +642,20 @@ mod tests {
     }
 
     #[test]
+    fn complete_named_remote_forget() {
+        assert_eq!(run("--gateway office gateway", "for"), ["forget"]);
+    }
+
+    #[test]
     fn subcommands_flags_and_dynamic_values() {
         for (line, current, expected) in [
             (
                 "gateway",
                 "",
-                &["start", "status", "stop", "activate", "recover", "pair"][..],
+                &[
+                    "start", "status", "stop", "activate", "recover", "login", "logout", "forget",
+                    "pair",
+                ][..],
             ),
             ("gateway", "st", &["start", "status", "stop"][..]),
             ("sessions show", "", &["3a7b2c1d-0000"][..]),

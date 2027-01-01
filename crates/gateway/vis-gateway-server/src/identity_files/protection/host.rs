@@ -296,6 +296,9 @@ impl<F: Access> Installed<F> {
 }
 
 impl<F: Access> crate::client_proof::site::Installation for Installed<F> {
+    fn allows_native_device_offer(&self) -> bool {
+        true
+    }
     fn pinned_gateway(
         &self,
         home: &Path,

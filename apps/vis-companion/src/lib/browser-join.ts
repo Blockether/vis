@@ -172,9 +172,11 @@ function enrollmentTerms(raw: string): { human: number[]; client_nonce: number[]
   return { human, client_nonce };
 }
 
-function deviceTerms(human: number[], client_nonce: number[], gatewayEpoch: number) {
+export type DeviceSurface = 'browser' | 'native';
+
+function deviceTerms(human: number[], client_nonce: number[], gatewayEpoch: number, surface: DeviceSurface) {
   return { enrollment: {
-    client_nonce, client_purpose: 'interactive', gateway_epoch: gatewayEpoch, human, human_epoch: 0, surface: 'browser',
+    client_nonce, client_purpose: 'interactive', gateway_epoch: gatewayEpoch, human, human_epoch: 0, surface,
   } };
 }
 
@@ -199,7 +201,7 @@ export async function enrollDevice(module: WebAssembly.Module, channel: {
     if (closed.aborted || typeof raw !== 'string' || raw.length > 4096) throw new Error('Invalid challenge');
     owner = enrollmentTerms(raw).human;
     if ([client, gateway].some(id => String(id) === String(owner))) throw new Error('Invalid owner');
-    return checkedDocument(new TextEncoder().encode(raw), deviceTerms(owner, nonce, gatewayEpoch), gateway, client, Date.now());
+    return checkedDocument(new TextEncoder().encode(raw), deviceTerms(owner, nonce, gatewayEpoch, 'browser'), gateway, client, Date.now());
   });
   if (closed.aborted) throw new Error('Inactive enrollment');
   return { human: owner, proof: decode.decode(proof) };
@@ -208,12 +210,12 @@ export async function enrollDevice(module: WebAssembly.Module, channel: {
 /** Approve the shown device with the key of the person. It works only where that key is. */
 export async function signDeviceApproval(module: WebAssembly.Module, channel: {
   gatewayId: Uint8Array; gatewayEpoch: number;
-}, raw: string, client: Uint8Array): Promise<Uint8Array> {
+}, raw: string, client: Uint8Array, surface: DeviceSurface): Promise<Uint8Array> {
   const person = await loadPerson(signer(module, true));
   if (!person) throw new Error('Missing local person');
   const { human, client_nonce } = enrollmentTerms(raw);
   if (String(human) !== String(await identity(person))) throw new Error('Wrong person');
-  const document = checkedDocument(new TextEncoder().encode(raw), deviceTerms(human, client_nonce, channel.gatewayEpoch),
+  const document = checkedDocument(new TextEncoder().encode(raw), deviceTerms(human, client_nonce, channel.gatewayEpoch, surface),
     Array.from(channel.gatewayId), Array.from(client), Date.now());
   return signLocalView(signer(module, true), person, document);
 }

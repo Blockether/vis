@@ -156,7 +156,10 @@ pub(crate) fn approve_browser(
     Ok(())
 }
 
-fn hidden_input(message: &[u8], confirm: bool) -> Result<Zeroizing<Vec<u8>>, StoreError> {
+pub(crate) fn hidden_input(
+    message: &[u8],
+    confirm: bool,
+) -> Result<Zeroizing<Vec<u8>>, StoreError> {
     timed_input(message, confirm, None)
 }
 

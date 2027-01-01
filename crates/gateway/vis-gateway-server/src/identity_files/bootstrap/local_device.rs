@@ -132,7 +132,7 @@ fn signed_evidence(
 pub(in crate::identity_files) struct CliKey {
     pub(in crate::identity_files) target: Target,
     pub(in crate::identity_files) keys: vis_crypto::jws::SigningPair,
-    evidence: Vec<u8>,
+    pub(in crate::identity_files) evidence: Vec<u8>,
 }
 
 impl CliKey {

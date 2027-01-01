@@ -1,11 +1,11 @@
-//! Host only. Enrollment records a client of the signing human. No inviter,
+//! Enrollment records a client of the signing human. No inviter,
 //! membership, session, installation role or secret is part of the result.
 use super::{
     Action, Audience, Challenge, Context, History, IdentityId, Invalid, Journal, Kind, Purpose,
 };
 use std::collections::BTreeMap;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Deserialize, serde::Serialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Surface {
     Browser,
@@ -14,7 +14,7 @@ pub enum Surface {
 }
 
 /// Approved use, not a signature domain, a grant or an identity kind.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Deserialize, serde::Serialize)]
 #[serde(rename_all = "lowercase")]
 pub enum ClientPurpose {
     Interactive,
@@ -40,7 +40,8 @@ pub struct Parties<'a> {
     pub client: &'a History,
 }
 
-#[derive(serde::Serialize)]
+#[derive(serde::Deserialize, serde::Serialize)]
+#[serde(deny_unknown_fields)]
 pub(super) struct Terms {
     client_nonce: [u8; 32],
     client_purpose: ClientPurpose,
@@ -48,6 +49,78 @@ pub(super) struct Terms {
     human: [u8; 32],
     human_epoch: u64,
     surface: Surface,
+}
+
+impl Terms {
+    pub(super) fn new(
+        target: Target,
+        client_nonce: [u8; 32],
+        gateway_epoch: u64,
+        human_epoch: u64,
+    ) -> Self {
+        Self {
+            client_nonce,
+            client_purpose: target.client_purpose,
+            gateway_epoch,
+            human: *target.human.as_bytes(),
+            human_epoch,
+            surface: target.surface,
+        }
+    }
+}
+
+/// Accept only timing, nonce and peer epoch metadata from the reply. Rebuild the
+/// same signed document the site issues, with every identity and intent pinned.
+pub(super) fn validate_native_document(
+    target: Target,
+    client_nonce: [u8; 32],
+    document: &[u8],
+    now_ms: u64,
+) -> Result<(), Invalid> {
+    #[derive(serde::Deserialize)]
+    struct Input {
+        enrollment: Terms,
+        issued_at: u64,
+        nonce: [u8; 32],
+    }
+
+    if document.len() > 2048
+        || target.surface != Surface::Native
+        || target.client_purpose != ClientPurpose::Interactive
+    {
+        return Err(Invalid);
+    }
+    let Input {
+        enrollment,
+        issued_at,
+        nonce,
+    } = serde_json::from_slice(document).map_err(|_| Invalid)?;
+    let expires_at = issued_at
+        .checked_add(u64::try_from(super::LIFETIME.as_millis()).map_err(|_| Invalid)?)
+        .ok_or(Invalid)?;
+    if !(issued_at..expires_at).contains(&now_ms) {
+        return Err(Invalid);
+    }
+    let terms = Terms::new(
+        target,
+        client_nonce,
+        enrollment.gateway_epoch,
+        enrollment.human_epoch,
+    );
+    let expected = super::Body {
+        action: Action::Enroll,
+        client: target.client.as_bytes(),
+        terms: Some(super::Terms::Enrollment(terms)),
+        epoch: 0,
+        expires_at,
+        gateway: target.gateway.as_bytes(),
+        issued_at,
+        nonce,
+    };
+    if vis_codec::json::to_vec(&expected).map_err(|_| Invalid)? != document {
+        return Err(Invalid);
+    }
+    Ok(())
 }
 
 /// One serialized, rollback-protected host transaction per gateway. Keep
@@ -157,14 +230,7 @@ impl Enrollment {
             human_epoch,
             ..
         } = target.check(parties, registry)?;
-        let terms = Terms {
-            client_nonce,
-            client_purpose: target.client_purpose,
-            gateway_epoch,
-            human: *target.human.as_bytes(),
-            human_epoch,
-            surface: target.surface,
-        };
+        let terms = Terms::new(target, client_nonce, gateway_epoch, human_epoch);
         let challenge = Challenge::issue_bound(
             target.audience(),
             parties.client,

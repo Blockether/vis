@@ -40,7 +40,17 @@ fn only_the_pinned_development_installation_gets_an_agent() {
 }
 const SOCKET: &str = "cli.sock";
 
+pub(crate) fn valid_alias(name: &str) -> bool {
+    name != "local"
+        && name.len() <= 31
+        && name.as_bytes().first().is_some_and(u8::is_ascii_lowercase)
+        && name
+            .bytes()
+            .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == b'-')
+}
+
 pub(crate) struct Device {
+    pub(crate) remotes: crate::identity_files::protection::host::password::local::cli::RemoteVault,
     pub(crate) target: Target,
     pub(crate) keys: SigningPair,
 }

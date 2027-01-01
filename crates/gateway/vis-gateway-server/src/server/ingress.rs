@@ -21,7 +21,7 @@ pub(super) fn bind_host(host: &str) -> io::Result<IpAddr> {
         })
 }
 
-pub(super) fn authority(address: SocketAddr) -> String {
+pub(crate) fn authority(address: SocketAddr) -> String {
     match (address.ip(), address.port()) {
         (IpAddr::V4(ip), 80) => ip.to_string(),
         (IpAddr::V6(ip), 80) => format!("[{ip}]"),

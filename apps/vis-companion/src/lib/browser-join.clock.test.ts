@@ -1,5 +1,5 @@
 import { afterEach, expect, it, vi } from 'vitest';
-import { browserLogin } from './browser-join';
+import { browserLogin, signDeviceApproval } from './browser-join';
 import { captureGatewayTime } from './identity-client-clock';
 import { returnQr } from './enrollment';
 import { joinGateway, pinGateway, saveRole, signIn, toHex } from './identity-client';
@@ -91,6 +91,33 @@ async function browserKeys() {
   });
   return documents;
 }
+
+it('signs the exact Native Interactive enrollment target, never a browser fallback', async () => {
+  vi.spyOn(Date, 'now').mockReturnValue(issued);
+  const documents = await browserKeys();
+  const human = await evidenceId('human');
+  const client = Array(32).fill(5);
+  const terms = { client_nonce: Array(32).fill(6), client_purpose: 'interactive', gateway_epoch: 0,
+    human, human_epoch: 0, surface: 'native' };
+  const challenge = { action: 'enroll', client, enrollment: terms, epoch: 0,
+    expires_at: issued + 60_000, gateway, issued_at: issued, nonce: Array(32).fill(4) };
+  const raw = JSON.stringify(challenge);
+  const channel = loginChannel();
+  const id = Uint8Array.from(client);
+  await expect(signDeviceApproval(module, channel, raw, id, 'browser')).rejects.toThrow('Wrong challenge');
+  for (const changed of [
+    { ...challenge, enrollment: { ...terms, surface: 'browser' } },
+    { ...challenge, enrollment: { ...terms, client_purpose: 'automation' } },
+    { ...challenge, enrollment: { ...terms, human: client } },
+    { ...challenge, client: gateway },
+    { ...challenge, gateway: client },
+  ]) {
+    await expect(signDeviceApproval(module, channel, JSON.stringify(changed), id, 'native')).rejects.toThrow();
+  }
+  expect(documents).toEqual([]);
+  await expect(signDeviceApproval(module, channel, raw, id, 'native')).resolves.toEqual(bytes('proof'));
+  expect(documents).toEqual([raw]);
+});
 
 it.each([false, true])('signs only the requested renewal mode (refresh=%s)', async refresh => {
   vi.spyOn(Date, 'now').mockReturnValue(issued);

@@ -37,6 +37,9 @@ use zeroize::Zeroizing;
 
 /// The protected installation record. Every call reads the live state.
 pub(crate) trait Installation {
+    fn allows_native_device_offer(&self) -> bool {
+        false
+    }
     fn pinned_gateway(&self, _home: &Path) -> Result<IdentityId, Invalid> {
         Err(Invalid)
     }

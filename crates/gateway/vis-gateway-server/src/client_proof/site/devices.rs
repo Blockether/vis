@@ -4,7 +4,7 @@ use super::{History, IdentityId, Installation, Invalid, Site, State, original};
 use crate::client_proof::{
     Context, Purpose,
     credentials::{Credential, ticks},
-    enrollment::{Enrollment, Parties, Target},
+    enrollment::{Enrollment, Parties, Surface, Target},
     roster::browser,
 };
 use crate::identity_files::bootstrap::verify_genesis;
@@ -19,6 +19,7 @@ pub(super) struct Desk {
     owner: Approver,
     ends: u64,
     phase: Phase,
+    surface: Surface,
 }
 
 #[derive(Clone, Copy, Eq, PartialEq)]
@@ -79,6 +80,7 @@ pub(crate) struct Shown {
     pub number: String,
     pub document: Vec<u8>,
     pub client: IdentityId,
+    pub surface: Surface,
 }
 
 fn random() -> Result<[u8; 32], Invalid> {
@@ -125,15 +127,22 @@ impl<I: Installation> Site<I> {
         self.device.as_mut().ok_or(Invalid)
     }
 
-    fn asked(&mut self, target: Target) -> Result<&mut Request, Invalid> {
+    fn asked(&mut self, target: Target) -> Result<(&Request, Surface), Invalid> {
         match self.live_desk()? {
             Desk {
                 owner,
                 phase: Phase::Asked(request),
+                surface,
                 ..
-            } if *owner == Approver::Browser(target) && request.proof.is_some() => Ok(request),
+            } if *owner == Approver::Browser(target) && request.proof.is_some() => {
+                Ok((request, *surface))
+            }
             _ => Err(Invalid),
         }
+    }
+
+    pub(crate) fn can_offer_native(&self, target: Target) -> bool {
+        self.installation.allows_native_device_offer() && target.surface == Surface::Browser
     }
 
     /// A new code ends the last one and its request.
@@ -141,17 +150,24 @@ impl<I: Installation> Site<I> {
         &mut self,
         target: Target,
         credential: &Credential,
+        surface: Surface,
     ) -> Result<[u8; 32], Invalid> {
         self.check_owner(target, credential)?;
-        self.offer(Approver::Browser(target))
+        match surface {
+            Surface::Browser => (),
+            Surface::Native if self.can_offer_native(target) => (),
+            _ => return Err(Invalid),
+        }
+        self.offer(Approver::Browser(target), surface)
     }
 
-    fn offer(&mut self, owner: Approver) -> Result<[u8; 32], Invalid> {
+    fn offer(&mut self, owner: Approver, surface: Surface) -> Result<[u8; 32], Invalid> {
         let secret = random()?;
         self.device = Some(Desk {
             owner,
             ends: ticks()?.checked_add(LIFETIME).ok_or(Invalid)?,
             phase: Phase::Offered(secret),
+            surface,
         });
         Ok(secret)
     }
@@ -170,18 +186,22 @@ impl<I: Installation> Site<I> {
         if sha256_hex(known) != sha256_hex(secret) {
             return Err(Invalid);
         }
-        let owner = desk.owner;
+        let (owner, surface) = (desk.owner, desk.surface);
         let client = original(verify_genesis(Kind::Client, &evidence).map_err(|_| Invalid)?)?;
         let state = self.state.as_ref().ok_or(Invalid)?;
         check_unknown(state, client.id())?;
         let parties = owner.parties(state, &client)?;
+        let target = Target {
+            surface,
+            ..browser(&parties)
+        };
         let enrollment = state
             .authority
-            .registry(|roster| Enrollment::issue(browser(&parties), nonce, &parties, roster))?;
+            .registry(|roster| Enrollment::issue(target, nonce, &parties, roster))?;
         let document = enrollment.document()?.to_vec();
         let attempt = random()?;
         let desk = self.live_desk()?;
-        if matches!(desk.owner, Approver::Terminal(_)) {
+        if surface == Surface::Native || matches!(desk.owner, Approver::Terminal(_)) {
             desk.ends = desk.ends.min(ticks()?.checked_add(60_000).ok_or(Invalid)?);
         }
         desk.phase = Phase::Asked(Box::new(Request {
@@ -229,12 +249,13 @@ impl<I: Installation> Site<I> {
         credential: &Credential,
     ) -> Result<Shown, Invalid> {
         self.check_owner(target, credential)?;
-        let request = self.asked(target)?;
+        let (request, surface) = self.asked(target)?;
         Ok(Shown {
             request: request.id(),
             number: request.number()?,
             document: request.document.clone(),
             client: request.client.id(),
+            surface,
         })
     }
 
@@ -247,7 +268,7 @@ impl<I: Installation> Site<I> {
         proof: &[u8],
     ) -> Result<(), Invalid> {
         self.check_owner(target, credential)?;
-        if self.asked(target)?.id() != shown {
+        if self.asked(target)?.0.id() != shown {
             return Err(Invalid);
         }
         let desk = self.device.take().ok_or(Invalid)?;
@@ -267,7 +288,12 @@ impl<I: Installation> Site<I> {
             self.device = Some(desk);
             return Err(Invalid);
         }
-        let Phase::Asked(request) = desk.phase else {
+        let Desk {
+            phase: Phase::Asked(request),
+            surface,
+            ..
+        } = desk
+        else {
             return Err(Invalid);
         };
         let Request {
@@ -297,7 +323,7 @@ impl<I: Installation> Site<I> {
             ..own
         };
         authority.administer(credential, target, &own, |roster, db| {
-            roster.enroll_owner(enrollment, &parties, db, [proof, &client_proof])
+            roster.enroll_owner_on(surface, enrollment, &parties, db, [proof, &client_proof])
         })?;
         people.insert(human, client);
         Ok(())
@@ -308,14 +334,16 @@ impl<I: Installation> Site<I> {
         &self,
         target: Target,
         credential: &Credential,
-    ) -> Result<Vec<(IdentityId, String)>, Invalid> {
+    ) -> Result<Vec<(Target, String)>, Invalid> {
         let state = self.state.as_ref().ok_or(Invalid)?;
         let parties = state.people.parties(target)?;
         state
             .authority
             .administer(credential, target, &parties, |roster, _| {
                 let rows = roster.devices().into_iter();
-                Ok(rows.map(|id| (id, ending(target, id))).collect())
+                Ok(rows
+                    .map(|device| (device, ending(target, device.client)))
+                    .collect())
             })
     }
 
@@ -365,7 +393,7 @@ impl Site<crate::identity_files::bootstrap::LocalOwner<'_>> {
                 use crate::client_proof::invitation::admission::Policy;
                 roster.current_owner()
             })?;
-        self.offer(Approver::Terminal(owner))
+        self.offer(Approver::Terminal(owner), Surface::Browser)
     }
 
     /// Only the foreground operator can consume this request. A refusal burns it.
@@ -381,6 +409,7 @@ impl Site<crate::identity_files::bootstrap::LocalOwner<'_>> {
             owner: owner @ Approver::Terminal(_),
             ends,
             phase: Phase::Asked(request),
+            surface: Surface::Browser,
         } = self.device.take().ok_or(Invalid)?
         else {
             return Err(Invalid);

@@ -169,6 +169,10 @@ impl Peer {
         self.report_as(true, "local-identity")
     }
 
+    pub(super) fn report_remote_identity(&self) -> String {
+        self.report_as(false, "remote-identity")
+    }
+
     fn report_as(&self, is_local: bool, auth: &str) -> String {
         if self.status != GatewayState::Running {
             let db = self.db.as_ref();

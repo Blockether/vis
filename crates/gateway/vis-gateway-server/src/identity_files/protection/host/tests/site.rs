@@ -1157,6 +1157,96 @@ async fn host_folders_http_rechecks_roles_and_protects_external_workspaces() {
 }
 
 #[tokio::test(flavor = "current_thread")]
+async fn remote_owner_enrolls_and_removes_a_native_cli() {
+    if !isolated_picker("remote_owner_enrolls_and_removes_a_native_cli") {
+        return;
+    }
+    let _turn = crate::server::identity::alone().await;
+    use serde_json::json;
+    let (host, secret, gateway) = remote("site-native-device");
+    let (alice, desktop) = (Key::new(Kind::Human, 7), Key::new(Kind::Client, 40));
+    let cli = Key::new(Kind::Client, 80);
+    {
+        let mut site = Site::open(installed(&host), &host.root).unwrap();
+        claim(&mut site, gateway, &secret, (&alice, &desktop, &alice)).unwrap();
+    }
+    restart(&host);
+    let owner = login(&desktop).await.unwrap();
+    let auth = [("authorization", owner.as_str())];
+    let native = json!({"native": true});
+    assert!(post("device/offer", &[], native.clone()).await.is_none());
+    let offer = post("device/offer", &auth, native.clone()).await.unwrap();
+    assert!(offer.get("pages").is_none());
+    let pairing = offer["pairing"].as_str().unwrap();
+    let prefix = format!(
+        "vis-remote:{}:{}:",
+        hex(gateway.as_bytes()),
+        hex(alice.id.as_bytes())
+    );
+    let secret = pairing.strip_prefix(&prefix).unwrap();
+    assert_eq!(secret.len(), 64);
+    let begin = json!({"secret": secret, "client": text(cli.raw.clone()), "nonce": vec![9; 32]});
+    let mut supplied_surface = begin.clone();
+    supplied_surface["surface"] = json!("browser");
+    assert!(post("device/begin", &[], supplied_surface).await.is_none());
+    let asked = post("device/begin", &[], begin).await.unwrap();
+    let document = asked["document"].as_str().unwrap();
+    let signed: serde_json::Value = serde_json::from_str(document).unwrap();
+    assert_eq!(signed["enrollment"]["surface"], "native");
+    assert_eq!(signed["enrollment"]["client_purpose"], "interactive");
+    assert_eq!(signed["gateway"], json!(gateway.as_bytes()));
+    assert_eq!(signed["enrollment"]["human"], json!(alice.id.as_bytes()));
+    assert_eq!(signed["client"], json!(cli.id.as_bytes()));
+    let sent = post(
+        "device/finish",
+        &[],
+        json!({"attempt": asked["attempt"],
+        "proof": text(cli.sign(Purpose::ClientProof, document.as_bytes()))}),
+    )
+    .await
+    .unwrap();
+    let review = post("device/review", &auth, json!({})).await.unwrap();
+    assert_eq!(review["number"], sent["number"]);
+    assert_eq!(review["document"], document);
+    assert_eq!(review["surface"], "native");
+    let approve = |body: &str| {
+        json!({"request": review["request"],
+        "proof": text(alice.sign(Purpose::ClientEnrollment, body.as_bytes()))})
+    };
+    let browser = document.replace(r#""surface":"native""#, r#""surface":"browser""#);
+    assert_ne!(browser, document);
+    assert!(
+        post("device/approve", &auth, approve(&browser))
+            .await
+            .is_none()
+    );
+    assert!(login(&cli).await.is_none());
+    post("device/approve", &auth, approve(document))
+        .await
+        .unwrap();
+    restart(&host);
+    let listed = post("device/list", &auth, json!({})).await.unwrap();
+    assert_eq!(listed["can_offer_native"], true);
+    let id = hex(cli.id.as_bytes());
+    let row = listed["devices"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|row| row["client"] == id)
+        .unwrap();
+    assert_eq!(row["surface"], "native");
+    let cli_login = login(&cli).await.unwrap();
+    let native_auth = [("authorization", cli_login.as_str())];
+    assert!(post("device/offer", &native_auth, native).await.is_none());
+    post("device/remove", &auth, json!({"client": id,
+        "proof": text(alice.sign(Purpose::Revocation, row["document"].as_str().unwrap().as_bytes()))})).await.unwrap();
+    assert!(post("session", &native_auth, json!({})).await.is_none());
+    restart(&host);
+    assert!(login(&cli).await.is_none());
+    assert!(login(&desktop).await.is_some());
+}
+
+#[tokio::test(flavor = "current_thread")]
 async fn the_owner_adds_a_phone_that_never_holds_the_key_of_the_person() {
     if !isolated_picker("the_owner_adds_a_phone_that_never_holds_the_key_of_the_person") {
         return;
@@ -1189,6 +1279,11 @@ async fn the_owner_adds_a_phone_that_never_holds_the_key_of_the_person() {
     // Only the owner makes a code. A new code ends the last one.
     assert!(post("device/offer", &[], json!({})).await.is_none());
     assert!(post("device/offer", &bob_auth, json!({})).await.is_none());
+    assert!(
+        post("device/offer", &bob_auth, json!({"native": true}))
+            .await
+            .is_none()
+    );
     let begin = |offer: &serde_json::Value, device: &Key| json!({"secret": offer["secret"], "client": text(device.raw.clone()), "nonce": vec![9; 32]});
     let old = post("device/offer", &auth, json!({})).await.unwrap();
     let offer = post("device/offer", &auth, json!({})).await.unwrap();
@@ -1231,6 +1326,7 @@ async fn the_owner_adds_a_phone_that_never_holds_the_key_of_the_person() {
     assert_eq!(review["number"], sent["number"]);
     assert_eq!(review["document"], asked["document"]);
     assert_eq!(review["client"], hex(phone.id.as_bytes()));
+    assert_eq!(review["surface"], "browser");
     let approve = |signer: &Key| {
         json!({"request": review["request"],
             "proof": text(signer.sign(Purpose::ClientEnrollment, document))})
@@ -1393,7 +1489,7 @@ async fn the_owner_adds_a_phone_that_never_holds_the_key_of_the_person() {
         assert_eq!(
             list["devices"],
             json!([{"client": hex(desktop.id.as_bytes()), "is_current": true,
-                "document": ending(&desktop)}])
+                "document": ending(&desktop), "surface": "browser"}])
         );
         // Nobody joins with the removed device.
         let issued = post("invite", &auth, json!({})).await.unwrap();

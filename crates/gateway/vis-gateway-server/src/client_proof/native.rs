@@ -1,5 +1,6 @@
 //! Explicit interactive Native launchers only. Never consult daemon discovery or a token.
 pub mod agent;
+pub(crate) mod remote;
 
 use super::{
     Action, Body, Context, Invalid, Purpose, Terms, credentials,

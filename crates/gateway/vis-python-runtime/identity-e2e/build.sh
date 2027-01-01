@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # Build the isolated Linux identity E2E artifacts from the repository root.
-# Full mode stages vis-jail and runtimes in CARGO_TARGET_DIR/debug/resources,
-# and Companion in CARGO_TARGET_DIR/debug/vis-web. WORK/run is only for the test.
-# Reuse mode leaves staged assets alone. It uses the Cargo-built signer or the
+# Full mode stages assets beside the LOCAL binary. Both modes copy them to
+# debug/identity-remote beside the separately pinned REMOTE binary.
+# Reuse mode uses the Cargo-built signer or the
 # Lima signer in debug/browser_join.wasm. VIS_BUILD_IDENTITY_SIGNER overrides both.
 set -euo pipefail
 umask 077
@@ -124,6 +124,23 @@ VIS_BUILD_IDENTITY_SIGNER=$(realpath -e -- "$VIS_BUILD_IDENTITY_SIGNER")
 export VIS_BUILD_IDENTITY_SIGNER
 
 package=(--locked -p vis-gateway-server --features identity-bootstrap)
+# Reuse the same effective web bundle as the LOCAL binary, including a guest's
+# prebuilt dev bundle. REMOTE needs only that one bundle beside its executable.
+web="$target/debug/vis-web"
+if [[ -f $target/debug/vis-web-dev/index.html ]]; then web="$target/debug/vis-web-dev"; fi
+[[ -d $target/debug/resources/runtimes && -e $target/debug/resources/vis-jail && -s $web/index.html ]] ||
+    fail 'missing staged runtime, jail or Companion assets'
+remote_bundle="$target/debug/identity-remote"
+[[ ! -L $remote_bundle ]] || fail 'debug/identity-remote must not be a symlink'
+remote_staging=$(mktemp -d -- "$target/debug/.identity-remote.XXXXXX")
+trap 'rm -rf -- "$remote_staging"' EXIT
+VIS_BUILD_IDENTITY_ROOT="$run/remote/installation/gateway" cargo build "${package[@]}" --bin vis
+[[ -x $target/debug/vis ]] || fail 'Cargo did not produce the REMOTE binary'
+cp -p -- "$target/debug/vis" "$remote_staging/vis"
+cp -a -- "$target/debug/resources/." "$remote_staging/resources"
+cp -a -- "$web/." "$remote_staging/vis-web"
+
+# Build LOCAL last so the existing debug/vis path also remains the CLI binary.
 cargo build "${package[@]}" --bin vis
 [[ -x $target/debug/vis ]] || fail 'Cargo did not produce debug/vis'
 
@@ -133,6 +150,8 @@ fixture=$(cargo test "${package[@]}" --lib --no-run --message-format=json-render
         | if length == 1 then .[0] else error("expected one gateway unit test executable") end')
 [[ $fixture == "$target/debug/"* && -x $fixture ]] || fail 'Cargo did not produce the private gateway unit test executable'
 fixture_tmp=$(mktemp -- "$work/.fixture.XXXXXX")
-trap 'rm -f -- "$fixture_tmp"' EXIT
+trap 'rm -rf -- "$remote_staging"; rm -f -- "$fixture_tmp"' EXIT
+rm -rf -- "$remote_bundle"
+mv -T -- "$remote_staging" "$remote_bundle"
 printf '%s\n' "$fixture" > "$fixture_tmp"
 mv -T -- "$fixture_tmp" "$work/fixture"
