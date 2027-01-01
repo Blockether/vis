@@ -1,4 +1,4 @@
-import { Separator } from '@/components/Separator/Separator';
+import { Separator } from '@/components/Separator';
 import { useEffect, useState } from 'react';
 import { ShareSpaceDialog } from '@/scenes/ShareSpaceDialog/ShareSpaceDialog';
 import { readerAt, ROLE } from '@/lib/identity-transport';
@@ -8,7 +8,7 @@ import {
   DropdownMenuContent,
   DropdownMenuItem,
   DropdownMenuNote,
-} from '@/components/DropdownMenu/DropdownMenu';
+} from '@/components/DropdownMenu';
 import { COMPACT_MENU, PANEL_SIZES } from '@/lib/ui/menu-sizes';
 import {
   ArchiveIcon,
@@ -23,9 +23,9 @@ import {
   ShareIcon,
   TrashIcon,
   UploadIcon,
-} from '@/components/Icons/Icons';
-import { Button } from '@/components/Button/Button';
-import { Input } from '@/components/Input/Input';
+} from '@/components/Icons';
+import { Button } from '@/components/Button';
+import { Input } from '@/components/Input';
 import { menuPosition, pointerAnchor } from '@/lib/anchored-menu';
 import { sessionTitle } from '@/lib/draft-messages';
 import { sessionIsArchived } from '@/lib/fleet';

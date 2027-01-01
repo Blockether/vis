@@ -1,6 +1,6 @@
 import { useState, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
-import { Button } from '@/components/Button/Button';
+import { Button } from '@/components/Button';
 import { Example, Row } from '@/design/Example';
 import { ErrorBoundary, ErrorFallback } from './ErrorBoundary';
 

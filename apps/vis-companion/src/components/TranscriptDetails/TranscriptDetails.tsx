@@ -1,6 +1,6 @@
 import { useId, useLayoutEffect, useRef, useState, type ReactElement, type ReactNode } from 'react';
-import { ButtonBase } from '@/components/Button/Button';
-import { Popover, PopoverContent } from '@/components/Popover/Popover';
+import { ButtonBase } from '@/components/Button';
+import { Popover, PopoverContent } from '@/components/Popover';
 import { menuPosition, type MenuPosition } from '@/lib/anchored-menu';
 
 /** Hover previews the missing details. A press keeps them open without blocking the transcript. */

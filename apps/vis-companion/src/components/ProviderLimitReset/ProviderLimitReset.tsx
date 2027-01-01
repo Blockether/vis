@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { ProviderResetCredits, ProviderResetOutcome } from '@/lib/wire.generated';
-import { Button } from '@/components/Button/Button';
-import { DialogContent, Dialog } from '@/components/Dialog/Dialog';
+import { Button } from '@/components/Button';
+import { DialogContent, Dialog } from '@/components/Dialog';
 
 export interface ProviderLimitResetProps {
   credits?: ProviderResetCredits;

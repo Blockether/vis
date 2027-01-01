@@ -1,6 +1,6 @@
 import { createElement } from 'react';
-import type { ComposerResponseControlsModel } from '@/components/ComposerResponseControls/ComposerResponseControls';
-import { ProviderMark } from '@/components/ProviderMark/ProviderMark';
+import type { ComposerResponseControlsModel } from '@/components/ComposerResponseControls';
+import { ProviderMark } from '@/components/ProviderMark';
 import { routeText } from '@/lib/provider-accounts';
 import type { PickerKnob } from '@/scenes/Router/RouterScreen';
 import type { SessionParts } from './model';

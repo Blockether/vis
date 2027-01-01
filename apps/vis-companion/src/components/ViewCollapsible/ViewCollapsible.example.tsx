@@ -1,6 +1,6 @@
 import { useState } from 'react';
-import { LogIcon } from '@/components/Icons/Icons';
-import { ViewParagraph } from '@/components/ViewParagraph/ViewParagraph';
+import { LogIcon } from '@/components/Icons';
+import { ViewParagraph } from '@/components/ViewParagraph';
 import { Example } from '@/design/Example';
 import { iconSize } from '@/lib/ui/classes';
 import { ViewCollapsible } from './ViewCollapsible';

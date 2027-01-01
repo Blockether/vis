@@ -3,7 +3,7 @@ import { act, fireEvent, render, screen, within } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
 import { liveViewFromWire } from '@/lib/live-view';
 import { LiveCanvas } from './LiveCanvas';
-import { CanvasThreads } from '@/components/CanvasThreads/CanvasThreads';
+import { CanvasThreads } from '@/components/CanvasThreads';
 import { failAppAction } from '@/lib/app-actions';
 import { GatewayError } from '@/lib/gateway';
 

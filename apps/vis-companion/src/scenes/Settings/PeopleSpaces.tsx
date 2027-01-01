@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { Button } from '@/components/Button/Button';
+import { Button } from '@/components/Button';
 import { spaceHistory, type ChatParticipant, type SharedSpace } from '@/lib/identity-chat';
 import { useSharedSpaces } from '@/lib/use-shared-spaces';
 

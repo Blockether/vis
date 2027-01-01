@@ -1,8 +1,8 @@
 import { useState } from 'react';
-import { Button } from '@/components/Button/Button';
-import { PlusIcon } from '@/components/Icons/Icons';
-import { Switch } from '@/components/Switch/Switch';
-import { Text } from '@/components/Text/Text';
+import { Button } from '@/components/Button';
+import { PlusIcon } from '@/components/Icons';
+import { Switch } from '@/components/Switch';
+import { Text } from '@/components/Text';
 import { Example } from '@/design/Example';
 import { iconSize } from '@/lib/ui/classes';
 import { SettingsPanel } from './SettingsPanel';

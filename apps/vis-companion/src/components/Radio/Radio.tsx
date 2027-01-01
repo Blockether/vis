@@ -1,5 +1,5 @@
 import { useContext, type ComponentPropsWithRef } from 'react';
-import { ButtonBase } from '@/components/Button/Button';
+import { ButtonBase } from '@/components/Button';
 import { ChoiceLayout } from '@/components/Item/item-context';
 import { cn } from '@/lib/utils';
 

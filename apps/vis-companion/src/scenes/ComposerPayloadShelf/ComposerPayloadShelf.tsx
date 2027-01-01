@@ -1,17 +1,17 @@
 import { useState } from 'react';
 import { createPortal } from 'react-dom';
 import { DocOverlay } from '@/scenes/DocArtifact/DocArtifact';
-import { LocalAttachmentPreview } from '@/components/Markdown/Markdown';
+import { LocalAttachmentPreview } from '@/components/Markdown';
 import { overlayLayer } from '@/lib/ui/layers';
 import type { PendingAttachment } from '@/lib/attachments';
 import type { ComposerComment } from '@/lib/composer-comments';
 import { isAudioMediaType, isVideoMediaType, originLabel } from '@/lib/attachments';
 import { artifactMedia, attachmentBytes } from '@/lib/artifacts';
 import { keepKeyboard } from '@/lib/keyboard';
-import { MicIcon } from '@/components/Icons/Icons';
-import { ExpandableImage } from '@/components/ImageViewer/ImageViewer';
-import { ClipVideo } from '@/components/ClipVideo/ClipVideo';
-import { Button } from '@/components/Button/Button';
+import { MicIcon } from '@/components/Icons';
+import { ExpandableImage } from '@/components/ImageViewer';
+import { ClipVideo } from '@/components/ClipVideo';
+import { Button } from '@/components/Button';
 
 export type ComposerPayloadCommands = {
   editAttachment: (id: string, edited: Blob) => void | Promise<void>;

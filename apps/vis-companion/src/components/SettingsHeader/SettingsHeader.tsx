@@ -1,6 +1,6 @@
 import { type ReactNode } from 'react';
-import { ChevronIcon } from '@/components/Icons/Icons';
-import { Button } from '@/components/Button/Button';
+import { ChevronIcon } from '@/components/Icons';
+import { Button } from '@/components/Button';
 import { cn } from '@/lib/utils';
 
 // With no separate action, the full settings header is the fold target.

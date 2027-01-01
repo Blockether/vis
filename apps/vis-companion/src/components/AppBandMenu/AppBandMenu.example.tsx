@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { DialogHeader, DialogPaneHeader } from '@/components/Dialog/Dialog';
+import { DialogHeader, DialogPaneHeader } from '@/components/Dialog';
 import { Example, Row } from '@/design/Example';
 import { APP_LOG } from '@/test-data/app-log';
 import { AppBandMenu } from './AppBandMenu';

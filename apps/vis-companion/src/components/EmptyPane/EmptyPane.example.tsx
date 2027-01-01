@@ -1,6 +1,6 @@
 import { useState } from 'react';
-import { Button } from '@/components/Button/Button';
-import { SidebarIcon } from '@/components/Icons/Icons';
+import { Button } from '@/components/Button';
+import { SidebarIcon } from '@/components/Icons';
 import { Example, Row } from '@/design/Example';
 import { EmptyPane } from './EmptyPane';
 

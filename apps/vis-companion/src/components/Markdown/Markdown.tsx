@@ -14,9 +14,9 @@ import {
 } from 'react';
 import { defaultUrlTransform } from 'react-markdown';
 import remarkBreaks from 'remark-breaks';
-import { Button } from '@/components/Button/Button';
+import { Button } from '@/components/Button';
 import { iconSize } from '@/lib/ui/classes';
-import { PROSE } from '@/components/Text/Text';
+import { PROSE } from '@/components/Text';
 import { cn } from '@/lib/utils';
 import { ArtifactLinkContext } from '@/lib/artifact-links';
 import { fileLinkLabel, fileLocation } from '@/lib/file-links';
@@ -29,16 +29,16 @@ import { useOpenPath } from '@/lib/open-path';
 import { ProseLanguage, textLanguage } from '@/lib/text-language';
 import { fileOfHref, fileOfName, TurnFilesContext } from '@/lib/turn-files';
 import { repeatsUrl } from '@/lib/web-links';
-import { DiffBlock } from '@/components/DiffBlock/DiffBlock';
-import { SyntaxCodeBlock } from '@/components/SyntaxCodeBlock/SyntaxCodeBlock';
-import { DataTable } from '@/components/DataTable/DataTable';
-import { CheckIcon } from '@/components/Icons/Icons';
-import { JustifiedProse } from '@/components/JustifiedProse/JustifiedProse';
-import { FileUrlLink, SessionLink, TEXT_LINK as MARKDOWN_LINK, WebLink } from '@/components/LinkedText/LinkedText';
+import { DiffBlock } from '@/components/DiffBlock';
+import { SyntaxCodeBlock } from '@/components/SyntaxCodeBlock';
+import { DataTable } from '@/components/DataTable';
+import { CheckIcon } from '@/components/Icons';
+import { JustifiedProse } from '@/components/JustifiedProse';
+import { FileUrlLink, SessionLink, TEXT_LINK as MARKDOWN_LINK, WebLink } from '@/components/LinkedText';
 import { AUTHORED_MATH, authoredMarkdown, isLiteralLine, remarkAuthored, remarkChips } from '@/lib/markdown-source';
 import { BLOCK_LOOK, HEADING_TYPE, MARKDOWN_LOOK } from '@/lib/ui/markdown-look';
 import { mediaMeta } from '@/lib/media-info';
-import { MermaidBlock } from '@/components/MermaidBlock/MermaidBlock';
+import { MermaidBlock } from '@/components/MermaidBlock';
 
 export type OpenAttachment = (attachmentId: string) => void;
 

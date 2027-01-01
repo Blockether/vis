@@ -9,7 +9,7 @@ import { SESSION_ID_MARKER_PREFIX } from '@/lib/session-id';
 import { CODE_DEFAULT_CLASS, highlightSegments } from '@/lib/syntax';
 import { textLanguage } from '@/lib/text-language';
 import type { SlashCommand } from '@/lib/types';
-import type { ComposerMark } from '@/components/MarkChip/MarkChip';
+import type { ComposerMark } from '@/components/MarkChip';
 import { blockLook, runLook } from '@/lib/ui/markdown-look';
 import { leadingCommand } from '@/lib/slash-catalog';
 

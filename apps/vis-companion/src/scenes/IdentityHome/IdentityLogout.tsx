@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { Button } from '@/components/Button/Button';
+import { Button } from '@/components/Button';
 import { logoutIdentity } from '@/lib/identity-client';
 
 /** Signing out keeps this browser paired. It does not disconnect providers. */

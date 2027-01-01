@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { Switch } from '@/components/Switch/Switch';
+import { Switch } from '@/components/Switch';
 import { Example } from '@/design/Example';
 import type { PluginManifest } from '@/lib/wire.generated';
 import type { PluginAction } from '@/plugins/client';

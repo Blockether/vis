@@ -1,16 +1,16 @@
-import { Separator } from '@/components/Separator/Separator';
+import { Separator } from '@/components/Separator';
 import { hasHardwarePointer } from '@/lib/pointer';
-import { QrScannerView } from '@/components/QrScannerView/QrScannerView';
+import { QrScannerView } from '@/components/QrScannerView';
 import { iconSize } from '@/lib/ui/classes';
 import { keyed } from '@/lib/keyed';
-import { SaveIndicator } from '@/components/SaveIndicator/SaveIndicator';
+import { SaveIndicator } from '@/components/SaveIndicator';
 import { useSaveStatus } from '@/lib/ui/use-save-status';
-import { FormLabel } from '@/components/FormLabel/FormLabel';
+import { FormLabel } from '@/components/FormLabel';
 import { Fragment, Suspense, lazy, useMemo, useEffect, useId, useRef, useState, type ReactNode } from 'react';
 import type { GatewayConn } from '@/lib/types';
 import { useClock } from '@/lib/clock';
 import { GatewayClient, GatewayError } from '@/lib/gateway';
-import { Enrollment } from '@/components/Enrollment/Enrollment';
+import { Enrollment } from '@/components/Enrollment';
 import { isPersonInvitation, type EnrollmentPrompt } from '@/lib/enrollment';
 import { parsePairing, parsePairingUrl } from '@/lib/pairing';
 import {
@@ -26,13 +26,13 @@ import { machineLabel, typedLabel } from '@/lib/fleet';
 import { onWake } from '@/lib/wake';
 import { warm } from '@/lib/warm';
 import { menuPosition, type MenuPosition } from '@/lib/anchored-menu';
-import { Alert } from '@/components/Alert/Alert';
-import { Button } from '@/components/Button/Button';
-import { CollapsibleContent } from '@/components/Collapsible/Collapsible';
-import { Input } from '@/components/Input/Input';
-import { Item } from '@/components/Item/Item';
-import { Spinner } from '@/components/Spinner/Spinner';
-import { Text } from '@/components/Text/Text';
+import { Alert } from '@/components/Alert';
+import { Button } from '@/components/Button';
+import { CollapsibleContent } from '@/components/Collapsible';
+import { Input } from '@/components/Input';
+import { Item } from '@/components/Item';
+import { Spinner } from '@/components/Spinner';
+import { Text } from '@/components/Text';
 import {
   HelpIcon,
   ImageIcon,
@@ -43,8 +43,8 @@ import {
   RefreshIcon,
   SortIcon,
   DropdownChevronIcon,
-} from '@/components/Icons/Icons';
-import { DropdownMenu, DropdownMenuContent, DropdownMenuLabel, DropdownMenuItem } from '@/components/DropdownMenu/DropdownMenu';
+} from '@/components/Icons';
+import { DropdownMenu, DropdownMenuContent, DropdownMenuLabel, DropdownMenuItem } from '@/components/DropdownMenu';
 import { MENU_WIDTH } from '@/lib/ui/menu-sizes';
 import { PROBE_TIMEOUT_MS, type GwState, type GwHealth, isFresh } from './fleet-health';
 
@@ -52,11 +52,11 @@ import { PROBE_TIMEOUT_MS, type GwState, type GwHealth, isFresh } from './fleet-
 // plus the getUserMedia/canvas plumbing, and it is only ever mounted after an
 // explicit tap on "Scan". Keep it out of the launch chunk and warm it on idle
 // once these controls are up, so the tap still opens the camera immediately.
-const QrImagePicker = lazy(() => import('@/components/QrScanner/QrScanner').then((m) => ({ default: m.QrImagePicker })));
-const QrScanner = lazy(() => import('@/components/QrScanner/QrScanner').then((m) => ({ default: m.QrScanner })));
+const QrImagePicker = lazy(() => import('@/components/QrScanner').then((m) => ({ default: m.QrImagePicker })));
+const QrScanner = lazy(() => import('@/components/QrScanner').then((m) => ({ default: m.QrScanner })));
 
 function prefetchScanner() {
-  warm(import('@/components/QrScanner/QrScanner'));
+  warm(import('@/components/QrScanner'));
 }
 
 interface GwHealthView {

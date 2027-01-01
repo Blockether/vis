@@ -4,7 +4,7 @@ import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { LiveView as LiveViews, LiveViewPanel } from '@/scenes/LiveView/LiveView';
 import { LivePanel } from './LivePanel';
-import { ResizablePanel } from '@/components/ResizablePanel/ResizablePanel';
+import { ResizablePanel } from '@/components/ResizablePanel';
 import { initialPanelWidth } from '@/lib/ui/panel-width';
 import type { GatewayClient } from '@/lib/gateway';
 import type { ViewOperatorAction, ViewOutcome } from '@/lib/wire.generated';

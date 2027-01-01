@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import type { Selection } from '@/components/DesktopPage/DesktopPage';
+import type { Selection } from '@/components/DesktopPage';
 import { Example, Row } from '@/design/Example';
 import { BrowserRegion } from './BrowserRegion';
 

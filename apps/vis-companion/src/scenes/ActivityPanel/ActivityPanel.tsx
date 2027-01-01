@@ -1,9 +1,9 @@
-import { ActivityTargets } from '@/components/ActivityTargets/ActivityTargets';
+import { ActivityTargets } from '@/components/ActivityTargets';
 import { MARKDOWN_LOOK } from '@/lib/ui/markdown-look';
-import { TimeLabel } from '@/components/TimeLabel/TimeLabel';
-import { IconText } from '@/components/IconText/IconText';
+import { TimeLabel } from '@/components/TimeLabel';
+import { IconText } from '@/components/IconText';
 import { cn } from '@/lib/utils';
-import { ChevronIcon, CircleCheckIcon, CircleSlashIcon, CircleXIcon } from '@/components/Icons/Icons';
+import { ChevronIcon, CircleCheckIcon, CircleSlashIcon, CircleXIcon } from '@/components/Icons';
 import { tallySum } from '@/lib/view-detail';
 import { iconSize } from '@/lib/ui/classes';
 import rustLogo from '@/scenes/ChatContent/language-logos/rust.svg?inline';
@@ -11,24 +11,24 @@ import clojureLogo from '@/scenes/ChatContent/language-logos/clojure.svg?inline'
 import pythonLogo from '@/scenes/ChatContent/language-logos/python.svg?inline';
 import javascriptLogo from '@/scenes/ChatContent/language-logos/javascript.svg?inline';
 import { keyed } from '@/lib/keyed';
-import { ShellView } from '@/components/ShellView/ShellView';
+import { ShellView } from '@/components/ShellView';
 import { Fragment, type ReactNode, useContext, useLayoutEffect, useRef, useState } from 'react';
 import { commandLabel } from '@/lib/digest-caption';
 import { shellCaption, shellLabels, type ShellIcon } from '@/lib/shell-caption';
-import { BadgeRow } from '@/components/BadgeRow/BadgeRow';
-import { CompareGrid } from '@/components/CompareGrid/CompareGrid';
-import { NumberedCode } from '@/components/NumberedCode/NumberedCode';
-import { StepsRows } from '@/components/StepsRows/StepsRows';
-import { TallyBar } from '@/components/TallyBar/TallyBar';
+import { BadgeRow } from '@/components/BadgeRow';
+import { CompareGrid } from '@/components/CompareGrid';
+import { NumberedCode } from '@/components/NumberedCode';
+import { StepsRows } from '@/components/StepsRows';
+import { TallyBar } from '@/components/TallyBar';
 import { MARK_INK, TONE_WORD } from '@/lib/view-ink';
 import { transcriptEnterClass } from '@/scenes/ChatContent/ChatContent';
-import { ActivityDiff } from '@/components/ActivityDiff/ActivityDiff';
-import { SyntaxCodeBlock } from '@/components/SyntaxCodeBlock/SyntaxCodeBlock';
-import { InlineMarkdown, Markdown } from '@/components/Markdown/Markdown';
-import { ButtonBase, InlineButton, LoadMore } from '@/components/Button/Button';
-import { TranscriptDetails } from '@/components/TranscriptDetails/TranscriptDetails';
-import { Text } from '@/components/Text/Text';
-import { CollapsibleTrigger, CollapsibleContent } from '@/components/Collapsible/Collapsible';
+import { ActivityDiff } from '@/components/ActivityDiff';
+import { SyntaxCodeBlock } from '@/components/SyntaxCodeBlock';
+import { InlineMarkdown, Markdown } from '@/components/Markdown';
+import { ButtonBase, InlineButton, LoadMore } from '@/components/Button';
+import { TranscriptDetails } from '@/components/TranscriptDetails';
+import { Text } from '@/components/Text';
+import { CollapsibleTrigger, CollapsibleContent } from '@/components/Collapsible';
 import type {
   ActivityContent,
   ActivityEvidence,
@@ -59,7 +59,7 @@ import {
 } from '@/lib/activity';
 import { fileName } from '@/lib/session-file';
 import { homeifyPath, rootRelativePath } from '@/lib/path';
-import { AppIcon, ArrowOutIcon, CameraIcon, DeviceIcon, GitHubMark, LoadingIcon, ImageIcon, PackageIcon, PencilIcon, SearchIcon, SelectToolIcon } from '@/components/Icons/Icons';
+import { AppIcon, ArrowOutIcon, CameraIcon, DeviceIcon, GitHubMark, LoadingIcon, ImageIcon, PackageIcon, PencilIcon, SearchIcon, SelectToolIcon } from '@/components/Icons';
 import { ReviewPathContext, useOpenPath } from '@/lib/open-path';
 import { useSessionRoots } from '@/lib/session-roots';
 import { type ActivityCostPart, ActivityAttachmentContext, activityStatePart, activitySummary } from './activity-parts';

@@ -2,9 +2,9 @@ import { memo, useEffect, useRef, useState, useSyncExternalStore, type ReactNode
 import { render as renderDiagram } from 'pele';
 import { watchTypography } from '@/lib/typography';
 import { canvasPngBlob } from '@/lib/image-file';
-import { AppIcon, ImageIcon, FullScreenIcon } from '@/components/Icons/Icons';
-import { Button } from '@/components/Button/Button';
-import { ImageViewer } from '@/components/ImageViewer/ImageViewer';
+import { AppIcon, ImageIcon, FullScreenIcon } from '@/components/Icons';
+import { Button } from '@/components/Button';
+import { ImageViewer } from '@/components/ImageViewer';
 
 // A `mermaid` fence is a PICTURE, and both surfaces paint it as one: the TUI
 // ranks and draws the flowchart with box-drawing glyphs,

@@ -1,9 +1,9 @@
-import { Item } from '@/components/Item/Item';
+import { Item } from '@/components/Item';
 import { useState } from 'react';
-import { Button } from '@/components/Button/Button';
-import { SettingsPanel } from '@/components/SettingsPanel/SettingsPanel';
-import { Switch } from '@/components/Switch/Switch';
-import { Text } from '@/components/Text/Text';
+import { Button } from '@/components/Button';
+import { SettingsPanel } from '@/components/SettingsPanel';
+import { Switch } from '@/components/Switch';
+import { Text } from '@/components/Text';
 import { Example } from '@/design/Example';
 import type { SettingLevel } from '@/lib/wire.generated';
 import { ScopedSettingsLoading, ScopedSettingsShell } from './ScopedSettingsShell';

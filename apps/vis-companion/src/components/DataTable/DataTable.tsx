@@ -1,8 +1,8 @@
 import { memo, useLayoutEffect, useRef, useId, useMemo, useState } from 'react';
 import { useFitRows, type ListGeometry } from '@/lib/fit-rows';
-import { CheckIcon, SortIcon } from '@/components/Icons/Icons';
-import { Button } from '@/components/Button/Button';
-import { Select } from '@/components/Select/Select';
+import { CheckIcon, SortIcon } from '@/components/Icons';
+import { Button } from '@/components/Button';
+import { Select } from '@/components/Select';
 import { cn } from '@/lib/utils';
 import {
   parseTableBlock, parseCsv, isNumericColumn, type TableRow, sortRows, PAGE_SIZES, pageCount,

@@ -1,5 +1,5 @@
 import type { ComponentProps } from 'react';
-import { Dialog } from '@/components/Dialog/Dialog';
+import { Dialog } from '@/components/Dialog';
 
 const placement = {
   left: ['items-stretch justify-start sm:items-stretch', 'h-full max-w-[min(32rem,90%)] sm:max-w-[min(32rem,90%)]'],

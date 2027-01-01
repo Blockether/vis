@@ -1,10 +1,10 @@
 import { useState, type FormEvent } from 'react';
 import type { ProviderAccount, ProviderReport, RouterProvider } from '@/lib/wire.generated';
 import { providerAccounts } from '@/lib/provider-accounts';
-import { Button } from '@/components/Button/Button';
-import { Input } from '@/components/Input/Input';
-import { Text } from '@/components/Text/Text';
-import { ProviderLimitMeters } from '@/components/ProviderLimitMeters/ProviderLimitMeters';
+import { Button } from '@/components/Button';
+import { Input } from '@/components/Input';
+import { Text } from '@/components/Text';
+import { ProviderLimitMeters } from '@/components/ProviderLimitMeters';
 
 /** A label the contract takes: not blank, at most 64 characters, no `/` or `@`. */
 function isLabel(label: string): boolean {

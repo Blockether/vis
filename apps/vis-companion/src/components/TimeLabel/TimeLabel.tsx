@@ -1,8 +1,8 @@
-import { Separator } from '@/components/Separator/Separator';
+import { Separator } from '@/components/Separator';
 import type { ComponentProps } from 'react';
 import { Clock } from 'lucide-react';
 import { cn } from '@/lib/utils';
-import { IconText } from '@/components/IconText/IconText';
+import { IconText } from '@/components/IconText';
 
 export function TimeLabel({ clock, divided, transcript, inheritTypography, children, className, ...props }: ComponentProps<'span'> & {
   transcript?: boolean;

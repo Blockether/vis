@@ -1,5 +1,5 @@
 import type { ReactNode } from 'react';
-import { CollapsibleTrigger } from '@/components/Collapsible/Collapsible';
+import { CollapsibleTrigger } from '@/components/Collapsible';
 
 /** An icon in the running line that opens a list under it. The label has the name and the numbers. */
 export function PhaseToggle({ label, title = label, open, onOpenChange, listId, children }: {

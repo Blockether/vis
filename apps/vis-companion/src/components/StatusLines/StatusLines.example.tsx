@@ -1,7 +1,7 @@
 import { useId, useState } from 'react';
-import { TeamPhase } from '@/components/AgentDock/AgentDock';
-import { Button } from '@/components/Button/Button';
-import { CollapsibleContent } from '@/components/Collapsible/Collapsible';
+import { TeamPhase } from '@/components/AgentDock';
+import { Button } from '@/components/Button';
+import { CollapsibleContent } from '@/components/Collapsible';
 import { Example, Row } from '@/design/Example';
 import { StatusLines, StatusToggle, type StatusLine } from './StatusLines';
 

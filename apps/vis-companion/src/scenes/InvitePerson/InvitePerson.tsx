@@ -1,13 +1,13 @@
-import { ToggleGroup, ToggleGroupItem } from '@/components/ToggleGroup/ToggleGroup';
+import { ToggleGroup, ToggleGroupItem } from '@/components/ToggleGroup';
 import { useEffect, useId, useRef, useState } from 'react';
 import { reachOf } from '@/lib/endpoints';
 import { IDENTITY_TTL_MS } from '@/lib/identity-client-clock';
 import { isCodePage, type CodePage } from '@/lib/identity-link';
-import { QrScanner } from '@/components/QrScanner/QrScanner';
-import { CollapsibleContent, CollapsibleTrigger } from '@/components/Collapsible/Collapsible';
-import { ChevronIcon } from '@/components/Icons/Icons';
-import { Button } from '@/components/Button/Button';
-import { Input } from '@/components/Input/Input';
+import { QrScanner } from '@/components/QrScanner';
+import { CollapsibleContent, CollapsibleTrigger } from '@/components/Collapsible';
+import { ChevronIcon } from '@/components/Icons';
+import { Button } from '@/components/Button';
+import { Input } from '@/components/Input';
 
 type Offer = { remainingMs(): number; pages: CodePage[] };
 type Review = { name: string | null; human: string; client: string; request: string; role: string; surface: string };

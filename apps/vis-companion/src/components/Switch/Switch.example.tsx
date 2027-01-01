@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { Example } from '@/design/Example';
-import { Item } from '@/components/Item/Item';
+import { Item } from '@/components/Item';
 import { Switch } from './Switch';
 
 export const group = 'Controls';

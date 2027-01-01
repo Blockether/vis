@@ -2,7 +2,7 @@ import type { VariantProps } from 'class-variance-authority';
 import { forwardRef, type ComponentPropsWithoutRef, type ReactNode } from 'react';
 import { cn } from '@/lib/utils';
 import { alertVariants } from './alert-variants';
-import { Button } from '@/components/Button/Button';
+import { Button } from '@/components/Button';
 
 type AlertProps = Omit<ComponentPropsWithoutRef<'div'>, 'title'> & VariantProps<typeof alertVariants> & {
   title?: ReactNode;

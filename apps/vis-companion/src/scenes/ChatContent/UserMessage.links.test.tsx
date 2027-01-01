@@ -10,7 +10,7 @@ import { OpenPathContext } from '@/lib/open-path';
 import { fileLinkLabel } from '@/lib/file-links';
 import { longUrlLabel } from '@/lib/web-links';
 import { UserMessage } from './ChatContent';
-import { Markdown } from '@/components/Markdown/Markdown';
+import { Markdown } from '@/components/Markdown';
 import { sessionRow } from '@/test-wire';
 
 afterEach(cleanup);

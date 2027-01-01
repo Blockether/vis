@@ -1,16 +1,16 @@
-import { Item } from '@/components/Item/Item';
+import { Item } from '@/components/Item';
 import type { VisualPick } from '@/lib/visualization-selection';
 import { useEffect, useRef, useState } from 'react';
 import type { VisualControls, VisualEdit, VisualField } from '@/lib/visualization-settings';
-import { SettingsItemList } from '@/components/SettingsItemList/SettingsItemList';
+import { SettingsItemList } from '@/components/SettingsItemList';
 import { keepKeyboard } from '@/lib/keyboard';
-import { PreviewBarIcon } from '@/components/Icons/Icons';
-import { Button } from '@/components/Button/Button';
-import { DropdownMenu } from '@/components/DropdownMenu/DropdownMenu';
-import { ColorPicker } from '@/components/ColorPicker/ColorPicker';
-import { RangeSlider } from '@/components/RangeSlider/RangeSlider';
-import { Select } from '@/components/Select/Select';
-import { Switch } from '@/components/Switch/Switch';
+import { PreviewBarIcon } from '@/components/Icons';
+import { Button } from '@/components/Button';
+import { DropdownMenu } from '@/components/DropdownMenu';
+import { ColorPicker } from '@/components/ColorPicker';
+import { RangeSlider } from '@/components/RangeSlider';
+import { Select } from '@/components/Select';
+import { Switch } from '@/components/Switch';
 
 function Control({ field, change }: { field: VisualField; change: (value: VisualField['value']) => void }) {
   switch (field.type) {

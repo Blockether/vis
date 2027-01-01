@@ -3,12 +3,12 @@ import { act, fireEvent, render } from '@testing-library/react';
 import { useRef } from 'react';
 import { describe, expect, it, vi } from 'vitest';
 
-import { LinkedText, WebLink } from '@/components/LinkedText/LinkedText';
+import { LinkedText, WebLink } from '@/components/LinkedText';
 import { OpenPathContext } from '@/lib/open-path';
 import { OpenSessionContext, SessionLinksContext } from '@/lib/open-session';
 import { ComposerEditor } from './ComposerEditor';
 import type { ComposerEditorElement } from './composer-box';
-import type { ComposerMark } from '@/components/MarkChip/MarkChip';
+import type { ComposerMark } from '@/components/MarkChip';
 import { sessionRow } from '@/test-wire';
 
 const commands = { openPaste: () => {}, removePaste: () => {}, editAttachment: () => {}, removeAttachment: () => {} };

@@ -2,8 +2,8 @@ import { useLayoutEffect, useRef, useState } from 'react';
 
 import { designLabel, type ComposerPaste } from '@/lib/paste';
 import { useSafeBottomStyle } from '@/lib/viewport';
-import { ButtonBase } from '@/components/Button/Button';
-import { DraftActions } from '@/components/DraftActions/DraftActions';
+import { ButtonBase } from '@/components/Button';
+import { DraftActions } from '@/components/DraftActions';
 import { useDialogFocus } from '@/lib/ui/use-dialog-focus';
 import { useEdgeBack } from '@/lib/edge-back';
 

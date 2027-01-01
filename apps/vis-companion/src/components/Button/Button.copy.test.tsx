@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { Button } from '@/components/Button/Button';
+import { Button } from '@/components/Button';
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
 

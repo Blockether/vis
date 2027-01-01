@@ -1,7 +1,7 @@
 import { useState } from 'react';
-import { StateIcon } from '@/components/StateIcon/StateIcon';
-import { TimeLabel } from '@/components/TimeLabel/TimeLabel';
-import { TraceProse } from '@/components/TraceProse/TraceProse';
+import { StateIcon } from '@/components/StateIcon';
+import { TimeLabel } from '@/components/TimeLabel';
+import { TraceProse } from '@/components/TraceProse';
 import { Example } from '@/design/Example';
 import { TraceRow, traceGrid } from './TraceRow';
 

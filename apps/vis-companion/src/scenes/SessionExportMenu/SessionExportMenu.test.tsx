@@ -6,7 +6,7 @@ import { mockGateway } from '@/test-gateway';
 
 import { GatewayClient, GatewayError } from '@/lib/gateway';
 import { useNotices } from '@/lib/use-notices';
-import { NoticeToast } from '@/components/NoticeToast/NoticeToast';
+import { NoticeToast } from '@/components/NoticeToast';
 import { useSessionExport } from './use-session-export';
 
 const session = { id: '123e4567-e89b-12d3-a456-426614174000', title: 'Stalled stream' };

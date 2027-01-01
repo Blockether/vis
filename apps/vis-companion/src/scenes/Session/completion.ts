@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import type { ComposerMark } from '@/components/MarkChip/MarkChip';
+import type { ComposerMark } from '@/components/MarkChip';
 import type { PendingAttachment } from '@/lib/attachments';
 import { onExtensionsReloaded } from '@/lib/gateway';
 import { designLabel, fileReferences } from '@/lib/paste';

@@ -2,7 +2,7 @@ import './perf-boot';
 import { StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
 import { App } from './App';
-import { ErrorBoundary } from '@/components/ErrorBoundary/ErrorBoundary';
+import { ErrorBoundary } from '@/components/ErrorBoundary';
 import { loadBrand } from './lib/brand';
 import { captureContextMenu, captureLinkClicks } from './lib/desktop';
 import { installDiagnostics } from './lib/diagnostics';

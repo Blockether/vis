@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 
-import { Button } from '@/components/Button/Button';
-import { Spinner } from '@/components/Spinner/Spinner';
+import { Button } from '@/components/Button';
+import { Spinner } from '@/components/Spinner';
 
 // Mirrors the TUI's content-loading treatment, but names BOTH phases of a cold
 // open: the network has not answered yet, or a known number of recent turns is

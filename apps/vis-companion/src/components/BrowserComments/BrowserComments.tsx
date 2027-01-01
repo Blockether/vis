@@ -1,8 +1,8 @@
 import { useRef, useState } from 'react';
-import { Button } from '@/components/Button/Button';
-import { DraftSubmit } from '@/components/DraftActions/DraftActions';
-import { CheckIcon, CloseIcon, MoveUpIcon, TrashIcon } from '@/components/Icons/Icons';
-import { Input } from '@/components/Input/Input';
+import { Button } from '@/components/Button';
+import { DraftSubmit } from '@/components/DraftActions';
+import { CheckIcon, CloseIcon, MoveUpIcon, TrashIcon } from '@/components/Icons';
+import { Input } from '@/components/Input';
 import type { ParentAction, Selection } from '@/lib/browser-annotations';
 import { isSubmitEnter } from '@/lib/keyboard';
 import { hasHardwarePointer } from '@/lib/pointer';

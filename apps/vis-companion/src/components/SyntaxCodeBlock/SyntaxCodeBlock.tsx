@@ -1,4 +1,4 @@
-import { Button } from '@/components/Button/Button';
+import { Button } from '@/components/Button';
 import { Fragment, memo } from 'react';
 import { applyMarks, extractMarks } from '@/lib/highlight-marks';
 import { CODE_DEFAULT_CLASS, highlightSegments, type SyntaxSegment } from '@/lib/syntax';

@@ -4,7 +4,7 @@ import { ChoiceLayout } from '@/components/Item/item-context';
 import { forwardRef, useContext, type ComponentPropsWithoutRef, type ReactNode } from 'react';
 import { cn } from '@/lib/utils';
 import { buttonControlClass } from '@/lib/ui/classes';
-import { CheckIcon, MinusIcon } from '@/components/Icons/Icons';
+import { CheckIcon, MinusIcon } from '@/components/Icons';
 
 type CheckboxProps = Omit<ComponentPropsWithoutRef<typeof CheckboxPrimitive.Root>, 'checked' | 'defaultChecked' | 'onCheckedChange'> & {
   checked: boolean | 'indeterminate';

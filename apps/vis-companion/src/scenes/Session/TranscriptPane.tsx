@@ -1,14 +1,14 @@
-import { Alert } from '@/components/Alert/Alert';
-import { LoadMore } from '@/components/Button/Button';
+import { Alert } from '@/components/Alert';
+import { LoadMore } from '@/components/Button';
 import { ArtifactsSheet } from '@/scenes/ArtifactsSheet/ArtifactsSheet';
-import { BrandLogo } from '@/components/BrandLogo/BrandLogo';
-import { NoticeToast } from '@/components/NoticeToast/NoticeToast';
+import { BrandLogo } from '@/components/BrandLogo';
+import { NoticeToast } from '@/components/NoticeToast';
 import { SessionAppSlot } from '@/scenes/SessionAppSlot/SessionAppSlot';
-import { ConversationTranscript } from '@/components/ConversationTranscript/ConversationTranscript';
+import { ConversationTranscript } from '@/components/ConversationTranscript';
 import { WelcomeProjectPicker } from '@/scenes/WelcomeProjectPicker/WelcomeProjectPicker';
 import { TraceGrowthContext, TraceOpeningContext } from '@/scenes/ChatContent/trace-growth';
 import { TurnRows } from './TurnRows';
-import { LoadingSession } from '@/components/LoadingSession/LoadingSession';
+import { LoadingSession } from '@/components/LoadingSession';
 import type { SessionViewModel } from './model';
 
 /** The new-session cue is fluid: it shares the height of the scroller, also when a software keyboard changes it. */

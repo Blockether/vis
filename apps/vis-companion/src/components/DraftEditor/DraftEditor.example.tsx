@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { Button } from '@/components/Button/Button';
+import { Button } from '@/components/Button';
 import { Example, Field } from '@/design/Example';
 import type { AppActionResult } from '@/lib/app-actions';
 import { DraftEditor } from './DraftEditor';

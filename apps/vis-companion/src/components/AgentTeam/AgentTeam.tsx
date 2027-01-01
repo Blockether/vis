@@ -1,9 +1,9 @@
-import { Separator } from '@/components/Separator/Separator';
+import { Separator } from '@/components/Separator';
 import { useTranscriptFold } from '@/lib/transcript-fold';
-import { TimeLabel } from '@/components/TimeLabel/TimeLabel';
-import { TraceRow, traceGrid } from '@/components/TraceRow/TraceRow';
-import { TraceProse } from '@/components/TraceProse/TraceProse';
-import { IconText } from '@/components/IconText/IconText';
+import { TimeLabel } from '@/components/TimeLabel';
+import { TraceRow, traceGrid } from '@/components/TraceRow';
+import { TraceProse } from '@/components/TraceProse';
+import { IconText } from '@/components/IconText';
 import { TeamArrows, TeamView } from './team-view';
 import { stageGraph, stageLayout, useTeamStages, type StageControl } from './team-stages';
 import { Eye, Search, User, Users, Workflow, Wrench } from 'lucide-react';
@@ -14,12 +14,12 @@ import { useChunkDisclosure } from '@/lib/chunk-hold';
 import { useClock } from '@/lib/clock';
 import { FOOTER_TITLE } from '@/lib/ui/classes';
 import { axisLabel, axisMarks, formatDuration as formatAgentTime } from '@/lib/time-axis';
-import { InlineMarkdown, Markdown } from '@/components/Markdown/Markdown';
-import { ChevronIcon, MARK_NUDGE, TimelineIcon } from '@/components/Icons/Icons';
-import { StateIcon } from '@/components/StateIcon/StateIcon';
-import { Button } from '@/components/Button/Button';
-import { Tooltip } from '@/components/Tooltip/Tooltip';
-import { CollapsibleContent, CollapsibleTrigger } from '@/components/Collapsible/Collapsible';
+import { InlineMarkdown, Markdown } from '@/components/Markdown';
+import { ChevronIcon, MARK_NUDGE, TimelineIcon } from '@/components/Icons';
+import { StateIcon } from '@/components/StateIcon';
+import { Button } from '@/components/Button';
+import { Tooltip } from '@/components/Tooltip';
+import { CollapsibleContent, CollapsibleTrigger } from '@/components/Collapsible';
 import { cn } from '@/lib/utils';
 import {
   LEADER_INK,

@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
-import { ButtonBase } from '@/components/Button/Button';
+import { ButtonBase } from '@/components/Button';
 import { STORY_FLEET_CLIENT, STORY_FLEET_PROVIDERS, STORY_SESSION } from '@/test-data/gateway-data';
 import type { GatewayClient } from '@/lib/gateway';
 import type { RouterProvider } from '@/lib/wire.generated';

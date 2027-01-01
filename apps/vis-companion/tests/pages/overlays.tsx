@@ -1,14 +1,14 @@
 import { useEffect, useState } from 'react';
-import { DateTimeField } from '@/components/Calendar/Calendar';
-import { PasteEditor } from '@/components/PasteEditor/PasteEditor';
-import { Button } from '@/components/Button/Button';
-import { Dialog, DialogContent } from '@/components/Dialog/Dialog';
-import { DropdownMenu, DropdownMenuContent, DropdownMenuItem } from '@/components/DropdownMenu/DropdownMenu';
+import { DateTimeField } from '@/components/Calendar';
+import { PasteEditor } from '@/components/PasteEditor';
+import { Button } from '@/components/Button';
+import { Dialog, DialogContent } from '@/components/Dialog';
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem } from '@/components/DropdownMenu';
 import { MENU_WIDTH } from '@/lib/ui/menu-sizes';
 import { menuPosition, type MenuPosition } from '@/lib/anchored-menu';
-import { FloatingWindow } from '@/components/FloatingWindow/FloatingWindow';
-import { Select } from '@/components/Select/Select';
-import { Sheet } from '@/components/Sheet/Sheet';
+import { FloatingWindow } from '@/components/FloatingWindow';
+import { Select } from '@/components/Select';
+import { Sheet } from '@/components/Sheet';
 import { createComposerPaste } from '@/lib/paste';
 
 const items = Array.from({ length: 18 }, (_, i) => ({ id: String(i), label: 'Project ' + (i + 1) }));

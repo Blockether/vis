@@ -3,10 +3,10 @@ import { fireEvent, render, screen } from '@testing-library/react';
 import { useState } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
-import { Button } from '@/components/Button/Button';
+import { Button } from '@/components/Button';
 import { SettingsBandsOpen } from '@/lib/ui/settings-layout-context';
-import { SettingsPanel } from '@/components/SettingsPanel/SettingsPanel';
-import { SettingsSection } from '@/components/SettingsSection/SettingsSection';
+import { SettingsPanel } from '@/components/SettingsPanel';
+import { SettingsSection } from '@/components/SettingsSection';
 
 afterEach(() => {
   document.body.innerHTML = '';

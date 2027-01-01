@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { act, cleanup, render, renderHook, screen } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
-import { FormLabel } from '@/components/FormLabel/FormLabel';
+import { FormLabel } from '@/components/FormLabel';
 import { useSaveStatus } from '@/lib/ui/use-save-status';
 
 afterEach(() => {

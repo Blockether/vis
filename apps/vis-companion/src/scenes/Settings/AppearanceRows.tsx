@@ -1,8 +1,8 @@
-import { FormLabel } from '@/components/FormLabel/FormLabel';
+import { FormLabel } from '@/components/FormLabel';
 import { type SaveStatus } from '@/lib/ui/use-save-status';
 import { ThemePicker } from './AppearancePickers';
 import { FontPreview } from './FontPreview';
-import { ToggleGroup, ToggleGroupItem } from '@/components/ToggleGroup/ToggleGroup';
+import { ToggleGroup, ToggleGroupItem } from '@/components/ToggleGroup';
 import { defaultFamily, themeModes, themeSelection } from '@/lib/appearance';
 
 type AppearanceProps = {

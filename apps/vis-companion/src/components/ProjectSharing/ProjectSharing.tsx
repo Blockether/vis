@@ -1,9 +1,9 @@
 import { useRef, useState } from 'react';
-import { Button } from '@/components/Button/Button';
-import { DotsIcon, FolderIcon, ShareIcon } from '@/components/Icons/Icons';
-import { HeaderTitle } from '@/components/HeaderTitle/HeaderTitle';
-import { SectionHeader } from '@/components/SectionHeader/SectionHeader';
-import { DropdownMenu } from '@/components/DropdownMenu/DropdownMenu';
+import { Button } from '@/components/Button';
+import { DotsIcon, FolderIcon, ShareIcon } from '@/components/Icons';
+import { HeaderTitle } from '@/components/HeaderTitle';
+import { SectionHeader } from '@/components/SectionHeader';
+import { DropdownMenu } from '@/components/DropdownMenu';
 
 type Access = {
   project: string;

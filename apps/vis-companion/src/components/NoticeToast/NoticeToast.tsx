@@ -4,8 +4,8 @@ import { revealKeptFile } from '@/lib/artifact-open';
 import { homeifyPath } from '@/lib/path';
 import type { Notices } from '@/lib/use-notices';
 import { useOpenPath } from '@/lib/open-path';
-import { FileUrlLink, LinkedText, type OpenPath } from '@/components/LinkedText/LinkedText';
-import { Toast } from '@/components/Toast/Toast';
+import { FileUrlLink, LinkedText, type OpenPath } from '@/components/LinkedText';
+import { Toast } from '@/components/Toast';
 
 const toastVariant = {
   neutral: 'default',

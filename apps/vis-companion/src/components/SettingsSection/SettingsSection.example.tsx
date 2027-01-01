@@ -1,5 +1,5 @@
-import { SettingsPanel } from '@/components/SettingsPanel/SettingsPanel';
-import { Text } from '@/components/Text/Text';
+import { SettingsPanel } from '@/components/SettingsPanel';
+import { Text } from '@/components/Text';
 import { Example } from '@/design/Example';
 import { SettingsSection } from './SettingsSection';
 

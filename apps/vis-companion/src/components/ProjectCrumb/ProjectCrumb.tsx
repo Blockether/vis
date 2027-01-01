@@ -1,6 +1,6 @@
 import { type MouseEvent } from 'react';
-import { FolderIcon } from '@/components/Icons/Icons';
-import { Button } from '@/components/Button/Button';
+import { FolderIcon } from '@/components/Icons';
+import { Button } from '@/components/Button';
 import { LIST_MARK } from '@/lib/ui/navigator-style';
 
 // Put the focus ring around the full project title cell.

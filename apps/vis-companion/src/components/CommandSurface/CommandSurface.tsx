@@ -24,9 +24,9 @@ import {
   type ChordState,
   type KeymapVerb,
 } from '@/lib/keymap';
-import { DialogContent, Dialog } from '@/components/Dialog/Dialog';
-import { SearchInput } from '@/components/SearchInput/SearchInput';
-import { Kbd } from '@/components/Kbd/Kbd';
+import { DialogContent, Dialog } from '@/components/Dialog';
+import { SearchInput } from '@/components/SearchInput';
+import { Kbd } from '@/components/Kbd';
 
 /** Every command of the palette. A command without a key stands with its group, so each heading shows once. */
 const PALETTE_VERBS: readonly KeymapVerb[] = [...new Set([...KEYMAP_VERBS, ...PALETTE_ONLY_VERBS].map((verb) => verb.group))]

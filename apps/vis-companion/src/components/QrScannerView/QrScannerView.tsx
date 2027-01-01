@@ -1,6 +1,6 @@
 import type { Ref } from 'react';
-import { Button } from '@/components/Button/Button';
-import { Spinner } from '@/components/Spinner/Spinner';
+import { Button } from '@/components/Button';
+import { Spinner } from '@/components/Spinner';
 
 export type ScanPhase = 'starting' | 'live' | 'busy' | 'error';
 

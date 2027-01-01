@@ -2,7 +2,7 @@
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
 import { mediaFrameClass } from '@/lib/media-frame';
-import { MediaPlate } from '@/components/MediaPlate/MediaPlate';
+import { MediaPlate } from '@/components/MediaPlate';
 
 /** The frame element of a rendered plate/tile, class list and all. */
 const frame = (html: string) => /<div class="([^"]*)"/u.exec(html)?.[1] ?? '';

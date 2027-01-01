@@ -10,13 +10,13 @@ import {
   type ReactNode,
 } from 'react';
 import { cn } from '@/lib/utils';
-import { ButtonBase } from '@/components/Button/Button';
+import { ButtonBase } from '@/components/Button';
 import { iconControlClass } from '@/lib/ui/classes';
-import { Checkbox } from '@/components/Checkbox/Checkbox';
-import { Radio } from '@/components/Radio/Radio';
-import { Switch } from '@/components/Switch/Switch';
+import { Checkbox } from '@/components/Checkbox';
+import { Radio } from '@/components/Radio';
+import { Switch } from '@/components/Switch';
 import { ChoiceLayout, IsNestedChoice } from './item-context';
-import { Text } from '@/components/Text/Text';
+import { Text } from '@/components/Text';
 import { itemInsets, itemChoiceVariants, itemOptionVariants, itemVariants } from './item-variants';
 
 /**

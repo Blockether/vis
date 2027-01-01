@@ -1,19 +1,19 @@
 import { memberLabel } from './extension-groups';
 import { useContext, useId, useState, type ReactNode } from 'react';
-import { RefreshIcon } from '@/components/Icons/Icons';
-import { Alert } from '@/components/Alert/Alert';
-import { CollapsibleTrigger, CollapsibleContent } from '@/components/Collapsible/Collapsible';
-import { Button } from '@/components/Button/Button';
-import { Tabs } from '@/components/Tabs/Tabs';
-import { Text } from '@/components/Text/Text';
+import { RefreshIcon } from '@/components/Icons';
+import { Alert } from '@/components/Alert';
+import { CollapsibleTrigger, CollapsibleContent } from '@/components/Collapsible';
+import { Button } from '@/components/Button';
+import { Tabs } from '@/components/Tabs';
+import { Text } from '@/components/Text';
 import { CompactText } from '@/components/Text/text-context';
 import type { GatewayClient } from '@/lib/gateway';
 import { OpenScopedSettings } from '@/lib/open-settings';
 import type { SettingsProjectExtensions, SettingGroup } from '@/lib/types';
 import type { Setting, SettingsTarget } from '@/lib/wire.generated';
 import { SettingsNested } from '@/lib/ui/settings-layout-context';
-import { SettingsPanel } from '@/components/SettingsPanel/SettingsPanel';
-import { SettingsSection } from '@/components/SettingsSection/SettingsSection';
+import { SettingsPanel } from '@/components/SettingsPanel';
+import { SettingsSection } from '@/components/SettingsSection';
 import { extensionScope, hasExtensionNotice, type ExtensionReloadReport, extensionReloadStatus, isEngineToggle } from './extension-status';
 
 export function SkillSources({ groups, rows, searching, headingLevel = 4 }: {

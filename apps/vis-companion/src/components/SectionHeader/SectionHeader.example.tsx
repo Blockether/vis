@@ -1,6 +1,6 @@
 import { useState } from 'react';
-import { Button } from '@/components/Button/Button';
-import { NewSessionIcon } from '@/components/Icons/Icons';
+import { Button } from '@/components/Button';
+import { NewSessionIcon } from '@/components/Icons';
 import { Example } from '@/design/Example';
 import { HeaderActions, SectionHeader } from './SectionHeader';
 

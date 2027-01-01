@@ -2,10 +2,10 @@ import { useState } from 'react';
 import { logErrorCount } from '@/lib/app-log';
 import { menuPosition, type MenuPosition } from '@/lib/anchored-menu';
 import type { ViewLogEntry } from '@/lib/wire.generated';
-import { FullScreenIcon, LogIcon, MoreIcon } from '@/components/Icons/Icons';
-import { DropdownMenu, DropdownMenuContent, DropdownMenuItem } from '@/components/DropdownMenu/DropdownMenu';
+import { FullScreenIcon, LogIcon, MoreIcon } from '@/components/Icons';
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem } from '@/components/DropdownMenu';
 import { MENU_WIDTH } from '@/lib/ui/menu-sizes';
-import { Button } from '@/components/Button/Button';
+import { Button } from '@/components/Button';
 
 /**
  * The ⋯ control of an app band: Log and Full screen, in a menu. Nothing when the

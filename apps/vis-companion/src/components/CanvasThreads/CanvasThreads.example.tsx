@@ -1,6 +1,6 @@
 import { useState, type ComponentProps } from 'react';
 import type { AppNodeActions } from '@/lib/ui/app-node-actions';
-import { Button } from '@/components/Button/Button';
+import { Button } from '@/components/Button';
 import { Example } from '@/design/Example';
 import { liveViewFromWire } from '@/lib/live-view';
 import { CanvasThreads } from './CanvasThreads';

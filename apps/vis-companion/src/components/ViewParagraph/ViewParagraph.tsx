@@ -1,5 +1,5 @@
 import { type ReactNode } from 'react';
-import { PROSE } from '@/components/Text/Text';
+import { PROSE } from '@/components/Text';
 
 /** Readable view prose; use a div when the caller supplies block Markdown. */
 export function ViewParagraph({

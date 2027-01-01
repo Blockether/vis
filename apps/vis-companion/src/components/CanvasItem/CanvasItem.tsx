@@ -8,7 +8,7 @@
 import { iconSize } from '@/lib/ui/classes';
 import { memo, useState, type CSSProperties, type ReactNode } from 'react';
 
-import { Button } from '@/components/Button/Button';
+import { Button } from '@/components/Button';
 import { cn } from '@/lib/utils';
 import { pictureFacts, pictureSource } from '@/lib/app-image';
 import {
@@ -29,8 +29,8 @@ import type {
   ViewCanvasSize,
   ViewTone,
 } from '@/lib/wire.generated';
-import { Markdown } from '@/components/Markdown/Markdown';
-import { AppIcon, CheckIcon, ImageIcon, PencilIcon, PlayIcon, PlusIcon, SpeakerIcon } from '@/components/Icons/Icons';
+import { Markdown } from '@/components/Markdown';
+import { AppIcon, CheckIcon, ImageIcon, PencilIcon, PlayIcon, PlusIcon, SpeakerIcon } from '@/components/Icons';
 
 // Keep the comment mark above the item as it grows against the camera.
 const CANVAS_COMMENT_CLASS =

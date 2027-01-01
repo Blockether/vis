@@ -3,9 +3,9 @@ import { useEffect, useState } from 'react';
 import type { GatewayClient } from '@/lib/gateway';
 import type { RunningProcesses } from '@/lib/wire.generated';
 import { onAway, onWake } from '@/lib/wake';
-import { AppIcon, ChevronIcon, RefreshIcon } from '@/components/Icons/Icons';
-import { ButtonBase } from '@/components/Button/Button';
-import { Popover, PopoverContent } from '@/components/Popover/Popover';
+import { AppIcon, ChevronIcon, RefreshIcon } from '@/components/Icons';
+import { ButtonBase } from '@/components/Button';
+import { Popover, PopoverContent } from '@/components/Popover';
 
 type Metric = 'cpu_percent' | 'rss_bytes';
 const columns = 'grid grid-cols-[minmax(0,1fr)_4rem_5.5rem] items-center gap-(--layout-xs) px-(--layout-gutter) text-right';

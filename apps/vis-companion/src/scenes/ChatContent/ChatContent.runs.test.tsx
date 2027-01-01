@@ -3,7 +3,7 @@ import { act, cleanup, fireEvent, render, renderHook } from '@testing-library/re
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import runs from '../../../../../contract/fixtures/trace-runs.json';
 import { useTranscriptFold } from '@/lib/transcript-fold';
-import { AgentTeam } from '@/components/AgentTeam/AgentTeam';
+import { AgentTeam } from '@/components/AgentTeam';
 import { StepTrace } from './ChatContent';
 import { renderOpenSteps } from './trace-harness';
 import { storySteps, type StoryStep } from '@/test-data/steps';

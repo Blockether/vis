@@ -3,8 +3,8 @@ import { act, fireEvent, render, screen } from '@testing-library/react';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { SwipeActions } from './SwipeActions';
-import { PencilIcon, PinIcon, TrashIcon } from '@/components/Icons/Icons';
-import { Button } from '@/components/Button/Button';
+import { PencilIcon, PinIcon, TrashIcon } from '@/components/Icons';
+import { Button } from '@/components/Button';
 
 // Touch keeps its swipe gesture; desktop actions live behind one vertical-dot trigger.
 

@@ -2,8 +2,8 @@ import { useEffect, useRef, useState } from 'react';
 import type { Device, DeviceRequest, ownerDevices } from '@/lib/identity-devices';
 import { isCodePage, type CodePage } from '@/lib/identity-link';
 import { CodePages } from '@/scenes/InvitePerson/InvitePerson';
-import { ChevronIcon } from '@/components/Icons/Icons';
-import { Button } from '@/components/Button/Button';
+import { ChevronIcon } from '@/components/Icons';
+import { Button } from '@/components/Button';
 
 type Access = ReturnType<typeof ownerDevices>;
 type Adding =

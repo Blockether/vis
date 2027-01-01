@@ -1,6 +1,6 @@
 import { useState } from 'react';
-import { Button } from '@/components/Button/Button';
-import { DialogContent } from '@/components/Dialog/Dialog';
+import { Button } from '@/components/Button';
+import { DialogContent } from '@/components/Dialog';
 import { Example } from '@/design/Example';
 import { Sheet, type SheetSide } from './Sheet';
 

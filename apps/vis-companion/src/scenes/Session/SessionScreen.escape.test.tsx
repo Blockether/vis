@@ -4,7 +4,7 @@ import { flushSync } from 'react-dom';
 import { describe, expect, it, vi } from 'vitest';
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 
-import { SessionSearchDialog } from '@/components/SessionSearchDialog/SessionSearchDialog';
+import { SessionSearchDialog } from '@/components/SessionSearchDialog';
 import { isLayerUp, useBackLayer } from '@/lib/edge-back';
 import { renderSessionScreen, sessionFixture } from './session-screen-harness';
 import { sessionAgent } from '@/test-wire';

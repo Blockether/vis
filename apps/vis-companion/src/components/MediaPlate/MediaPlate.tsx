@@ -1,4 +1,4 @@
-import { Separator } from '@/components/Separator/Separator';
+import { Separator } from '@/components/Separator';
 import { type ReactNode } from 'react';
 import { mediaCaptionClass, mediaFrameClass, mediaLineClass, plateFit, type PictureSize } from '@/lib/media-frame';
 import { cn } from '@/lib/utils';

@@ -1,7 +1,7 @@
 import type { VariantProps } from 'class-variance-authority';
 import { forwardRef, type ComponentPropsWithoutRef, type CSSProperties } from 'react';
 import { cn } from '@/lib/utils';
-import { ButtonBase, Button } from '@/components/Button/Button';
+import { ButtonBase, Button } from '@/components/Button';
 import { toastFillVariants, toastTrackVariants, toastVariants } from './toast-variants';
 
 type ToastProps = ComponentPropsWithoutRef<'div'> & VariantProps<typeof toastVariants> & {

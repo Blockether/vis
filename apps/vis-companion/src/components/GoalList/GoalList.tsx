@@ -1,9 +1,9 @@
 import type { SessionGoal } from '@/lib/wire.generated';
 import { formatDuration } from '@/lib/time-axis';
 import { goalTime, GOAL_MARKS } from './goal-marks';
-import { StateIcon } from '@/components/StateIcon/StateIcon';
-import { Button } from '@/components/Button/Button';
-import { TimeLabel } from '@/components/TimeLabel/TimeLabel';
+import { StateIcon } from '@/components/StateIcon';
+import { Button } from '@/components/Button';
+import { TimeLabel } from '@/components/TimeLabel';
 
 /** The goals of a session, newest first. A goal goes to the message that set it. */
 export function GoalList({ goals, now, jump }: {

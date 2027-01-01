@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { Button } from '@/components/Button/Button';
+import { Button } from '@/components/Button';
 import { Example } from '@/design/Example';
 import { liveViewFromWire } from '@/lib/live-view';
 import { LiveScene } from './LiveScene';

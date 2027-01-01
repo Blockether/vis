@@ -1,7 +1,7 @@
 import { useState } from 'react';
-import { Button } from '@/components/Button/Button';
-import { Checkbox } from '@/components/Checkbox/Checkbox';
-import { Kbd } from '@/components/Kbd/Kbd';
+import { Button } from '@/components/Button';
+import { Checkbox } from '@/components/Checkbox';
+import { Kbd } from '@/components/Kbd';
 import { Example, Row } from '@/design/Example';
 import { CommandRegistry, useCommands } from '@/lib/command-registry';
 import { ChordBand, CommandPalette, CommandSurface } from './CommandSurface';

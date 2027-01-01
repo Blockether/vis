@@ -8,7 +8,7 @@ import { EMPTY_DRAFT_MESSAGE } from '@/lib/draft-messages';
 import { GatewayError } from '@/lib/gateway';
 import type { Session } from '@/lib/wire.generated';
 import type { GatewayConn } from '@/lib/types';
-import { SessionRow, type SessionRowCommands } from '@/components/SessionRow/SessionRow';
+import { SessionRow, type SessionRowCommands } from '@/components/SessionRow';
 
 // A conversation that has stopped. The archive is for sessions nobody is waiting on, so
 // every row that is put away here starts from this, not from the story's running turn.

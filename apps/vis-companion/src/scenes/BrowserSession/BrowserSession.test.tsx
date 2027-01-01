@@ -8,7 +8,7 @@ import type { ClientCalls, ClientCallResult } from '@/lib/wire.generated';
 import { GatewayClient } from '@/lib/gateway';
 import { BrowserContext } from '@/lib/browser-control';
 import { mockGateway, reply } from '@/test-gateway';
-import type { PageEvent } from '@/components/DesktopPage/DesktopPage';
+import type { PageEvent } from '@/components/DesktopPage';
 
 afterEach(() => {
   cleanup();

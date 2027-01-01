@@ -4,7 +4,7 @@ import { useCallback, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { useSessionExport } from '@/scenes/SessionExportMenu/use-session-export';
 import { useSessionImport } from '@/hooks/use-session-import';
 import { useNotices } from '@/lib/use-notices';
-import type { SessionListActions, SessionRowAction, SessionRowCommands } from '@/components/SessionRow/SessionRow';
+import type { SessionListActions, SessionRowAction, SessionRowCommands } from '@/components/SessionRow';
 import type { ProjectActions, ProjectCreation } from './SessionProjectGroups';
 import { PANEL_SIZES } from '@/lib/ui/menu-sizes';
 import { menuPosition, type MenuPosition } from '@/lib/anchored-menu';

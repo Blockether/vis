@@ -4,7 +4,7 @@ import { createElement } from 'react';
 import { afterEach, expect, it } from 'vitest';
 
 import fixture from '../../../../contract/fixtures/web-link-labels.json';
-import { LinkedText } from '@/components/LinkedText/LinkedText';
+import { LinkedText } from '@/components/LinkedText';
 import { longUrlLabel } from './web-links';
 
 afterEach(cleanup);

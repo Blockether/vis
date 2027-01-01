@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { Switch } from '@/components/Switch/Switch';
+import { Switch } from '@/components/Switch';
 import { Example } from '@/design/Example';
 import { PEN_COLORS, type Tool } from '@/lib/annotate';
 import { AnnotationLayer, EditorSlider, HistoryButtons, ToolPicker, WidthSlider, type AnnotationSurface, type MarkStyle } from './AnnotationLayer';

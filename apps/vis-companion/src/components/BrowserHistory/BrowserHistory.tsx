@@ -2,12 +2,12 @@ import { useState } from 'react';
 import { proxied } from '@/lib/browser-proxy';
 import { isPrivateLink } from '@/lib/private-links';
 import type { BrowserVisit, useBrowserHistory } from '@/lib/browser-history';
-import { DropdownChevronIcon, MoreIcon, SearchIcon, TrashIcon, WebLinkIcon } from '@/components/Icons/Icons';
-import { Button, ButtonBase } from '@/components/Button/Button';
-import { Checkbox } from '@/components/Checkbox/Checkbox';
+import { DropdownChevronIcon, MoreIcon, SearchIcon, TrashIcon, WebLinkIcon } from '@/components/Icons';
+import { Button, ButtonBase } from '@/components/Button';
+import { Checkbox } from '@/components/Checkbox';
 import { iconSize } from '@/lib/ui/classes';
-import { DropdownMenu } from '@/components/DropdownMenu/DropdownMenu';
-import { SearchInput } from '@/components/SearchInput/SearchInput';
+import { DropdownMenu } from '@/components/DropdownMenu';
+import { SearchInput } from '@/components/SearchInput';
 
 const date = new Intl.DateTimeFormat('en-GB', { day: 'numeric', month: 'short', year: 'numeric' });
 const time = new Intl.DateTimeFormat('en-GB', { timeStyle: 'short' });

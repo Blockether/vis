@@ -2,7 +2,7 @@
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { ExpandableImage } from '@/components/ImageViewer/ImageViewer';
+import { ExpandableImage } from '@/components/ImageViewer';
 import { claimOverlayHandover, dropOverlayHandovers, offerOverlayHandover } from './sticky-overlay';
 
 globalThis.IS_REACT_ACT_ENVIRONMENT = true;

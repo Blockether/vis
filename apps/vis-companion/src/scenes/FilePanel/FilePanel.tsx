@@ -1,7 +1,7 @@
 /** Open files keep their tabs whether the sidebar is docked or full screen. */
 
-import { Separator } from '@/components/Separator/Separator';
-import { TabList } from "@/components/Tabs/Tabs";
+import { Separator } from '@/components/Separator';
+import { TabList } from "@/components/Tabs";
 import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
 
 import type { GatewayClient } from "@/lib/gateway";
@@ -11,11 +11,11 @@ import { useVisitState } from "@/lib/review-memory";
 import { homeifyPath } from "@/lib/path";
 import { fileName, useSessionFile, type SessionFileRead } from "@/lib/session-file";
 import { FileBody, type LineComments } from "@/scenes/FileView/FileView";
-import { DropdownMenu } from "@/components/DropdownMenu/DropdownMenu";
+import { DropdownMenu } from "@/components/DropdownMenu";
 import { workspaceTabClass } from "@/lib/ui/session-bar";
-import { ChevronIcon, FileTypeIcon, VisibilityIcon } from "@/components/Icons/Icons";
+import { ChevronIcon, FileTypeIcon, VisibilityIcon } from "@/components/Icons";
 import { OpenInMenu } from "@/scenes/OpenInMenu/OpenInMenu";
-import { Button } from "@/components/Button/Button";
+import { Button } from "@/components/Button";
 import { isMarkdownMedia } from "@/lib/artifacts";
 import { cn } from "@/lib/utils";
 

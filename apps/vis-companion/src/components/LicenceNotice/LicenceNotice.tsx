@@ -1,4 +1,4 @@
-import { Text } from '@/components/Text/Text';
+import { Text } from '@/components/Text';
 
 function licenceLinks(notice?: string | null, source?: string | null, licenceUrl?: string | null) {
   const links = new Map<string, URL>();

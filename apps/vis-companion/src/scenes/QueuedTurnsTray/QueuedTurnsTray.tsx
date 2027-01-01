@@ -1,4 +1,4 @@
-import { Separator } from '@/components/Separator/Separator';
+import { Separator } from '@/components/Separator';
 import { type ComponentProps, useRef, useState } from 'react';
 
 import type { GatewayClient } from '@/lib/gateway';
@@ -11,12 +11,12 @@ import type { QueuedTurn } from '@/lib/types';
 import { ListPlus } from 'lucide-react';
 import { dropMarkClass, reorderRowClass, useListReorder } from '@/lib/use-list-reorder';
 import { MOTION_KEY } from '@/lib/list-motion';
-import { CollapsibleContent, CollapsibleTrigger } from '@/components/Collapsible/Collapsible';
-import { PhaseToggle } from '@/components/PhaseToggle/PhaseToggle';
-import { ChevronIcon, TrashIcon } from '@/components/Icons/Icons';
+import { CollapsibleContent, CollapsibleTrigger } from '@/components/Collapsible';
+import { PhaseToggle } from '@/components/PhaseToggle';
+import { ChevronIcon, TrashIcon } from '@/components/Icons';
 import { QueuedPreview } from '@/scenes/ChatContent/ChatContent';
-import { Alert } from '@/components/Alert/Alert';
-import { Button } from '@/components/Button/Button';
+import { Alert } from '@/components/Alert';
+import { Button } from '@/components/Button';
 import { cn } from '@/lib/utils';
 
 type QueuedTurnsTrayProps = {

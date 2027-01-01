@@ -1,4 +1,4 @@
-import { RecordingPlayer } from '@/components/RecordingPlayer/RecordingPlayer';
+import { RecordingPlayer } from '@/components/RecordingPlayer';
 import { Example, Row } from '@/design/Example';
 import { PEAKS, TONE } from '@/test-data/media-sample';
 import { MediaRecording } from './MediaRecording';

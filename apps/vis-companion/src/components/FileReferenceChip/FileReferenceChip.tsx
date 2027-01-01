@@ -1,8 +1,8 @@
 import { inlineChip } from '@/lib/ui/inline-chip-variants';
 import { useOpenPath } from '@/lib/open-path';
 import { keepKeyboard } from '@/lib/keyboard';
-import { FileTypeIcon } from '@/components/Icons/Icons';
-import { Button } from '@/components/Button/Button';
+import { FileTypeIcon } from '@/components/Icons';
+import { Button } from '@/components/Button';
 
 export function FileReferenceChip({ path, token, editing = false }: { path: string; token: string; editing?: boolean }) {
   const openPath = useOpenPath();

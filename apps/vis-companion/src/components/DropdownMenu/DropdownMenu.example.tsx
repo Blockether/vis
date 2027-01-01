@@ -1,7 +1,7 @@
-import { Separator } from '@/components/Separator/Separator';
+import { Separator } from '@/components/Separator';
 import { useState } from 'react';
-import { Button } from '@/components/Button/Button';
-import { FolderIcon, MoreIcon, PencilIcon, TrashIcon } from '@/components/Icons/Icons';
+import { Button } from '@/components/Button';
+import { FolderIcon, MoreIcon, PencilIcon, TrashIcon } from '@/components/Icons';
 import { Example } from '@/design/Example';
 import { menuPosition, type MenuPosition } from '@/lib/anchored-menu';
 import { MENU_WIDTH } from '@/lib/ui/menu-sizes';

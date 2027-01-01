@@ -1,4 +1,4 @@
-import { Separator } from '@/components/Separator/Separator';
+import { Separator } from '@/components/Separator';
 import { iconSize } from '@/lib/ui/classes';
 import { Component, type RefObject, type ReactNode, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { holdRows } from '@/lib/background-rows';
@@ -9,12 +9,12 @@ import type { LiveView } from '@/lib/live-view';
 import type { SessionSubscriptionHub } from '@/lib/subscriptions';
 import { useCommands } from '@/lib/command-registry';
 import { chordLabel, KEYMAP_VERBS } from '@/lib/keymap';
-import { DropdownMenuNote } from '@/components/DropdownMenu/DropdownMenu';
-import { Button } from '@/components/Button/Button';
-import { Kbd } from '@/components/Kbd/Kbd';
-import { Dialog, DialogContent } from '@/components/Dialog/Dialog';
-import { ChevronIcon, FullScreenIcon, StopIcon } from '@/components/Icons/Icons';
-import { ShellView } from '@/components/ShellView/ShellView';
+import { DropdownMenuNote } from '@/components/DropdownMenu';
+import { Button } from '@/components/Button';
+import { Kbd } from '@/components/Kbd';
+import { Dialog, DialogContent } from '@/components/Dialog';
+import { ChevronIcon, FullScreenIcon, StopIcon } from '@/components/Icons';
+import { ShellView } from '@/components/ShellView';
 
 const TOGGLE = 'background-tasks';
 const STOP_ALL = 'background-stop-all';

@@ -4,7 +4,7 @@ import {
   rejectionNotice, type AttachmentLimits, type PickAttachmentResult,
 } from '@/lib/attachments';
 import type { SpaceUpload } from '@/lib/wire.generated';
-import type { ComposerAttachmentCommands } from '@/components/ComposerAttachmentPicker/ComposerAttachmentPicker';
+import type { ComposerAttachmentCommands } from '@/components/ComposerAttachmentPicker';
 
 const MAX_BYTES = 4 * 1024 * 1024;
 const MAX_FILES = 4;

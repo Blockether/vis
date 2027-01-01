@@ -1,10 +1,10 @@
-import { Separator } from '@/components/Separator/Separator';
+import { Separator } from '@/components/Separator';
 import { BAND_NAME } from '@/lib/ui/classes';
 import { useRef, useState, type ReactNode } from 'react';
 import type { TranscriptionSegment, TranscriptionStatus } from '@/lib/wire.generated';
-import { CollapsibleTrigger, CollapsibleContent } from '@/components/Collapsible/Collapsible';
-import { Button } from '@/components/Button/Button';
-import { PROSE } from '@/components/Text/Text';
+import { CollapsibleTrigger, CollapsibleContent } from '@/components/Collapsible';
+import { Button } from '@/components/Button';
+import { PROSE } from '@/components/Text';
 import { cn } from '@/lib/utils';
 import { RecordingTimelineContext } from '@/components/RecordingPlayer/recording-timeline';
 

@@ -2,8 +2,8 @@
 import { fireEvent, render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it, vi } from 'vitest';
-import { MediaRecording } from '@/components/MediaRecording/MediaRecording';
-import { RecordingPlayer } from '@/components/RecordingPlayer/RecordingPlayer';
+import { MediaRecording } from '@/components/MediaRecording';
+import { RecordingPlayer } from '@/components/RecordingPlayer';
 
 // The platform's own `<audio controls>` is another program's widget on this
 // app's paper: a grey rounded pill, its own typeface, its own AirPlay and

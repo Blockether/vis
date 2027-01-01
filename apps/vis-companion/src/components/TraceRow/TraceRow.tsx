@@ -1,9 +1,9 @@
-import { Separator } from '@/components/Separator/Separator';
+import { Separator } from '@/components/Separator';
 import { useId, type ReactNode } from 'react';
 import { ArrowUpRight } from 'lucide-react';
-import { ChevronIcon } from '@/components/Icons/Icons';
-import { Button } from '@/components/Button/Button';
-import { CollapsibleContent } from '@/components/Collapsible/Collapsible';
+import { ChevronIcon } from '@/components/Icons';
+import { Button } from '@/components/Button';
+import { CollapsibleContent } from '@/components/Collapsible';
 
 export const traceGrid = 'relative grid grid-cols-[minmax(0,1fr)_auto_1.5rem] gap-x-(--layout-sm) px-(--layout-md)';
 

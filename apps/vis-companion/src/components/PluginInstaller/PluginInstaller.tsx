@@ -1,10 +1,10 @@
-import { FileInput } from '@/components/Input/Input';
-import { PluginPermissions } from '@/components/PluginPermissions/PluginPermissions';
-import { PluginIcon } from '@/components/Icons/Icons';
-import { Alert } from '@/components/Alert/Alert';
-import { Button } from '@/components/Button/Button';
+import { FileInput } from '@/components/Input';
+import { PluginPermissions } from '@/components/PluginPermissions';
+import { PluginIcon } from '@/components/Icons';
+import { Alert } from '@/components/Alert';
+import { Button } from '@/components/Button';
 import { iconSize } from '@/lib/ui/classes';
-import { Dialog, DialogContent } from '@/components/Dialog/Dialog';
+import { Dialog, DialogContent } from '@/components/Dialog';
 import { key, type usePluginCatalog } from '@/plugins/use-plugin-catalog';
 
 type Installer = Pick<ReturnType<typeof usePluginCatalog>,

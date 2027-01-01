@@ -1,7 +1,7 @@
 import { keyed } from '@/lib/keyed';
 import type { RouterProvider } from '@/lib/wire.generated';
 import { humanMs } from '@/lib/provider-limits';
-import { Text } from '@/components/Text/Text';
+import { Text } from '@/components/Text';
 
 /** Less than a fifth left is the err ink, less than half the warn ink. */
 function meterFill(left: number): string {

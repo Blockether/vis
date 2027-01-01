@@ -1,6 +1,6 @@
 import { useContext, useEffect, useEffectEvent, useRef, useState, type ReactNode } from 'react';
 import { useBrowserPreferences } from '@/lib/browser-preferences';
-import { ResizablePanel } from '@/components/ResizablePanel/ResizablePanel';
+import { ResizablePanel } from '@/components/ResizablePanel';
 import { useSessionActive } from '@/lib/session-active';
 import { parseCall, BrowserContext, type BrowserClient, browserTabs } from '@/lib/browser-control';
 import type { ClientCallResult, ClientCalls } from '@/lib/wire.generated';

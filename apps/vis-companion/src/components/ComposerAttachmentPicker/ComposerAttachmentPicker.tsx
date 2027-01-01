@@ -1,12 +1,12 @@
-import { FileInput } from '@/components/Input/Input';
+import { FileInput } from '@/components/Input';
 import { Capacitor } from '@capacitor/core';
 import { useRef, useState } from 'react';
 
 import { useCommands } from '@/lib/command-registry';
 import { keepKeyboard } from '@/lib/keyboard';
-import { CameraIcon, ClipIcon, ImageIcon, MicIcon, PlusIcon, RecordScreenIcon, RecordVideoIcon } from '@/components/Icons/Icons';
-import { DropdownMenuItem } from '@/components/DropdownMenu/DropdownMenu';
-import { Button } from '@/components/Button/Button';
+import { CameraIcon, ClipIcon, ImageIcon, MicIcon, PlusIcon, RecordScreenIcon, RecordVideoIcon } from '@/components/Icons';
+import { DropdownMenuItem } from '@/components/DropdownMenu';
+import { Button } from '@/components/Button';
 
 export type ComposerAttachmentSource = 'camera' | 'media' | 'files';
 

@@ -3,13 +3,13 @@
  * to an extension and stays while the session is open.
  */
 
-import { TabList } from '@/components/Tabs/Tabs';
+import { TabList } from '@/components/Tabs';
 import { useState } from 'react';
-import { Button } from '@/components/Button/Button';
-import { CollapsibleTrigger, CollapsibleContent } from '@/components/Collapsible/Collapsible';
-import { Toggle } from '@/components/Toggle/Toggle';
+import { Button } from '@/components/Button';
+import { CollapsibleTrigger, CollapsibleContent } from '@/components/Collapsible';
+import { Toggle } from '@/components/Toggle';
 import { LiveView } from '@/scenes/LiveView/LiveView';
-import { ToneMark } from '@/components/ToneMark/ToneMark';
+import { ToneMark } from '@/components/ToneMark';
 import { runSummary, runTone } from './run-summary';
 import type { GatewayClient } from '@/lib/gateway';
 import type { LiveView as LiveViewModel } from '@/lib/live-view';

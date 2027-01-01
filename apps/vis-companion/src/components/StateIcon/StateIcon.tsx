@@ -1,6 +1,6 @@
 import type { ComponentType } from 'react';
 import { CirclePause, Clock, Hourglass, LoaderCircle, Lock, TimerOff } from 'lucide-react';
-import { CircleCheckIcon, CircleSlashIcon, CircleXIcon } from '@/components/Icons/Icons';
+import { CircleCheckIcon, CircleSlashIcon, CircleXIcon } from '@/components/Icons';
 import { iconSize } from '@/lib/ui/classes';
 
 const stateIcons: Record<string, ComponentType<{ className?: string }>> = {

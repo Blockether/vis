@@ -1,4 +1,4 @@
-import { RangeSlider } from '@/components/RangeSlider/RangeSlider';
+import { RangeSlider } from '@/components/RangeSlider';
 /**
  * The `image` node of an app. One picture fits the width and keeps its place
  * while it loads. With `before`, the node compares the old picture with the new
@@ -19,9 +19,9 @@ import {
 } from '@/lib/app-image';
 import type { LiveNodeOf } from '@/lib/live-view';
 import type { ViewPicture } from '@/lib/wire.generated';
-import { ExpandableImage } from '@/components/ImageViewer/ImageViewer';
-import { ImageIcon, SideBySideIcon, SwipeHandleIcon, SwipeIcon } from '@/components/Icons/Icons';
-import { ToggleGroup, ToggleGroupItem } from '@/components/ToggleGroup/ToggleGroup';
+import { ExpandableImage } from '@/components/ImageViewer';
+import { ImageIcon, SideBySideIcon, SwipeHandleIcon, SwipeIcon } from '@/components/Icons';
+import { ToggleGroup, ToggleGroupItem } from '@/components/ToggleGroup';
 
 /** No picture grows past this part of the screen height. */
 const MAX_HEIGHT = '70vh';

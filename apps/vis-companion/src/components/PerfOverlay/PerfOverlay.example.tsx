@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { createPortal } from 'react-dom';
-import { Button } from '@/components/Button/Button';
+import { Button } from '@/components/Button';
 import { Example } from '@/design/Example';
 import type { PerfReport } from '@/lib/perf';
 import { PerfOverlay } from './PerfOverlay';

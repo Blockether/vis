@@ -13,8 +13,8 @@ import {
   type ReactNode,
 } from 'react';
 import { cn } from '@/lib/utils';
-import { ButtonBase } from '@/components/Button/Button';
-import { ChevronIcon } from '@/components/Icons/Icons';
+import { ButtonBase } from '@/components/Button';
+import { ChevronIcon } from '@/components/Icons';
 
 const triggerSizes = {
   sm: 'relative min-h-(--layout-small-action) type-compact-control after:absolute after:inset-x-0 after:-inset-y-2.5 after:-z-10 after:content-[""] mouse:after:-inset-y-0.5',

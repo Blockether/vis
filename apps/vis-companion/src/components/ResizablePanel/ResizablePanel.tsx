@@ -1,6 +1,6 @@
 import { useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { clampWidth, useChosenWidth } from '@/lib/chosen-width';
-import { ResizeEdge } from '@/components/ResizeEdge/ResizeEdge';
+import { ResizeEdge } from '@/components/ResizeEdge';
 import { LIVE_PANEL_WIDTH, initialPanelWidth } from '@/lib/ui/panel-width';
 
 /** Only a width that the person chose is kept. */

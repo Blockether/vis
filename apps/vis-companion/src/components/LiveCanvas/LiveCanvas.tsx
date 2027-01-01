@@ -24,12 +24,12 @@ import {
 import { distance, midpoint, wheelFactor, type Point, type Size } from '@/lib/zoom-pan';
 import type { LiveNodeOf } from '@/lib/live-view';
 import type { ViewCanvasPattern, ViewThread } from '@/lib/wire.generated';
-import { CanvasArrowLabels, CanvasArrows } from '@/components/CanvasArrows/CanvasArrows';
+import { CanvasArrowLabels, CanvasArrows } from '@/components/CanvasArrows';
 import type { AppNodeActions } from '@/lib/ui/app-node-actions';
-import { CanvasItem, type CanvasTalkState, type CanvasToneMark } from '@/components/CanvasItem/CanvasItem';
-import { CanvasThreads } from '@/components/CanvasThreads/CanvasThreads';
-import { AppIcon, MinusIcon, PlusIcon } from '@/components/Icons/Icons';
-import { Button } from '@/components/Button/Button';
+import { CanvasItem, type CanvasTalkState, type CanvasToneMark } from '@/components/CanvasItem';
+import { CanvasThreads } from '@/components/CanvasThreads';
+import { AppIcon, MinusIcon, PlusIcon } from '@/components/Icons';
+import { Button } from '@/components/Button';
 
 /** The tallest frame. The style sheet also holds the frame under 70% of the screen. */
 const MAX_HEIGHT = 640;

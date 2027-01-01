@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { ItemChoiceCell } from '@/components/Item/Item';
+import { ItemChoiceCell } from '@/components/Item';
 import { Example, Row } from '@/design/Example';
 import { SettingsChoiceGroup } from './SettingsChoiceGroup';
 

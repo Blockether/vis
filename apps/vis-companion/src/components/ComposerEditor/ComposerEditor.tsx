@@ -13,13 +13,13 @@ import { createPortal } from 'react-dom';
 import { pastedPageTitle } from '@/lib/page-titles';
 import { returnFocus } from '@/lib/keyboard';
 import { useOpenPath } from '@/lib/open-path';
-import { LinkedText } from '@/components/LinkedText/LinkedText';
-import { ImageViewer } from '@/components/ImageViewer/ImageViewer';
+import { LinkedText } from '@/components/LinkedText';
+import { ImageViewer } from '@/components/ImageViewer';
 import { commandFor, SlashCatalog } from '@/lib/slash-catalog';
-import { CommandChip } from '@/components/CommandChip/CommandChip';
+import { CommandChip } from '@/components/CommandChip';
 import { ComposerBox, type ChipHost, type ComposerEdit, type ComposerEditorElement } from './composer-box';
-import { MarkChip, type ComposerMark, type ComposerMarkCommands } from '@/components/MarkChip/MarkChip';
-import { PROSE } from '@/components/Text/Text';
+import { MarkChip, type ComposerMark, type ComposerMarkCommands } from '@/components/MarkChip';
+import { PROSE } from '@/components/Text';
 
 /**
  * The message box: Markdown that shows its look while somebody writes it, justified like the

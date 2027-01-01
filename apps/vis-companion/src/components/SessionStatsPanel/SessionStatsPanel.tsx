@@ -1,5 +1,5 @@
-import { LIST_EDGE } from '@/components/Text/Text';
-import { SessionHealth } from '@/components/SessionHealth/SessionHealth';
+import { LIST_EDGE } from '@/components/Text';
+import { SessionHealth } from '@/components/SessionHealth';
 import { LIST_EDGE_END } from '@/lib/ui/navigator-style';
 import type { Session, SessionUsageTotals } from '@/lib/wire.generated';
 

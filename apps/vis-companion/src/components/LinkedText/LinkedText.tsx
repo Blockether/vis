@@ -1,15 +1,15 @@
 import type { ReactNode } from "react";
 
 import { usePageTitle } from "@/lib/page-titles";
-import { BrandLogo } from "@/components/BrandLogo/BrandLogo";
+import { BrandLogo } from "@/components/BrandLogo";
 import { useOpenSession, useSessionLinkTitle } from "@/lib/open-session";
 import { sessionDeepLink } from "@/lib/router";
 import { linkedSessionId, messageLinkParts } from "@/lib/message-links";
 import { fileLocation } from "@/lib/file-links";
 import { homeifyPath } from "@/lib/path";
 import { forgeLabel, isGitHubUrl, longUrlLabel, repeatsUrl } from "@/lib/web-links";
-import { InlineButton } from "@/components/Button/Button";
-import { FileTypeIcon, GitHubMark, WebLinkIcon } from "@/components/Icons/Icons";
+import { InlineButton } from "@/components/Button";
+import { FileTypeIcon, GitHubMark, WebLinkIcon } from "@/components/Icons";
 
 /** The colour of every link in running text. */
 const LINK_LOOK = "emphasis-label text-link hover:text-link-hover";

@@ -22,12 +22,12 @@ import { SessionSubscriptionHub } from './lib/subscriptions';
 import { type WebLaunch } from './lib/web-launch';
 import { paintThemePref } from './lib/theme';
 import { getThemePref } from './lib/storage';
-import { Button } from '@/components/Button/Button';
+import { Button } from '@/components/Button';
 import { iconSize } from '@/lib/ui/classes';
-import { BrandLogo } from '@/components/BrandLogo/BrandLogo';
+import { BrandLogo } from '@/components/BrandLogo';
 import { useBrand, VIS_NAME } from './lib/brand';
 import { appIconName } from './lib/view';
-import { CommandSurface } from '@/components/CommandSurface/CommandSurface';
+import { CommandSurface } from '@/components/CommandSurface';
 import { CommandProvider, CommandScope } from '@/components/CommandSurface/commands';
 import { CommandRegistry, useCommands, type CommandHandlers } from './lib/command-registry';
 import { SessionActive } from './lib/session-active';
@@ -42,13 +42,13 @@ import {
   SearchIcon,
   SettingsIcon,
   SidebarIcon,
-} from '@/components/Icons/Icons';
-import { DropdownMenu, DropdownMenuContent, DropdownMenuItem } from '@/components/DropdownMenu/DropdownMenu';
+} from '@/components/Icons';
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem } from '@/components/DropdownMenu';
 import { MENU_WIDTH } from '@/lib/ui/menu-sizes';
 import { menuPosition, type MenuPosition } from './lib/anchored-menu';
 import { GlobalApps } from '@/scenes/GlobalApps/GlobalApps';
 import { warmGlobalAppSurface } from '@/scenes/GlobalApps/GlobalAppSurface';
-import { LiveVoiceDock } from '@/components/LiveVoiceDock/LiveVoiceDock';
+import { LiveVoiceDock } from '@/components/LiveVoiceDock';
 import { isLiveVoiceActive, isLiveVoiceOf, useLiveVoice } from './lib/live-voice-owner';
 import { canOpenApp } from './lib/app-view';
 import type { LiveView } from './lib/live-view';
@@ -59,8 +59,8 @@ import { useVisualViewportShell } from './lib/viewport';
 import { isShellChromeVisible, isShellSplit, shellScreen, type ShellScreen } from './lib/shell';
 import { useDeskRail } from './lib/fit-rows';
 import { sidebarRailClass } from './lib/sidebar';
-import { EmptyPane } from '@/components/EmptyPane/EmptyPane';
-import { SessionArriving } from '@/components/LoadingSession/LoadingSession';
+import { EmptyPane } from '@/components/EmptyPane';
+import { SessionArriving } from '@/components/LoadingSession';
 import { ScopedSettingsScreen, warmScopedSettings } from '@/scenes/Settings/ScopedSettingsScreen';
 import { useAddressRecovery, useFleetSync } from './hooks/useAppGateways';
 import { useAppNavigation, paneKey, type AppNavigation } from './hooks/useAppNavigation';

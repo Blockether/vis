@@ -3,7 +3,7 @@ import { createElement, useLayoutEffect, useRef, useState } from 'react';
 import type { GatewayClient } from '@/lib/gateway';
 import { keepKeyboard } from '@/lib/keyboard';
 import { startWavRecording, type WavRecording } from '@/lib/voice';
-import { MicIcon } from '@/components/Icons/Icons';
+import { MicIcon } from '@/components/Icons';
 
 /** Where the microphone is during dictation. */
 type Phase = 'idle' | 'starting' | 'recording' | 'transcribing' | 'cancelling';

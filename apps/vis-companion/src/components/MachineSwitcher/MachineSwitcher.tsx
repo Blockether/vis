@@ -1,7 +1,7 @@
 import { type ReactNode } from 'react';
 import { useClock } from '@/lib/clock';
 import { shortAge } from '@/lib/fleet';
-import { Button } from '@/components/Button/Button';
+import { Button } from '@/components/Button';
 import { cn } from '@/lib/utils';
 
 // The strip clips the tab, so put the focus outline inside its frame.

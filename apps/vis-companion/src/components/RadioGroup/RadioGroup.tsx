@@ -1,4 +1,4 @@
-import { Item } from '@/components/Item/Item';
+import { Item } from '@/components/Item';
 import { updateSelection } from '@/lib/ui/choice';
 import { cn } from '@/lib/utils';
 

@@ -23,9 +23,10 @@ beforeEach(() => {
   write('src/design/groups.ts', "export const groups = ['Controls'] as const;");
   write('src/components.css', "@import './components/Chip/Chip.css';\n");
   write('src/components/Chip/Chip.tsx', "import type { Client } from '@/lib/gateway';\nexport function Chip() { return <i />; }");
+  write('src/components/Chip/index.ts', "export * from './Chip';");
   write('src/components/Chip/Chip.css', '.chip { color: red; }');
   write('src/components/Chip/Chip.example.tsx', EXAMPLE);
-  write('src/scenes/Home/Home.tsx', "import { Chip } from '@/components/Chip/Chip';\nexport function Home() { return <Chip />; }");
+  write('src/scenes/Home/Home.tsx', "import { Chip } from '@/components/Chip';\nexport function Home() { return <Chip />; }");
 });
 afterEach(() => rmSync(root, { recursive: true }));
 
@@ -34,6 +35,7 @@ it('accepts a component with its example and its style sheet', () => {
 });
 
 it('finds a component that the design system does not show', () => {
+  write('src/components/Badge/index.ts', "export * from './Badge';");
   write('src/components/Badge/Badge.tsx', 'export function Badge() { return <b />; }');
   expect(componentFaults(root)).toEqual(['src/components/Badge: Badge.example.tsx is missing. The design system must show each component.']);
 });
@@ -50,6 +52,7 @@ it.each([
 
 it('keeps another component out of a folder and allows the parts of its own', () => {
   const badge = text => {
+    write('src/components/Badge/index.ts', "export * from './Badge';");
     write('src/components/Badge/Badge.tsx', text);
     write('src/components/Badge/Badge.example.tsx', EXAMPLE.replaceAll('Chip', 'Badge'));
     return componentFaults(root);
@@ -102,4 +105,13 @@ it('names each style sheet once, in order', () => {
 
 it('runs in a build, not in the dev server', () => {
   expect(componentCheck().apply).toBe('build');
+});
+
+it('requires a public entry and rejects repeated component names in imports', () => {
+  rmSync(path.join(root, 'src/components/Chip/index.ts'), { force: true });
+  write('src/scenes/Home/Home.tsx', "import { Chip } from '@/components/Chip/" + "Chip';");
+  expect(componentFaults(root).sort()).toEqual([
+    'src/components/Chip: index.ts is missing.',
+    'src/scenes/Home/Home.tsx: Import @/components/Chip from its folder.',
+  ]);
 });

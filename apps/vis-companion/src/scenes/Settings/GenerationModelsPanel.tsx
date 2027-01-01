@@ -1,13 +1,13 @@
-import { SettingInfo } from '@/components/SettingInfo/SettingInfo';
+import { SettingInfo } from '@/components/SettingInfo';
 import { useEffect, useState } from 'react';
-import { Button } from '@/components/Button/Button';
-import { Text } from '@/components/Text/Text';
+import { Button } from '@/components/Button';
+import { Text } from '@/components/Text';
 import type { GatewayClient } from '@/lib/gateway';
 import type { GenerationModels } from '@/lib/wire.generated';
-import { GenerationIcon, RefreshIcon } from '@/components/Icons/Icons';
-import { SettingsDisclosure } from '@/components/SettingsDisclosure/SettingsDisclosure';
+import { GenerationIcon, RefreshIcon } from '@/components/Icons';
+import { SettingsDisclosure } from '@/components/SettingsDisclosure';
 import { modelCount } from './model-count';
-import { SettingsItemList } from '@/components/SettingsItemList/SettingsItemList';
+import { SettingsItemList } from '@/components/SettingsItemList';
 
 type Client = Pick<GatewayClient, 'generationModels'>;
 

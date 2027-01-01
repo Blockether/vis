@@ -1,8 +1,8 @@
-import { InlineMarkdown } from '@/components/Markdown/Markdown';
+import { InlineMarkdown } from '@/components/Markdown';
 import { TONE_WORD } from '@/lib/view-ink';
 import type { ViewStep } from '@/lib/wire.generated';
-import { LineMark } from '@/components/ToneMark/ToneMark';
-import { EmptyDetail } from '@/components/EmptyDetail/EmptyDetail';
+import { LineMark } from '@/components/ToneMark';
+import { EmptyDetail } from '@/components/EmptyDetail';
 
 /**
  * Steps on a RAIL. Each mark stands on the first line of its label (`LineMark`).

@@ -1,5 +1,5 @@
 import { createElement } from 'react';
-import { PerfOverlay } from '@/components/PerfOverlay/PerfOverlay';
+import { PerfOverlay } from '@/components/PerfOverlay';
 import { createRoot } from 'react-dom/client';
 
 /**

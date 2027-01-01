@@ -4,10 +4,10 @@ import { useEffect, useState } from "react";
 import type { GatewayClient } from "@/lib/gateway";
 import { canOpenOnHost } from "@/lib/host";
 import type { FileOpeners } from '@/lib/wire.generated';
-import { AppMark } from "@/components/AppMark/AppMark";
-import { ChevronIcon } from "@/components/Icons/Icons";
-import { Button } from "@/components/Button/Button";
-import { DropdownMenu } from "@/components/DropdownMenu/DropdownMenu";
+import { AppMark } from "@/components/AppMark";
+import { ChevronIcon } from "@/components/Icons";
+import { Button } from "@/components/Button";
+import { DropdownMenu } from "@/components/DropdownMenu";
 
 /**
  * OPEN THE FILE ON THE GATEWAY HOST, IN THE APP THE READER CHOOSES.

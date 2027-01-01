@@ -1,5 +1,5 @@
 import { useLayoutEffect, useRef, useState } from 'react';
-import type { ComposerMark } from '@/components/MarkChip/MarkChip';
+import type { ComposerMark } from '@/components/MarkChip';
 import { Example, Row } from '@/design/Example';
 import { SlashCatalog } from '@/lib/slash-catalog';
 import { ComposerEditor } from './ComposerEditor';

@@ -1,8 +1,8 @@
-import { SaveIndicator } from '@/components/SaveIndicator/SaveIndicator';
+import { SaveIndicator } from '@/components/SaveIndicator';
 import { type SaveStatus } from '@/lib/ui/use-save-status';
 import { useId, type ReactNode } from 'react';
-import { SettingInfo } from '@/components/SettingInfo/SettingInfo';
-import { Text } from '@/components/Text/Text';
+import { SettingInfo } from '@/components/SettingInfo';
+import { Text } from '@/components/Text';
 
 export function FormLabel({ label, name = label, group, className, hint, leading, tag, optional, status, children }: {
   label: string;

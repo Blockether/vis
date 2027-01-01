@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { Button } from '@/components/Button/Button';
+import { Button } from '@/components/Button';
 import { Example } from '@/design/Example';
 import type { VisualPick } from '@/lib/visualization-selection';
 import { VisualizationComment } from './VisualizationComment';

@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from 'react';
 import { useBackLayer } from '@/lib/edge-back';
-import { SearchInput } from '@/components/SearchInput/SearchInput';
+import { SearchInput } from '@/components/SearchInput';
 
 /**
  * THE SESSION SEARCH IS A DIALOG OF ITS OWN.

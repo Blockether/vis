@@ -1,6 +1,6 @@
 import { type ReactNode } from 'react';
 import { LIST_MARK } from '@/lib/ui/navigator-style';
-import { EditableName } from '@/components/EditableName/EditableName';
+import { EditableName } from '@/components/EditableName';
 
 const HEADER_TYPE = 'type-navigation-title';
 

@@ -18,15 +18,15 @@ import {
 import { fileName, type SessionFileRead } from "@/lib/session-file";
 import type { FilePreview, IterationAttachment, TranscriptionSegment } from '@/lib/wire.generated';
 import { commentLines, type FileComment } from "@/lib/file-comments";
-import { MarkdownDocument } from "@/components/MarkdownDocument/MarkdownDocument";
-import { MediaRecording } from "@/components/MediaRecording/MediaRecording";
-import { RecordingPlayer } from "@/components/RecordingPlayer/RecordingPlayer";
+import { MarkdownDocument } from "@/components/MarkdownDocument";
+import { MediaRecording } from "@/components/MediaRecording";
+import { RecordingPlayer } from "@/components/RecordingPlayer";
 import { mediaMeta } from "@/lib/media-info";
-import { Button, ButtonBase } from "@/components/Button/Button";
-import { DraftEditor } from "@/components/DraftEditor/DraftEditor";
-import { Alert } from "@/components/Alert/Alert";
-import { PanelLoading } from "@/components/PanelLoading/PanelLoading";
-import { Text } from "@/components/Text/Text";
+import { Button, ButtonBase } from "@/components/Button";
+import { DraftEditor } from "@/components/DraftEditor";
+import { Alert } from "@/components/Alert";
+import { PanelLoading } from "@/components/PanelLoading";
+import { Text } from "@/components/Text";
 
 /** Split highlighted segments into one list for each line. */
 function segmentLines(segments: SyntaxSegment[]): SyntaxSegment[][] {

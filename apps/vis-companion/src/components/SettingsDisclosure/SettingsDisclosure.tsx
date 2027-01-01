@@ -1,9 +1,9 @@
-import { SaveIndicator } from '@/components/SaveIndicator/SaveIndicator';
+import { SaveIndicator } from '@/components/SaveIndicator';
 import { type SaveStatus } from '@/lib/ui/use-save-status';
 import { type ButtonHTMLAttributes, type ReactNode } from 'react';
-import { ChevronIcon } from '@/components/Icons/Icons';
-import { Button } from '@/components/Button/Button';
-import { Text } from '@/components/Text/Text';
+import { ChevronIcon } from '@/components/Icons';
+import { Button } from '@/components/Button';
+import { Text } from '@/components/Text';
 import { cn } from '@/lib/utils';
 
 // The settings choice list opens from the row that shows the current value.

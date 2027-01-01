@@ -1,6 +1,6 @@
 import { useRef, useState } from 'react';
-import { Button } from '@/components/Button/Button';
-import type { PageHandle } from '@/components/DesktopPage/DesktopPage';
+import { Button } from '@/components/Button';
+import type { PageHandle } from '@/components/DesktopPage';
 import { Example, Row } from '@/design/Example';
 import { BrowserFind } from './BrowserFind';
 

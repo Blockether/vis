@@ -1,6 +1,6 @@
 import { useId, type ButtonHTMLAttributes, type ComponentPropsWithRef, type ReactNode, type Ref } from 'react';
 import { cn } from '@/lib/utils';
-import { Button, type ButtonAction } from '@/components/Button/Button';
+import { Button, type ButtonAction } from '@/components/Button';
 
 type Choice = { id: string; label: string; icon?: ReactNode; hint?: string; trailingAction?: ButtonAction; events?: ButtonHTMLAttributes<HTMLButtonElement> };
 

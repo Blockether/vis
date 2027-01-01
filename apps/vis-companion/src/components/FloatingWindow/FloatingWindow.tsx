@@ -13,10 +13,10 @@ import { createPortal } from 'react-dom';
 import { useMediaMatch } from '@/lib/fit-rows';
 import { canFloat, inside, openingBox, type Box, type Room } from '@/lib/floating-box';
 import { cn } from '@/lib/utils';
-import { Button } from '@/components/Button/Button';
+import { Button } from '@/components/Button';
 import { floatingWindowBarVariants, floatingWindowVariants } from './floating-window-variants';
 import { sessionLayer } from '@/lib/ui/layers';
-import { Text } from '@/components/Text/Text';
+import { Text } from '@/components/Text';
 
 /** There is room for a window over the page, not only for the page itself: `sm:` in `index.css`. */
 const ROOM = '(width >= 40rem)';

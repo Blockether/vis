@@ -5,7 +5,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { AuthFlow } from '@/lib/types';
 import type { RouterProvider } from '@/lib/wire.generated';
 import { routerProvider } from '@/test-wire';
-import { ProviderNotice } from '@/components/ProviderNotice/ProviderNotice';
+import { ProviderNotice } from '@/components/ProviderNotice';
 import { type ProviderAuth } from '@/lib/provider-auth';
 
 afterEach(cleanup);

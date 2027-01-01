@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { act, render, screen } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
-import { MachineTab } from '@/components/MachineSwitcher/MachineSwitcher';
+import { MachineTab } from '@/components/MachineSwitcher';
 
 describe('machine selection', () => {
   // The tab counts the news; how long ago the machine last moved is in its tooltip only.

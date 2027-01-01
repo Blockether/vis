@@ -6,13 +6,13 @@ import { useSessionActive } from '@/lib/session-active';
 import { randomUuid } from '@/lib/uuid';
 import { applyScrollAnchor, scrollAnchorFor, type ScrollAnchor } from '@/lib/viewport';
 import type { ReviewRequest, ReviewSnapshot, ViewAnchor } from '@/lib/wire.generated';
-import { DiffNodeView } from '@/components/DiffNodeView/DiffNodeView';
+import { DiffNodeView } from '@/components/DiffNodeView';
 import { type AppNodeActions } from '@/lib/ui/app-node-actions';
-import { AppIcon, KeyArrowIcon, MessageIcon, PencilIcon, RefreshIcon } from '@/components/Icons/Icons';
+import { AppIcon, KeyArrowIcon, MessageIcon, PencilIcon, RefreshIcon } from '@/components/Icons';
 import { BandSlotContext } from '@/lib/ui/band-slot';
-import { Button } from '@/components/Button/Button';
+import { Button } from '@/components/Button';
 import { iconSize } from '@/lib/ui/classes';
-import { DropdownMenu } from '@/components/DropdownMenu/DropdownMenu';
+import { DropdownMenu } from '@/components/DropdownMenu';
 
 type ReviewProps = {
   client: Pick<GatewayClient, 'base' | 'sessionReview'>;

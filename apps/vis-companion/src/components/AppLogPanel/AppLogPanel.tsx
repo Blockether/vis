@@ -1,10 +1,10 @@
 import { useId, useState } from 'react';
 import { APP_LOG_FILTERS, logClock, logFilterCounts, logText, shownLog, type AppLogFilter } from '@/lib/app-log';
 import type { ViewLogEntry, ViewLogLevel } from '@/lib/wire.generated';
-import { ChevronIcon } from '@/components/Icons/Icons';
-import { CollapsibleContent } from '@/components/Collapsible/Collapsible';
-import { ToggleGroup, ToggleGroupItem } from '@/components/ToggleGroup/ToggleGroup';
-import { Button } from '@/components/Button/Button';
+import { ChevronIcon } from '@/components/Icons';
+import { CollapsibleContent } from '@/components/Collapsible';
+import { ToggleGroup, ToggleGroupItem } from '@/components/ToggleGroup';
+import { Button } from '@/components/Button';
 import { cn } from '@/lib/utils';
 
 /** The ink of each level: errors and warnings stand out, debug steps back. */

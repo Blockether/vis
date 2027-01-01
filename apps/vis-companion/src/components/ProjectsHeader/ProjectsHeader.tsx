@@ -1,6 +1,6 @@
-import { Button } from '@/components/Button/Button';
-import { FolderPlusIcon, CollapseAllIcon, ExpandAllIcon, DropdownChevronIcon } from '@/components/Icons/Icons';
-import { DropdownMenu } from '@/components/DropdownMenu/DropdownMenu';
+import { Button } from '@/components/Button';
+import { FolderPlusIcon, CollapseAllIcon, ExpandAllIcon, DropdownChevronIcon } from '@/components/Icons';
+import { DropdownMenu } from '@/components/DropdownMenu';
 
 /**
  * The caption over every project, with the list's own verbs beside it: its view options

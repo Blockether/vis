@@ -1,10 +1,10 @@
 import { useId, useState, type ReactNode } from 'react';
 import { menuPosition, type MenuPosition } from '@/lib/anchored-menu';
-import { InfoIcon } from '@/components/Icons/Icons';
-import { Button } from '@/components/Button/Button';
+import { InfoIcon } from '@/components/Icons';
+import { Button } from '@/components/Button';
 import { MENU_WIDTH } from '@/lib/ui/menu-sizes';
-import { Popover, PopoverContent } from '@/components/Popover/Popover';
-import { Text } from '@/components/Text/Text';
+import { Popover, PopoverContent } from '@/components/Popover';
+import { Text } from '@/components/Text';
 
 export function SettingInfo({ label, hint }: { label: string; hint?: ReactNode }) {
   const [at, setAt] = useState<MenuPosition | null>(null);

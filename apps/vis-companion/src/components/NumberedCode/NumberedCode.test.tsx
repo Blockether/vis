@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { cleanup, render } from '@testing-library/react';
 import { afterEach, expect, it } from 'vitest';
-import { NumberedCode } from '@/components/NumberedCode/NumberedCode';
+import { NumberedCode } from '@/components/NumberedCode';
 
 afterEach(cleanup);
 

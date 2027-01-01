@@ -1,18 +1,18 @@
-import { Separator } from '@/components/Separator/Separator';
+import { Separator } from '@/components/Separator';
 import { VoiceControls } from './VoiceControls';
-import { Button } from '@/components/Button/Button';
-import { ComposerAttachmentPicker } from '@/components/ComposerAttachmentPicker/ComposerAttachmentPicker';
+import { Button } from '@/components/Button';
+import { ComposerAttachmentPicker } from '@/components/ComposerAttachmentPicker';
 import { ComposerPayloadShelf } from '@/scenes/ComposerPayloadShelf/ComposerPayloadShelf';
-import { ComposerResponseControls } from '@/components/ComposerResponseControls/ComposerResponseControls';
-import { ComposerSuggestions } from '@/components/ComposerSuggestions/ComposerSuggestions';
-import { NativeRecorder } from '@/components/NativeRecorder/NativeRecorder';
+import { ComposerResponseControls } from '@/components/ComposerResponseControls';
+import { ComposerSuggestions } from '@/components/ComposerSuggestions';
+import { NativeRecorder } from '@/components/NativeRecorder';
 import {
   ConversationComposerSend,
   ConversationComposerActions,
   ConversationComposerBody,
   ConversationComposer,
-} from '@/components/ConversationComposer/ConversationComposer';
-import { StopIcon } from '@/components/Icons/Icons';
+} from '@/components/ConversationComposer';
+import { StopIcon } from '@/components/Icons';
 import { keepKeyboard } from '@/lib/keyboard';
 import { MemberModelPicker } from '@/scenes/Router/RouterScreen';
 import { DraftEditor } from './DraftEditor';

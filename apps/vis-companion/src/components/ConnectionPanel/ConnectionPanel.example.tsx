@@ -1,4 +1,4 @@
-import { Text } from '@/components/Text/Text';
+import { Text } from '@/components/Text';
 import { Example } from '@/design/Example';
 import { SettingsBandsOpen } from '@/lib/ui/settings-layout-context';
 import { ConnectionPanel } from './ConnectionPanel';

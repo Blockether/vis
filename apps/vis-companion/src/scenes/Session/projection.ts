@@ -1,5 +1,5 @@
 import { createElement, useCallback, useEffect, useMemo } from 'react';
-import { AgentTeam, type LeaderLane } from '@/components/AgentTeam/AgentTeam';
+import { AgentTeam, type LeaderLane } from '@/components/AgentTeam';
 import {
   agentsByTurn,
   currentTurn,

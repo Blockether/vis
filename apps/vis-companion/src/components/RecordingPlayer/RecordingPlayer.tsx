@@ -1,10 +1,10 @@
 import { useContext, useEffect, useImperativeHandle, useRef, useState, type RefObject } from 'react';
-import { PauseIcon, PlayIcon } from '@/components/Icons/Icons';
-import { Button } from '@/components/Button/Button';
-import { Spinner } from '@/components/Spinner/Spinner';
+import { PauseIcon, PlayIcon } from '@/components/Icons';
+import { Button } from '@/components/Button';
+import { Spinner } from '@/components/Spinner';
 import { clockTime } from '@/lib/media-info';
 import { RecordingTimelineContext } from '@/components/RecordingPlayer/recording-timeline';
-import { AudioWaveform } from '@/components/AudioWaveform/AudioWaveform';
+import { AudioWaveform } from '@/components/AudioWaveform';
 
 type ResolveRecordingSource = (signal: AbortSignal) => Promise<string>;
 

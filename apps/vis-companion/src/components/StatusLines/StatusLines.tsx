@@ -1,11 +1,11 @@
 import type { ReactNode } from 'react';
-import { Separator } from '@/components/Separator/Separator';
-import { Button } from '@/components/Button/Button';
+import { Separator } from '@/components/Separator';
+import { Button } from '@/components/Button';
 import { FOOTER_TITLE, iconSize } from '@/lib/ui/classes';
 import { keepKeyboard } from '@/lib/keyboard';
-import { ProgressMeter, ProgressRing } from '@/components/ProgressMeter/ProgressMeter';
-import { CircleXIcon, RefreshIcon } from '@/components/Icons/Icons';
-import { PhaseToggle } from '@/components/PhaseToggle/PhaseToggle';
+import { ProgressMeter, ProgressRing } from '@/components/ProgressMeter';
+import { CircleXIcon, RefreshIcon } from '@/components/Icons';
+import { PhaseToggle } from '@/components/PhaseToggle';
 
 /** One thing that runs or failed beside the session. */
 export type StatusLine = {

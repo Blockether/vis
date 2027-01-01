@@ -1,6 +1,6 @@
 import { useId } from 'react';
-import { Switch } from '@/components/Switch/Switch';
-import { Text } from '@/components/Text/Text';
+import { Switch } from '@/components/Switch';
+import { Text } from '@/components/Text';
 import type { PluginNetworkRule } from '@/lib/wire.generated';
 
 type Props = {

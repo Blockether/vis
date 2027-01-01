@@ -1,12 +1,12 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { UserMessage } from '@/scenes/ChatContent/ChatContent';
-import { ComposerEditor } from '@/components/ComposerEditor/ComposerEditor';
+import { ComposerEditor } from '@/components/ComposerEditor';
 import type { ComposerEditorElement } from '@/components/ComposerEditor/composer-box';
-import { Button } from '@/components/Button/Button';
-import { Switch } from '@/components/Switch/Switch';
-import { Input } from '@/components/Input/Input';
-import { Select } from '@/components/Select/Select';
-import { SearchInput, SearchTrigger } from '@/components/SearchInput/SearchInput';
+import { Button } from '@/components/Button';
+import { Switch } from '@/components/Switch';
+import { Input } from '@/components/Input';
+import { Select } from '@/components/Select';
+import { SearchInput, SearchTrigger } from '@/components/SearchInput';
 import { paintThemePref } from '@/lib/theme';
 import { AppearanceRows } from '@/scenes/Settings/AppearanceRows';
 

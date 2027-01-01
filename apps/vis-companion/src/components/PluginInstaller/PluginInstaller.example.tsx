@@ -1,6 +1,6 @@
 import { useRef, useState, type ComponentProps } from 'react';
-import { Button } from '@/components/Button/Button';
-import { Text } from '@/components/Text/Text';
+import { Button } from '@/components/Button';
+import { Text } from '@/components/Text';
 import { Example } from '@/design/Example';
 import type { PluginPackage } from '@/lib/wire.generated';
 import { PluginInstaller } from './PluginInstaller';

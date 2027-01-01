@@ -1,4 +1,4 @@
-import { ExpandableImage } from '@/components/ImageViewer/ImageViewer';
+import { ExpandableImage } from '@/components/ImageViewer';
 import { Example } from '@/design/Example';
 import { mediaTileContentClass } from '@/lib/media-frame';
 import { PICTURES, PICTURE_SIZE } from '@/test-data/media-sample';

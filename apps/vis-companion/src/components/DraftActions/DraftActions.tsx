@@ -1,9 +1,9 @@
-import { Input } from '@/components/Input/Input';
+import { Input } from '@/components/Input';
 import { useContext, useState, type ReactNode, type RefObject } from 'react';
 import { DraftVoiceContext } from '@/lib/draft-voice';
 import { keepKeyboard } from '@/lib/keyboard';
-import { CheckIcon, CloseIcon, SendIcon } from '@/components/Icons/Icons';
-import { Button } from '@/components/Button/Button';
+import { CheckIcon, CloseIcon, SendIcon } from '@/components/Icons';
+import { Button } from '@/components/Button';
 import { useDictation } from '@/hooks/use-dictation';
 
 interface DraftActionsProps {

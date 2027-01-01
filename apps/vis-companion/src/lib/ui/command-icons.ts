@@ -17,7 +17,7 @@ import {
   TrashIcon,
   UnifiedDiffIcon,
   WrapIcon,
-} from '@/components/Icons/Icons';
+} from '@/components/Icons';
 
 type CommandIconRenderer = (props: { className?: string; isBusy?: boolean }) => React.JSX.Element;
 const commandIconRenderers: Readonly<Partial<Record<string, CommandIconRenderer>>> = {

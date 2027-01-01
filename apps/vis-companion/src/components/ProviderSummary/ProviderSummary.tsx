@@ -1,6 +1,6 @@
 import type { RouterProvider } from '@/lib/wire.generated';
-import { Text } from '@/components/Text/Text';
-import { ChevronIcon } from '@/components/Icons/Icons';
+import { Text } from '@/components/Text';
+import { ChevronIcon } from '@/components/Icons';
 import { providerAuthState } from '@/lib/provider-auth';
 
 /** Settings and the model picker share the name, quota and fold mark. */

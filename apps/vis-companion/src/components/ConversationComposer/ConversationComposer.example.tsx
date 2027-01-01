@@ -1,6 +1,6 @@
 import { useRef, useState } from 'react';
-import { ComposerAttachmentPicker } from '@/components/ComposerAttachmentPicker/ComposerAttachmentPicker';
-import { ComposerEditor } from '@/components/ComposerEditor/ComposerEditor';
+import { ComposerAttachmentPicker } from '@/components/ComposerAttachmentPicker';
+import { ComposerEditor } from '@/components/ComposerEditor';
 import type { ComposerEditorElement } from '@/components/ComposerEditor/composer-box';
 import { Example, Row } from '@/design/Example';
 import {

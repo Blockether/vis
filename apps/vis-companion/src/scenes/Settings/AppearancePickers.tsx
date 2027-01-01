@@ -1,7 +1,7 @@
-import { DeviceIcon, MoonIcon, PaletteIcon, SunIcon } from '@/components/Icons/Icons';
-import { Button } from '@/components/Button/Button';
+import { DeviceIcon, MoonIcon, PaletteIcon, SunIcon } from '@/components/Icons';
+import { Button } from '@/components/Button';
 import { iconSize, pickerFrame } from '@/lib/ui/classes';
-import { Select } from '@/components/Select/Select';
+import { Select } from '@/components/Select';
 import { defaultFamily, families, themeModes, themeSelection } from '@/lib/appearance';
 
 type ThemeProps = { theme: string; onTheme: (theme: string) => void };

@@ -38,6 +38,11 @@ export function componentFaults(root = app): string[] {
       faults.push(`${file}: A React component lives in src/components/ or src/scenes/.`);
     }
   }
+  for (const file of files('{src,tests}/**/*.{ts,tsx}')) {
+    for (const [, name] of read(file).matchAll(/['"]@\/components\/(\w+)\/\1['"]/g)) {
+      faults.push(`${file}: Import @/components/${name} from its folder.`);
+    }
+  }
   faults.push(...sheets());
   for (const entry of readdirSync(path.join(root, 'src/components'), { withFileTypes: true })) {
     if (!entry.isDirectory()) continue;
@@ -48,6 +53,7 @@ export function componentFaults(root = app): string[] {
       faults.push(`${folder}: ${name}.tsx is missing.`);
       continue;
     }
+    if (!existsSync(path.join(root, folder, 'index.ts'))) faults.push(`${folder}: index.ts is missing.`);
     faults.push(...owner(folder, name), ...example(folder, name));
     for (const file of files(folder + '/**/*.{ts,tsx}')) if (!TEST.test(file)) faults.push(...border(file));
   }

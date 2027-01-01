@@ -1,9 +1,9 @@
 import { foundations } from './designIndex';
 import { useState } from 'react';
-import { ChevronIcon, CloseIcon, SearchIcon, SidebarIcon } from '@/components/Icons/Icons';
+import { ChevronIcon, CloseIcon, SearchIcon, SidebarIcon } from '@/components/Icons';
 import { iconSize } from '@/lib/ui/classes';
-import { Button, ButtonBase } from '@/components/Button/Button';
-import { SearchInput } from '@/components/SearchInput/SearchInput';
+import { Button, ButtonBase } from '@/components/Button';
+import { SearchInput } from '@/components/SearchInput';
 import { Section, Variables } from './Example';
 import { directoryNames } from './tokens';
 import { paletteNames, primary } from './properties';

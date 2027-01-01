@@ -1,6 +1,6 @@
 import { useLayoutEffect, useRef } from 'react';
-import { CommandChip } from '@/components/CommandChip/CommandChip';
-import { ItemOption } from '@/components/Item/Item';
+import { CommandChip } from '@/components/CommandChip';
+import { ItemOption } from '@/components/Item';
 import { type ComposerSuggestionsProps, composerSuggestionListId } from './composer-suggestions';
 
 // The list stands inside the composer card and joins its top edge: as wide as the card,

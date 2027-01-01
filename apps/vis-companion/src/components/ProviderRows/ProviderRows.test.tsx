@@ -8,12 +8,12 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { ProviderPreset, ProviderReport, RouterProvider } from '@/lib/wire.generated';
 import { GatewayClient } from '@/lib/gateway';
 import { limitRow, providerReport, routerModel, routerProvider } from '@/test-wire';
-import { AddProviderPicker } from '@/components/AddProviderPicker/AddProviderPicker';
-import { ProviderLimitMeters } from '@/components/ProviderLimitMeters/ProviderLimitMeters';
-import { ProviderRows } from '@/components/ProviderRows/ProviderRows';
+import { AddProviderPicker } from '@/components/AddProviderPicker';
+import { ProviderLimitMeters } from '@/components/ProviderLimitMeters';
+import { ProviderRows } from '@/components/ProviderRows';
 import { isProviderAuthed, providerLimitsLine, providerThinkingChoices, providerStatusMark, type ProviderAuth } from '@/lib/provider-auth';
 import { useProviderFleet } from '@/hooks/useProviderAuth';
-import { CircleAlertIcon, CircleCheckIcon, CircleDashedIcon, CircleXIcon } from '@/components/Icons/Icons';
+import { CircleAlertIcon, CircleCheckIcon, CircleDashedIcon, CircleXIcon } from '@/components/Icons';
 
 afterEach(cleanup);
 

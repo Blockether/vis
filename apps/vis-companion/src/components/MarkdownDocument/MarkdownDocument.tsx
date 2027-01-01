@@ -1,5 +1,5 @@
 import { useSyncExternalStore } from 'react';
-import { Markdown, type DocumentSource } from '@/components/Markdown/Markdown';
+import { Markdown, type DocumentSource } from '@/components/Markdown';
 
 function watchTheme(update: () => void) {
   const observer = new MutationObserver(update);

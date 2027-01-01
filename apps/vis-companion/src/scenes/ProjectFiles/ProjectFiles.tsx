@@ -3,8 +3,8 @@ import { useEffect, useRef, useState } from 'react';
 import { artifactShareVerb, shareArtifact } from '@/lib/artifact-share';
 import { Refused, type Call } from '@/lib/identity-client';
 import { projectFiles } from '@/lib/identity-people';
-import { Button } from '@/components/Button/Button';
-import { SearchInput } from '@/components/SearchInput/SearchInput';
+import { Button } from '@/components/Button';
+import { SearchInput } from '@/components/SearchInput';
 
 /** Find, read and save files of a project that is shared read-only. */
 export function ProjectFiles({ call, project }: { call: Call; project: string }) {

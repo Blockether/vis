@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 
-import { Text } from '@/components/Text/Text';
-import { DataTable } from '@/components/DataTable/DataTable';
+import { Text } from '@/components/Text';
+import { DataTable } from '@/components/DataTable';
 import { parseCsv } from '@/components/DataTable/table-data';
 
 /** Read raw CSV/TSV bytes into the same table block used in the transcript. */

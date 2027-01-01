@@ -3,7 +3,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 
-import type { SessionRowCommands } from '@/components/SessionRow/SessionRow';
+import type { SessionRowCommands } from '@/components/SessionRow';
 import { STORY_FLEET_CONNS, STORY_NEWER_PROJECT } from '@/test-data/gateway-data';
 import { ALL_SPACES, GatewayError, type GatewayClient } from '@/lib/gateway';
 import type { Session, Space } from '@/lib/wire.generated';

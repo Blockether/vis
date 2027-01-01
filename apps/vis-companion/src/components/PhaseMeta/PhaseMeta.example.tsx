@@ -1,6 +1,6 @@
-import { Button } from '@/components/Button/Button';
-import { RefreshIcon } from '@/components/Icons/Icons';
-import { Text } from '@/components/Text/Text';
+import { Button } from '@/components/Button';
+import { RefreshIcon } from '@/components/Icons';
+import { Text } from '@/components/Text';
 import { Example } from '@/design/Example';
 import { PhaseMeta } from './PhaseMeta';
 

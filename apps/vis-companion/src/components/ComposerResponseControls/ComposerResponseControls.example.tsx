@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { ProviderMark } from '@/components/ProviderMark/ProviderMark';
+import { ProviderMark } from '@/components/ProviderMark';
 import { Example, Row } from '@/design/Example';
 import { ComposerResponseControls } from './ComposerResponseControls';
 

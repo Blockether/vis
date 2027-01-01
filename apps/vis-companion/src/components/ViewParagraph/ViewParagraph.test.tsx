@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { render } from '@testing-library/react';
 import { expect, it } from 'vitest';
-import { ViewParagraph } from '@/components/ViewParagraph/ViewParagraph';
+import { ViewParagraph } from '@/components/ViewParagraph';
 
 it('renders paragraph text literally and rich text as given', () => {
   const { container } = render(

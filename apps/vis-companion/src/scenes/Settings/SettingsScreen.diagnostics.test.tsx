@@ -5,7 +5,7 @@ import { useState } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { installPerfProbes } from '@/lib/perf';
-import { DiagnosticsPanel } from '@/components/DiagnosticsPanel/DiagnosticsPanel';
+import { DiagnosticsPanel } from '@/components/DiagnosticsPanel';
 
 /** The dialog owns the fold's state, so the harness owns it the same way. */
 function Harness({

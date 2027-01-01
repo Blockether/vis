@@ -1,9 +1,9 @@
 import { useState } from 'react';
 import type { AppActionStatus } from '@/lib/app-actions';
 import { type LiveNodeOf } from '@/lib/live-view';
-import { Button } from '@/components/Button/Button';
-import { ActionStatus } from '@/components/ActionStatus/ActionStatus';
-import { DraftEditor } from '@/components/DraftEditor/DraftEditor';
+import { Button } from '@/components/Button';
+import { ActionStatus } from '@/components/ActionStatus';
+import { DraftEditor } from '@/components/DraftEditor';
 import { useReviewState } from '@/lib/review-memory';
 import type { ViewMessage, ViewThread } from '@/lib/wire.generated';
 import { type AppNodeActions } from '@/lib/ui/app-node-actions';

@@ -1,6 +1,6 @@
 import { forwardRef, useState, type ButtonHTMLAttributes } from 'react';
 import { cn } from '@/lib/utils';
-import { ButtonBase } from '@/components/Button/Button';
+import { ButtonBase } from '@/components/Button';
 import { toggleVariants } from './toggle-variants';
 
 /** The resting frame matches fields and switches. Amber marks the pressed state. */

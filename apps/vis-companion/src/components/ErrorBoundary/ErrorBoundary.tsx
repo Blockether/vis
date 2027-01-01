@@ -1,10 +1,10 @@
 import { Component, type ErrorInfo, type ReactNode } from 'react';
 
 import { RotateCw } from 'lucide-react';
-import { BrandLogo } from '@/components/BrandLogo/BrandLogo';
+import { BrandLogo } from '@/components/BrandLogo';
 import { useBrand, VIS_NAME } from '@/lib/brand';
 import { recordDiagnostic } from '@/lib/diagnostics';
-import { Button } from '@/components/Button/Button';
+import { Button } from '@/components/Button';
 
 /** The deterministic recovery surface; the boundary only supplies the caught message. */
 export function ErrorFallback({ message, onReload }: { message: string; onReload: () => void }) {

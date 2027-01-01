@@ -4,10 +4,10 @@ import { APP_BUILD_COMMIT, APP_BUILD_NUMBER } from '@/lib/build-info';
 import { APP_MIN_GATEWAY_PROTOCOL, APP_PROTOCOL, APP_VERSION } from '@/lib/compat';
 import { RETAINED_LOG_POLICY } from '@/lib/diagnostics';
 import { PERF_BUILD, perfActive, reloadWithStoredPerf, setPerfEnabled } from '@/lib/perf';
-import { Alert } from '@/components/Alert/Alert';
-import { Button } from '@/components/Button/Button';
-import { Text } from '@/components/Text/Text';
-import { SettingsPanel } from '@/components/SettingsPanel/SettingsPanel';
+import { Alert } from '@/components/Alert';
+import { Button } from '@/components/Button';
+import { Text } from '@/components/Text';
+import { SettingsPanel } from '@/components/SettingsPanel';
 
 function DiagnosticFact({ label, value }: { label: string; value: string }) {
   return (

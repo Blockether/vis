@@ -1,9 +1,9 @@
 import { useState } from 'react';
-import { Button } from '@/components/Button/Button';
-import { Checkbox } from '@/components/Checkbox/Checkbox';
-import * as icons from '@/components/Icons/Icons';
-import { Popover, PopoverContent } from '@/components/Popover/Popover';
-import { SearchInput } from '@/components/SearchInput/SearchInput';
+import { Button } from '@/components/Button';
+import { Checkbox } from '@/components/Checkbox';
+import * as icons from '@/components/Icons';
+import { Popover, PopoverContent } from '@/components/Popover';
+import { SearchInput } from '@/components/SearchInput';
 import { menuPosition, type MenuPosition } from '@/lib/anchored-menu';
 import { iconSize } from '@/lib/ui/classes';
 import { PANEL_SIZES } from '@/lib/ui/menu-sizes';

@@ -14,7 +14,7 @@ import type { SseEvent } from '@/lib/types';
 import { holdRows } from '@/lib/background-rows';
 import { useState } from 'react';
 import { BackgroundTasks } from './BackgroundTasks';
-import { CommandSurface } from '@/components/CommandSurface/CommandSurface';
+import { CommandSurface } from '@/components/CommandSurface';
 import { sseEvent } from '@/test-events';
 
 const sid = fixture.session_id;

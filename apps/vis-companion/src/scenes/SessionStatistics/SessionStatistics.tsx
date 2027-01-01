@@ -3,11 +3,11 @@ import { sessionTitle } from '@/lib/draft-messages';
 import type { GatewayClient } from '@/lib/gateway';
 import type { Session } from '@/lib/wire.generated';
 import type { SessionUsageTotals } from '@/lib/wire.generated';
-import { AppIcon } from '@/components/Icons/Icons';
-import { SessionStatsPanel } from '@/components/SessionStatsPanel/SessionStatsPanel';
-import { Button, ButtonBase } from '@/components/Button/Button';
-import { Dialog, DialogContent } from '@/components/Dialog/Dialog';
-import { SearchInput } from '@/components/SearchInput/SearchInput';
+import { AppIcon } from '@/components/Icons';
+import { SessionStatsPanel } from '@/components/SessionStatsPanel';
+import { Button, ButtonBase } from '@/components/Button';
+import { Dialog, DialogContent } from '@/components/Dialog';
+import { SearchInput } from '@/components/SearchInput';
 
 type Props = { client: GatewayClient; sessionId?: string };
 

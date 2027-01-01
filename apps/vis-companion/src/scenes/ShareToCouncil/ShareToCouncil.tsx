@@ -4,9 +4,9 @@ import { loadSigner } from '@/lib/identity-attach';
 import { type Call, pinnedGateway, Refused, signIn } from '@/lib/identity-client';
 import { councilFiles, councilLinks, councilShare, fitsShare } from '@/lib/identity-council';
 import { people } from '@/lib/identity-people';
-import { ShareIcon } from '@/components/Icons/Icons';
-import { Button } from '@/components/Button/Button';
-import { Dialog, DialogContent } from '@/components/Dialog/Dialog';
+import { ShareIcon } from '@/components/Icons';
+import { Button } from '@/components/Button';
+import { Dialog, DialogContent } from '@/components/Dialog';
 
 type Target = { session: string; name: string };
 type State =

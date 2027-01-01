@@ -8,12 +8,12 @@ import type { GatewayClient } from '@/lib/gateway';
 import { OpenPathContext } from '@/lib/open-path';
 import type { FilePreview, IterationAttachment } from '@/lib/wire.generated';
 import { AttachmentRail } from '@/scenes/ChatContent/ChatContent';
-import type { PdfReader } from '@/components/PdfReader/PdfReader';
+import type { PdfReader } from '@/components/PdfReader';
 
 /** The props of each reader that opened, so a test can read the PDF the way pdf.js does. */
 const readers = vi.hoisted(() => [] as ComponentProps<typeof PdfReader>[]);
-vi.mock('@/components/PdfReader/PdfReader', async (original) => ({
-  ...(await original<typeof import('@/components/PdfReader/PdfReader')>()),
+vi.mock('@/components/PdfReader', async (original) => ({
+  ...(await original<typeof import('@/components/PdfReader')>()),
   PdfReader: (props: ComponentProps<typeof PdfReader>) => {
     readers.push(props);
     return <div data-reader={props.name} />;

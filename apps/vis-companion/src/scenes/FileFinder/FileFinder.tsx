@@ -1,12 +1,12 @@
-import { PanelLoading } from '@/components/PanelLoading/PanelLoading';
+import { PanelLoading } from '@/components/PanelLoading';
 import { fileFolders } from '@/lib/file-folders';
 import { useVisitState } from '@/lib/review-memory';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { GatewayClient } from '@/lib/gateway';
 import type { FileSuggestion } from '@/lib/wire.generated';
-import { ChevronIcon, CircleSlashIcon, CollapseAllIcon, ExpandAllIcon, FileTreeIcon, FileTypeIcon, FolderIcon, RefreshIcon, VisibilityIcon } from '@/components/Icons/Icons';
-import { Button } from '@/components/Button/Button';
-import { SearchInput } from '@/components/SearchInput/SearchInput';
+import { ChevronIcon, CircleSlashIcon, CollapseAllIcon, ExpandAllIcon, FileTreeIcon, FileTypeIcon, FolderIcon, RefreshIcon, VisibilityIcon } from '@/components/Icons';
+import { Button } from '@/components/Button';
+import { SearchInput } from '@/components/SearchInput';
 
 const toggleClass = 'aria-expanded:text-accent-ink aria-expanded:enabled:hover:text-white';
 const rowClass = 'rail-list-row session-row-height w-full text-left hover:bg-hover focus-visible:ring-(length:--focus-thin-width) focus-visible:ring-inset focus-visible:ring-accent-edge';

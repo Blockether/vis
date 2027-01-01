@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { reviewShare, sendShare, type SharedSpace, type ShareReview, type ShareSource } from '@/lib/identity-chat';
 import { clearPendingShare, getPendingShare, listPendingShares, pendingShareScope, persistPendingShare, type PendingShare } from '@/scenes/SessionAttachments/pending-space-share';
 import { useSharedSpaces } from '@/lib/use-shared-spaces';
-import { Button } from '@/components/Button/Button';
+import { Button } from '@/components/Button';
 
 /** Names can repeat because the host sends display strings, not identity keys. */
 function audienceCounts(names: string[]) {

@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { Dialog, DialogContent } from '@/components/Dialog/Dialog';
+import { Dialog, DialogContent } from '@/components/Dialog';
 import { Example, Row } from '@/design/Example';
 import { VisualizationPrompt } from '@/lib/visualization-prompt';
 import { Visualization, VisualizationPreview } from './Visualization';

@@ -2,9 +2,9 @@
 import { fireEvent, render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it, vi } from 'vitest';
-import { Checkbox } from '@/components/Checkbox/Checkbox';
-import { Switch } from '@/components/Switch/Switch';
-import { Radio } from '@/components/Radio/Radio';
+import { Checkbox } from '@/components/Checkbox';
+import { Switch } from '@/components/Switch';
+import { Radio } from '@/components/Radio';
 import { Item, ItemConfirm, ItemGroup } from './Item';
 
 describe('ItemConfirm', () => {

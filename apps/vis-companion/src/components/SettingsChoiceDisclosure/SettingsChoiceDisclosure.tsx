@@ -1,8 +1,8 @@
-import { ChevronIcon } from '@/components/Icons/Icons';
-import { Button } from '@/components/Button/Button';
+import { ChevronIcon } from '@/components/Icons';
+import { Button } from '@/components/Button';
 import { iconControlClass } from '@/lib/ui/classes';
-import { ItemChoiceCell } from '@/components/Item/Item';
-import { Text } from '@/components/Text/Text';
+import { ItemChoiceCell } from '@/components/Item';
+import { Text } from '@/components/Text';
 import { cn } from '@/lib/utils';
 
 const SETTINGS_CHOICE_DISCLOSURE_CLASS =

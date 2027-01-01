@@ -1,6 +1,6 @@
 import { useState } from 'react';
-import { Button } from '@/components/Button/Button';
-import { Input } from '@/components/Input/Input';
+import { Button } from '@/components/Button';
+import { Input } from '@/components/Input';
 import { manualHref } from './reference';
 import { commandId, commandRoute, exportId, heading, jump, overview, readExample, readLabel, routeId, section, title, writeLabel } from './SdkCatalog';
 import type { Catalog, Operation } from './SdkCatalog';

@@ -1,15 +1,15 @@
 import { useAbortableLoad } from '@/lib/use-abortable-load';
 import { settingPreview, type SettingAction } from './setting-preview';
 import { NestedFieldStatus, useFieldSaves } from '@/lib/ui/use-field-saves';
-import { SaveIndicator } from '@/components/SaveIndicator/SaveIndicator';
+import { SaveIndicator } from '@/components/SaveIndicator';
 import { SettingFeedback, useSaveStatus, type SaveStatus } from '@/lib/ui/use-save-status';
 import { useEditorBoundary } from '@/lib/ui/use-editor-boundary';
-import { FormLabel } from '@/components/FormLabel/FormLabel';
+import { FormLabel } from '@/components/FormLabel';
 import { type ReactNode, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { reserveAuthTab, watchAuth, type AuthTab, type AuthWatch } from '@/lib/oauth';
 import { projectName } from '@/lib/path';
 import { AddMachine } from '@/scenes/Machines/Machines';
-import { SwipeActions, type SwipeAction } from '@/components/SwipeActions/SwipeActions';
+import { SwipeActions, type SwipeAction } from '@/components/SwipeActions';
 import {
   GatewayClient,
   GatewayError,
@@ -39,30 +39,30 @@ import {
   PlusIcon,
   StopIcon,
   TrashIcon,
-} from '@/components/Icons/Icons';
-import { Alert } from '@/components/Alert/Alert';
-import { Button } from '@/components/Button/Button';
-import { Input } from '@/components/Input/Input';
-import { Item, ItemConfirm } from '@/components/Item/Item';
-import { Select } from '@/components/Select/Select';
-import { Switch } from '@/components/Switch/Switch';
-import { Text } from '@/components/Text/Text';
-import { ToggleGroup, ToggleGroupItem } from '@/components/ToggleGroup/ToggleGroup';
-import { AddProviderBand } from '@/components/AddProviderPicker/AddProviderPicker';
-import { ProviderRows } from '@/components/ProviderRows/ProviderRows';
+} from '@/components/Icons';
+import { Alert } from '@/components/Alert';
+import { Button } from '@/components/Button';
+import { Input } from '@/components/Input';
+import { Item, ItemConfirm } from '@/components/Item';
+import { Select } from '@/components/Select';
+import { Switch } from '@/components/Switch';
+import { Text } from '@/components/Text';
+import { ToggleGroup, ToggleGroupItem } from '@/components/ToggleGroup';
+import { AddProviderBand } from '@/components/AddProviderPicker';
+import { ProviderRows } from '@/components/ProviderRows';
 import { unscopedMessage } from '@/lib/provider-auth';
 import { useProviderAuth } from '@/hooks/useProviderAuth';
 import { NotificationsPanel } from './NotificationSettings';
 import { SpeechEnginesPanel, type SaveSpeechPrefs } from './SpeechSettings';
 import { DecisionModelsPanel } from './DecisionModelsPanel';
 import { GenerationModelsPanel } from './GenerationModelsPanel';
-import { SettingsGroup } from '@/components/SettingsGroup/SettingsGroup';
-import { SettingsDisclosure } from '@/components/SettingsDisclosure/SettingsDisclosure';
-import { SettingsItemList } from '@/components/SettingsItemList/SettingsItemList';
-import { ConnectionPanel } from '@/components/ConnectionPanel/ConnectionPanel';
-import { SettingsLoading } from '@/components/SettingsLoading/SettingsLoading';
-import { SettingsPanel } from '@/components/SettingsPanel/SettingsPanel';
-import { SettingsSection } from '@/components/SettingsSection/SettingsSection';
+import { SettingsGroup } from '@/components/SettingsGroup';
+import { SettingsDisclosure } from '@/components/SettingsDisclosure';
+import { SettingsItemList } from '@/components/SettingsItemList';
+import { ConnectionPanel } from '@/components/ConnectionPanel';
+import { SettingsLoading } from '@/components/SettingsLoading';
+import { SettingsPanel } from '@/components/SettingsPanel';
+import { SettingsSection } from '@/components/SettingsSection';
 import { ExtensionsPanel, SkillSources, type SettingHead } from './ExtensionSettings';
 import { ownsLegend, SettingMachine, SettingState } from './setting-context';
 import { SettingField, SettingTag } from './SettingField';

@@ -1,13 +1,13 @@
 import { keyed } from '@/lib/keyed';
-import { FormLabel } from '@/components/FormLabel/FormLabel';
+import { FormLabel } from '@/components/FormLabel';
 import { useState } from 'react';
 import type { AuthFlow } from '@/lib/types';
 import type { RouterProvider } from '@/lib/wire.generated';
 import { openExternalUrl } from '@/lib/desktop';
-import { Alert } from '@/components/Alert/Alert';
-import { Button } from '@/components/Button/Button';
-import { Input } from '@/components/Input/Input';
-import { Text } from '@/components/Text/Text';
+import { Alert } from '@/components/Alert';
+import { Button } from '@/components/Button';
+import { Input } from '@/components/Input';
+import { Text } from '@/components/Text';
 import { type ProviderAuth } from '@/lib/provider-auth';
 import { providerField } from '@/components/AddProviderPicker/provider-field';
 

@@ -1,17 +1,17 @@
 import { type ReactNode, useContext, useId, useState } from 'react';
 import { blockBusyDetail, providerWaitDetail, type BlockBusy, type ProviderWait } from '@/lib/turn-progress';
-import { PhaseMeta } from '@/components/PhaseMeta/PhaseMeta';
+import { PhaseMeta } from '@/components/PhaseMeta';
 import { useClock } from '@/lib/clock';
 import { FOOTER_TITLE } from '@/lib/ui/classes';
 import { useCommands } from '@/lib/command-registry';
 import type { AgentsAgent, AgentsTeamClock } from '@/lib/wire.generated';
 import { TeamView } from '@/components/AgentTeam/team-view';
-import { TeamDigest, TeamLine, AgentTeam, type TeamProps } from '@/components/AgentTeam/AgentTeam';
+import { TeamDigest, TeamLine, AgentTeam, type TeamProps } from '@/components/AgentTeam';
 import { useTeamStages } from '@/components/AgentTeam/team-stages';
 import { currentTurn, dockTeams, formatAgentTime, hasTimeline, longestClock } from '@/components/AgentTeam/agent-team';
-import { ChevronIcon, MARK_NUDGE, TimelineIcon } from '@/components/Icons/Icons';
-import { Button } from '@/components/Button/Button';
-import { CollapsibleContent } from '@/components/Collapsible/Collapsible';
+import { ChevronIcon, MARK_NUDGE, TimelineIcon } from '@/components/Icons';
+import { Button } from '@/components/Button';
+import { CollapsibleContent } from '@/components/Collapsible';
 
 export function TeamPhase({ phase, iteration, startedAt, wait, busy, controls }: {
   phase: string;

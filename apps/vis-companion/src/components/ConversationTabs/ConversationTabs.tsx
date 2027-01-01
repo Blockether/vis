@@ -1,7 +1,7 @@
 import { type ComponentProps, type ReactNode } from 'react';
 import { cn } from '@/lib/utils';
 import { sessionBarClass, workspaceTabClass } from '@/lib/ui/session-bar';
-import { Tabs } from '@/components/Tabs/Tabs';
+import { Tabs } from '@/components/Tabs';
 
 export function ConversationTabs({ actions, draggable, ...props }: Pick<ComponentProps<typeof Tabs>,
   'label' | 'choices' | 'selected' | 'onSelect' | 'children' | 'ref'> & {

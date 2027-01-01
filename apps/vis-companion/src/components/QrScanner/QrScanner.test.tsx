@@ -4,7 +4,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { scanWithNativeScanner } from '@/lib/scan';
 import { QrScanner } from './QrScanner';
-import { QrScannerView } from '@/components/QrScannerView/QrScannerView';
+import { QrScannerView } from '@/components/QrScannerView';
 
 vi.mock('@/lib/scan', async (importOriginal) => ({
   ...await importOriginal<typeof import('@/lib/scan')>(),

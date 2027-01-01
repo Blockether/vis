@@ -1,12 +1,12 @@
-import { Item } from '@/components/Item/Item';
+import { Item } from '@/components/Item';
 import { useEffect, useRef, useState } from 'react';
 
 import { applicantPath } from '@/lib/applicantQr';
 import type { EnrollmentPrompt } from '@/lib/enrollment';
-import { Button } from '@/components/Button/Button';
-import { FormLabel } from '@/components/FormLabel/FormLabel';
-import { Input } from '@/components/Input/Input';
-import { Checkbox } from '@/components/Checkbox/Checkbox';
+import { Button } from '@/components/Button';
+import { FormLabel } from '@/components/FormLabel';
+import { Input } from '@/components/Input';
+import { Checkbox } from '@/components/Checkbox';
 
 interface Props {
   prompt: EnrollmentPrompt;

@@ -6,7 +6,7 @@ import { GatewayClient, GatewayError } from '@/lib/gateway';
 import type { AuthFlow, GatewayConn } from '@/lib/types';
 import type { ProviderAccount } from '@/lib/wire.generated';
 import { routerProvider } from '@/test-wire';
-import { ProviderRows } from '@/components/ProviderRows/ProviderRows';
+import { ProviderRows } from '@/components/ProviderRows';
 import { useProviderAuth } from '@/hooks/useProviderAuth';
 
 afterEach(() => {

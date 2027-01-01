@@ -4,9 +4,9 @@ import { render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { useState } from 'react';
 import { expect, it, vi } from 'vitest';
-import { ConversationComposer } from '@/components/ConversationComposer/ConversationComposer';
-import { Dialog, DialogContent } from '@/components/Dialog/Dialog';
-import { Popover, PopoverContent } from '@/components/Popover/Popover';
+import { ConversationComposer } from '@/components/ConversationComposer';
+import { Dialog, DialogContent } from '@/components/Dialog';
+import { Popover, PopoverContent } from '@/components/Popover';
 import { stampViewport } from './lib/host';
 import { appStyles } from './test-styles';
 

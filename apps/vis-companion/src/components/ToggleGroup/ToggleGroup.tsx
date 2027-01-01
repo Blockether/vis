@@ -12,7 +12,7 @@ import {
   type ReactNode,
 } from 'react';
 import { cn } from '@/lib/utils';
-import { Toggle } from '@/components/Toggle/Toggle';
+import { Toggle } from '@/components/Toggle';
 import { ToggleGroupContext, type ToggleGroupVariant } from './toggle-group-context';
 import { toggleGroupItemVariants, toggleGroupVariants } from './toggle-group-variants';
 

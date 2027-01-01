@@ -1,23 +1,23 @@
 import { useEffect, useRef, useState } from 'react';
 import type { RouterProvider } from '@/lib/wire.generated';
-import { ProviderLimitReset } from '@/components/ProviderLimitReset/ProviderLimitReset';
-import { ProviderMark } from '@/components/ProviderMark/ProviderMark';
-import { ProviderAccounts } from '@/components/ProviderAccounts/ProviderAccounts';
+import { ProviderLimitReset } from '@/components/ProviderLimitReset';
+import { ProviderMark } from '@/components/ProviderMark';
+import { ProviderAccounts } from '@/components/ProviderAccounts';
 import { useClock } from '@/lib/clock';
-import { CollapsibleContent } from '@/components/Collapsible/Collapsible';
-import { Button } from '@/components/Button/Button';
-import { ItemConfirm, Item } from '@/components/Item/Item';
-import { Text } from '@/components/Text/Text';
-import { AccountKeyIcon, SignInIcon, RefreshIcon, ReconnectIcon, ThinkingLevelIcon, TrashIcon } from '@/components/Icons/Icons';
-import { DropdownMenu, DropdownMenuContent, DropdownMenuLabel, DropdownMenuItem } from '@/components/DropdownMenu/DropdownMenu';
+import { CollapsibleContent } from '@/components/Collapsible';
+import { Button } from '@/components/Button';
+import { ItemConfirm, Item } from '@/components/Item';
+import { Text } from '@/components/Text';
+import { AccountKeyIcon, SignInIcon, RefreshIcon, ReconnectIcon, ThinkingLevelIcon, TrashIcon } from '@/components/Icons';
+import { DropdownMenu, DropdownMenuContent, DropdownMenuLabel, DropdownMenuItem } from '@/components/DropdownMenu';
 import { MENU_WIDTH } from '@/lib/ui/menu-sizes';
-import { SwipeActions, type SwipeAction } from '@/components/SwipeActions/SwipeActions';
+import { SwipeActions, type SwipeAction } from '@/components/SwipeActions';
 import { menuPosition, type MenuPosition } from '@/lib/anchored-menu';
 import { levelName } from '@/lib/level-name';
 import { providerAuthState, isProviderAuthed, defaultFirstProviders, providerStatusLine, type ProviderAuth, type ThinkingSetting, providerThinkingChoices } from '@/lib/provider-auth';
-import { ProviderLimitMeters } from '@/components/ProviderLimitMeters/ProviderLimitMeters';
-import { ProviderSummary } from '@/components/ProviderSummary/ProviderSummary';
-import { ProviderNotice } from '@/components/ProviderNotice/ProviderNotice';
+import { ProviderLimitMeters } from '@/components/ProviderLimitMeters';
+import { ProviderSummary } from '@/components/ProviderSummary';
+import { ProviderNotice } from '@/components/ProviderNotice';
 
 /**
  * The DEFAULT THINKING LEVEL of sessions on one provider. The session footer

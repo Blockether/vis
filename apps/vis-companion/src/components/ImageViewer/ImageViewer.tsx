@@ -1,4 +1,4 @@
-import { Separator } from '@/components/Separator/Separator';
+import { Separator } from '@/components/Separator';
 import {
   useCallback,
   useContext,
@@ -27,7 +27,7 @@ import {
   WidthSlider,
   type AnnotationSurface,
   type MarkStyle,
-} from '@/components/AnnotationLayer/AnnotationLayer';
+} from '@/components/AnnotationLayer';
 import {
   ChevronIcon,
   CloseIcon,
@@ -38,15 +38,15 @@ import {
   RedrawStrokeIcon,
   TrashIcon,
   TrimIcon,
-} from '@/components/Icons/Icons';
+} from '@/components/Icons';
 import { useFileActions } from '@/lib/file-actions';
-import { ColorPicker } from '@/components/ColorPicker/ColorPicker';
-import { Button } from '@/components/Button/Button';
-import { DropdownMenuContent, DropdownMenuItem } from '@/components/DropdownMenu/DropdownMenu';
+import { ColorPicker } from '@/components/ColorPicker';
+import { Button } from '@/components/Button';
+import { DropdownMenuContent, DropdownMenuItem } from '@/components/DropdownMenu';
 import { COMPACT_MENU, PANEL_SIZES } from '@/lib/ui/menu-sizes';
-import { CropFrame, CropTools } from '@/components/CropFrame/CropFrame';
+import { CropFrame, CropTools } from '@/components/CropFrame';
 import { cropTransform, initialCrop, type CropOptions } from '@/lib/crop';
-import { Spinner } from '@/components/Spinner/Spinner';
+import { Spinner } from '@/components/Spinner';
 import { cn } from '@/lib/utils';
 import { useGalleryStep, type GalleryPicture } from '@/lib/gallery-state';
 import type { PictureSize } from '@/lib/media-frame';

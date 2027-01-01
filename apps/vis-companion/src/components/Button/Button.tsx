@@ -23,16 +23,16 @@
  *    `aria-current` — never a colour alone, which a screen reader cannot see and
  *    a colour-blind reader cannot tell apart.
  */
-import { Separator } from '@/components/Separator/Separator';
+import { Separator } from '@/components/Separator';
 import { Slot, Slottable } from '@radix-ui/react-slot';
 import type { VariantProps } from 'class-variance-authority';
 import { forwardRef, type ButtonHTMLAttributes, type LabelHTMLAttributes, type ReactNode, type Ref } from 'react';
 
 import { holdPageSelection, useTapPress } from '@/lib/use-tap-press';
 import { cn } from '@/lib/utils';
-import { Spinner } from '@/components/Spinner/Spinner';
+import { Spinner } from '@/components/Spinner';
 import { useCopy, copyStatus, type ClipboardSource, type ClipboardFormat } from './use-copy';
-import { AlertIcon, CheckIcon, CopyIcon, ImageIcon, ChevronIcon, CloseIcon, SidebarIcon } from '@/components/Icons/Icons';
+import { AlertIcon, CheckIcon, CopyIcon, ImageIcon, ChevronIcon, CloseIcon, SidebarIcon } from '@/components/Icons';
 import { buttonControlClass, iconSize } from '@/lib/ui/classes';
 import { inlineChip } from '@/lib/ui/inline-chip-variants';
 import { buttonVariants, getButtonBehavior } from './button-variants';

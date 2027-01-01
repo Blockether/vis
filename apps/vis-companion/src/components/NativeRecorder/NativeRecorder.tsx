@@ -2,9 +2,9 @@ import { useCallback, useEffect, useImperativeHandle, useRef, useState } from 'r
 
 import { useSessionActive } from '@/lib/session-active';
 import { recordMedia, type Capture, type CaptureKind } from '@/lib/native-recording';
-import { StopIcon } from '@/components/Icons/Icons';
-import { Button } from '@/components/Button/Button';
-import { Dialog, DialogContent } from '@/components/Dialog/Dialog';
+import { StopIcon } from '@/components/Icons';
+import { Button } from '@/components/Button';
+import { Dialog, DialogContent } from '@/components/Dialog';
 
 export type AudioRecording = { phase: 'Starting audio' | 'Recording audio' | 'Review recording'; stop?: () => void };
 

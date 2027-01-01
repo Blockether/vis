@@ -1,7 +1,7 @@
 import { expect, it } from 'vitest';
 
 import * as shell from './App';
-import * as diffNode from '@/components/DiffNodeView/DiffNodeView';
+import * as diffNode from '@/components/DiffNodeView';
 import * as globalApps from '@/scenes/GlobalApps/GlobalApps';
 
 // User report: each change to the app shell reloaded the whole desktop app and closed

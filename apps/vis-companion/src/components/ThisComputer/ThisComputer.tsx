@@ -1,9 +1,9 @@
 import type { ReactNode } from 'react';
 import { hasEngineUpdate, type EngineTask, type LocalEngine } from '@/lib/local-engine';
-import { Button } from '@/components/Button/Button';
-import { Spinner } from '@/components/Spinner/Spinner';
-import { Text } from '@/components/Text/Text';
-import { CircleXIcon } from '@/components/Icons/Icons';
+import { Button } from '@/components/Button';
+import { Spinner } from '@/components/Spinner';
+import { Text } from '@/components/Text';
+import { CircleXIcon } from '@/components/Icons';
 
 const DOING: Record<EngineTask, string> = {
   install: 'Installing Vis…',

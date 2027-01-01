@@ -1,10 +1,10 @@
 import { useEffect, useRef } from 'react';
-import { LoadMore } from '@/components/Button/Button';
-import { Text } from '@/components/Text/Text';
-import { NavigatorSkeleton } from '@/components/NavigatorSkeleton/NavigatorSkeleton';
-import { SearchHeading, SearchResultRows } from '@/components/SearchResultRows/SearchResultRows';
-import { OpenSessionHits } from '@/components/OpenSessionHits/OpenSessionHits';
-import { SessionSearchDialog } from '@/components/SessionSearchDialog/SessionSearchDialog';
+import { LoadMore } from '@/components/Button';
+import { Text } from '@/components/Text';
+import { NavigatorSkeleton } from '@/components/NavigatorSkeleton';
+import { SearchHeading, SearchResultRows } from '@/components/SearchResultRows';
+import { OpenSessionHits } from '@/components/OpenSessionHits';
+import { SessionSearchDialog } from '@/components/SessionSearchDialog';
 import { sessionTitle } from '@/lib/draft-messages';
 import { machineLabel, projectLabel } from '@/lib/fleet';
 import type { SessionsView } from './SessionsScreen';

@@ -2,7 +2,7 @@ import { keyed } from '@/lib/keyed';
 import { memo } from 'react';
 import { isMarkdownMedia, isSubtitleMedia } from '@/lib/artifacts';
 import { parseSubtitles, type SubtitleCue } from '@/lib/subtitles';
-import { MarkdownDocument } from '@/components/MarkdownDocument/MarkdownDocument';
+import { MarkdownDocument } from '@/components/MarkdownDocument';
 import { clockTime } from '@/lib/media-info';
 
 /**

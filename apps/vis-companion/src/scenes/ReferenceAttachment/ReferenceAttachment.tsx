@@ -16,9 +16,9 @@ import {
 import type { FilePreview, IterationAttachment } from '@/lib/wire.generated';
 import { OverlayScreen } from '@/scenes/DocArtifact/DocArtifact';
 import { MediaPreview } from '@/scenes/FileView/FileView';
-import { PdfReader } from '@/components/PdfReader/PdfReader';
-import { ArrowOutIcon } from '@/components/Icons/Icons';
-import { Button } from '@/components/Button/Button';
+import { PdfReader } from '@/components/PdfReader';
+import { ArrowOutIcon } from '@/components/Icons';
+import { Button } from '@/components/Button';
 import { overlayLayer } from '@/lib/ui/layers';
 
 /** What the gateway said about the file of a reference, read once for its stream address. */

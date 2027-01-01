@@ -1,9 +1,9 @@
 import { createPortal } from 'react-dom';
 import { SettingsPage } from '@/lib/ui/settings-page';
 import { Children, useContext, useEffect, useRef, useState, type ReactNode } from 'react';
-import { SettingsHeader } from '@/components/SettingsHeader/SettingsHeader';
-import { CollapsibleContent } from '@/components/Collapsible/Collapsible';
-import { Text } from '@/components/Text/Text';
+import { SettingsHeader } from '@/components/SettingsHeader';
+import { CollapsibleContent } from '@/components/Collapsible';
+import { Text } from '@/components/Text';
 import { SettingsBandsOpen, SettingsNested } from '@/lib/ui/settings-layout-context';
 
 type HeaderDisclosure = {

@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { ThinkingLevelIcon } from '@/components/Icons/Icons';
+import { ThinkingLevelIcon } from '@/components/Icons';
 import { Example } from '@/design/Example';
 import { iconSize } from '@/lib/ui/classes';
 import { LevelSlider } from './LevelSlider';

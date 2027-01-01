@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import type { Call } from '@/lib/identity-client';
 import { councilFile, councilFiles, type SentFile } from '@/lib/identity-council';
-import { Button } from '@/components/Button/Button';
+import { Button } from '@/components/Button';
 
 const stamp = new Intl.DateTimeFormat('en-GB', { dateStyle: 'medium', timeStyle: 'short', hourCycle: 'h23' });
 

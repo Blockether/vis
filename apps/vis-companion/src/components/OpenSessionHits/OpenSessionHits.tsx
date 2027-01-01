@@ -1,8 +1,8 @@
 import type { TranscriptHit } from '@/lib/transcript-hit';
 import type { useOpenSessionHits } from './use-open-session-hits';
-import { Marked, SearchHeading, SearchResultRow } from '@/components/SearchResultRows/SearchResultRows';
-import { Button } from '@/components/Button/Button';
-import { Text } from '@/components/Text/Text';
+import { Marked, SearchHeading, SearchResultRow } from '@/components/SearchResultRows';
+import { Button } from '@/components/Button';
+import { Text } from '@/components/Text';
 
 export function OpenSessionHits({
   hits, needle, activeKey, onOpen,

@@ -4,7 +4,7 @@ import { forwardRef, type HTMLAttributes } from 'react';
 import { cn } from '@/lib/utils';
 import type { ViewSpinnerVariant } from '@/lib/wire.generated';
 import viewSchema from '../../../../../contract/schema/view.json';
-import { LoadingIcon } from '@/components/Icons/Icons';
+import { LoadingIcon } from '@/components/Icons';
 import { spinnerVariants } from './spinner-variants';
 
 // Use the same frames and cadence as the terminal client.

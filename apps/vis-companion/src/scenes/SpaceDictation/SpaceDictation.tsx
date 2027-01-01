@@ -1,4 +1,4 @@
-import { Button } from '@/components/Button/Button';
+import { Button } from '@/components/Button';
 import { useDictation, microphoneProps } from '@/hooks/use-dictation';
 import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { clientFor } from '@/lib/gateway';

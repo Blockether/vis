@@ -1,6 +1,6 @@
 import type { ReactNode } from 'react';
-import { DialogContent, Dialog } from '@/components/Dialog/Dialog';
-import { Text } from '@/components/Text/Text';
+import { DialogContent, Dialog } from '@/components/Dialog';
+import { Text } from '@/components/Text';
 import { scopeTitle } from '@/components/ScopedSettingsShell/scope-title';
 import type { SettingLevel } from '@/lib/wire.generated';
 

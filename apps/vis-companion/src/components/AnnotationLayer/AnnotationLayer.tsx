@@ -1,4 +1,4 @@
-import { Input } from '@/components/Input/Input';
+import { Input } from '@/components/Input';
 import {
   useEffect,
   useEffectEvent,
@@ -34,11 +34,11 @@ import {
   TextSizeIcon,
   TextToolIcon,
   UndoIcon,
-} from '@/components/Icons/Icons';
-import { DropdownMenuContent, DropdownMenuItem } from '@/components/DropdownMenu/DropdownMenu';
+} from '@/components/Icons';
+import { DropdownMenuContent, DropdownMenuItem } from '@/components/DropdownMenu';
 import { COMPACT_MENU } from '@/lib/ui/menu-sizes';
-import { RangeSlider } from '@/components/RangeSlider/RangeSlider';
-import { Button } from '@/components/Button/Button';
+import { RangeSlider } from '@/components/RangeSlider';
+import { Button } from '@/components/Button';
 
 /**
  * A transparent sheet you can draw on, and the tools that drive it.

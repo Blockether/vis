@@ -1,7 +1,7 @@
 import './manualAssets';
 import { useMemo, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { Button } from '@/components/Button/Button';
+import { Button } from '@/components/Button';
 
 type Article = { content: string; side: string };
 

@@ -6,17 +6,17 @@ import { fetchArtifact } from '@/lib/artifact-fetch';
 import { visualizationPage } from '@/lib/visualization';
 import { rememberVisualizationHeight, visualizationHeight } from '@/lib/visualization-height';
 
-import { VisualizationComment } from '@/components/VisualizationComment/VisualizationComment';
+import { VisualizationComment } from '@/components/VisualizationComment';
 import { isVisualPick, type VisualPick } from '@/lib/visualization-selection';
 import { SessionEventsContext } from '@/lib/session-events';
 import { useSandboxViewport } from '@/lib/sandbox-viewport';
 import { onWake } from '@/lib/wake';
 import { readerOwnsScroll, scrollInMotion, untilScrollRests } from '@/lib/reader-gesture';
 import { needsScrollWrite } from '@/lib/viewport';
-import { Button } from '@/components/Button/Button';
-import { Text } from '@/components/Text/Text';
+import { Button } from '@/components/Button';
+import { Text } from '@/components/Text';
 import { isVisualControls, type VisualControls } from '@/lib/visualization-settings';
-import { VisualizationControls } from '@/components/VisualizationControls/VisualizationControls';
+import { VisualizationControls } from '@/components/VisualizationControls';
 
 const emptyView: VisualControls = { variants: [], active: 0, groups: [] };
 

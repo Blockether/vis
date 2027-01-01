@@ -1,4 +1,4 @@
-import { ToggleGroup, ToggleGroupItem } from '@/components/ToggleGroup/ToggleGroup';
+import { ToggleGroup, ToggleGroupItem } from '@/components/ToggleGroup';
 import { heading, jump, overview, routeId, section, title, type Catalog } from './SdkCatalog';
 import { httpIndex, type Page } from './sdkDirectory';
 import { CommandView, Overview, Permissions, ReadExample } from './SdkFlow';

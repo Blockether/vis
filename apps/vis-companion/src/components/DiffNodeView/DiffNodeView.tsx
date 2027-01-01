@@ -1,30 +1,30 @@
-import { Separator } from '@/components/Separator/Separator';
-import { ToggleGroup, ToggleGroupItem } from '@/components/ToggleGroup/ToggleGroup';
+import { Separator } from '@/components/Separator';
+import { ToggleGroup, ToggleGroupItem } from '@/components/ToggleGroup';
 import { Fragment, useCallback, useContext, useEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties, type PointerEvent as ReactPointerEvent, type ReactNode } from 'react';
 import { createPortal, flushSync } from 'react-dom';
 import { anchorKey, anchorLines, anchorRange, lineOrders, startOf, inSpan, fileChange, filterDiffFiles, type DiffSearchMatch, fileStat, hiddenLinesBefore, diffShape, strayThreads, fileTree, splitRows, wrappedLines, type AppDiffFile, type AppDiffHunk, type AppDiffLine, type DiffSpan, type SplitRow } from '@/lib/app-diff';
 import { useMediaMatch } from '@/lib/fit-rows';
 import { type LiveDiffPreview, type LiveNode, type LiveNodeOf } from '@/lib/live-view';
-import { ChevronIcon, DiffChangeIcon, RefreshIcon, ReviewFileIcon, RenameArrowIcon, WhitespaceIcon, TestFilesIcon, PlusIcon, CollapseAllIcon, ExpandAllIcon, FileTreeIcon, SideBySideIcon, UnifiedDiffIcon, ViewOptionsIcon, WrapIcon } from '@/components/Icons/Icons';
+import { ChevronIcon, DiffChangeIcon, RefreshIcon, ReviewFileIcon, RenameArrowIcon, WhitespaceIcon, TestFilesIcon, PlusIcon, CollapseAllIcon, ExpandAllIcon, FileTreeIcon, SideBySideIcon, UnifiedDiffIcon, ViewOptionsIcon, WrapIcon } from '@/components/Icons';
 import { COMMAND_ICONS } from '@/lib/ui/command-icons';
-import { DiffSearch } from '@/components/DiffSearch/DiffSearch';
+import { DiffSearch } from '@/components/DiffSearch';
 import { useDiffSearch } from '@/components/DiffSearch/diff-search';
-import { ImageNodeView } from '@/components/ImageNodeView/ImageNodeView';
-import { MediaNodeView } from '@/components/MediaNodeView/MediaNodeView';
+import { ImageNodeView } from '@/components/ImageNodeView';
+import { MediaNodeView } from '@/components/MediaNodeView';
 import { ariaShortcut } from '@/lib/app-shortcuts';
 import { BandSlotContext } from '@/lib/ui/band-slot';
-import { Button } from '@/components/Button/Button';
+import { Button } from '@/components/Button';
 import { iconSize } from '@/lib/ui/classes';
-import { CollapsibleContent } from '@/components/Collapsible/Collapsible';
-import { DropdownMenu, type DropdownMenuEntry } from '@/components/DropdownMenu/DropdownMenu';
-import { DraftEditor } from '@/components/DraftEditor/DraftEditor';
+import { CollapsibleContent } from '@/components/Collapsible';
+import { DropdownMenu, type DropdownMenuEntry } from '@/components/DropdownMenu';
+import { DraftEditor } from '@/components/DraftEditor';
 import { cn } from '@/lib/utils';
 import { useReviewPref, useReviewState } from '@/lib/review-memory';
 import { CODE_DEFAULT_CLASS, highlightSegments, languageOfPath, type SyntaxSegment } from '@/lib/syntax';
 import type { ViewAnchor, ViewShortcut, ViewThread } from '@/lib/wire.generated';
 import { type AppNodeActions } from '@/lib/ui/app-node-actions';
-import { ThreadBlock } from '@/components/ThreadNodeView/ThreadNodeView';
-import { AppCommandMenu, type DiffCommandActions } from '@/components/AppCommandMenu/AppCommandMenu';
+import { ThreadBlock } from '@/components/ThreadNodeView';
+import { AppCommandMenu, type DiffCommandActions } from '@/components/AppCommandMenu';
 
 /**
  * A gutter reserves three character slots, and a smaller one for single digits. After

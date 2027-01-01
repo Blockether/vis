@@ -1,6 +1,6 @@
 import { useId, useState } from 'react';
-import { CollapsibleContent, CollapsibleTrigger } from '@/components/Collapsible/Collapsible';
-import { Button } from '@/components/Button/Button';
+import { CollapsibleContent, CollapsibleTrigger } from '@/components/Collapsible';
+import { Button } from '@/components/Button';
 
 export type SpaceEntry = {
   id: string;

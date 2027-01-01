@@ -1,6 +1,6 @@
-import { Input } from '@/components/Input/Input';
+import { Input } from '@/components/Input';
 import { forwardRef, useState, type InputHTMLAttributes } from 'react';
-import { Button } from '@/components/Button/Button';
+import { Button } from '@/components/Button';
 import { cn } from '@/lib/utils';
 
 /**

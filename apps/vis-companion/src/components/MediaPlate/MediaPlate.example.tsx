@@ -1,6 +1,6 @@
-import { ClipVideo } from '@/components/ClipVideo/ClipVideo';
-import { ExpandableImage } from '@/components/ImageViewer/ImageViewer';
-import { FileActionCells } from '@/components/FileActionCells/FileActionCells';
+import { ClipVideo } from '@/components/ClipVideo';
+import { ExpandableImage } from '@/components/ImageViewer';
+import { FileActionCells } from '@/components/FileActionCells';
 import { Example, Row } from '@/design/Example';
 import { mediaContentClass } from '@/lib/media-frame';
 import { CLIP, PICTURES, PICTURE_SIZE } from '@/test-data/media-sample';

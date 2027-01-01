@@ -1,14 +1,14 @@
-import { Select } from '@/components/Select/Select';
-import { FormLabel } from '@/components/FormLabel/FormLabel';
-import { ChevronIcon, PlusIcon } from '@/components/Icons/Icons';
+import { Select } from '@/components/Select';
+import { FormLabel } from '@/components/FormLabel';
+import { ChevronIcon, PlusIcon } from '@/components/Icons';
 import { useEffect, useState, type ReactNode } from 'react';
 import type { ProviderAdd, ProviderPreset } from '@/lib/wire.generated';
-import { ProviderMark } from '@/components/ProviderMark/ProviderMark';
-import { Button } from '@/components/Button/Button';
-import { Input } from '@/components/Input/Input';
-import { SearchInput } from '@/components/SearchInput/SearchInput';
-import { Item } from '@/components/Item/Item';
-import { Text } from '@/components/Text/Text';
+import { ProviderMark } from '@/components/ProviderMark';
+import { Button } from '@/components/Button';
+import { Input } from '@/components/Input';
+import { SearchInput } from '@/components/SearchInput';
+import { Item } from '@/components/Item';
+import { Text } from '@/components/Text';
 import { type ProviderAuth, presetHint } from '@/lib/provider-auth';
 import { providerField } from '@/components/AddProviderPicker/provider-field';
 

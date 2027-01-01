@@ -1,8 +1,8 @@
-import { Separator } from '@/components/Separator/Separator';
+import { Separator } from '@/components/Separator';
 import { imageMarker } from '@/lib/chip-reference';
-import { TimeLabel } from '@/components/TimeLabel/TimeLabel';
-import { PhaseMeta } from '@/components/PhaseMeta/PhaseMeta';
-import { Dialog, DialogContent } from '@/components/Dialog/Dialog';
+import { TimeLabel } from '@/components/TimeLabel';
+import { PhaseMeta } from '@/components/PhaseMeta';
+import { Dialog, DialogContent } from '@/components/Dialog';
 import { useTranscriptFold } from '@/lib/transcript-fold';
 import { useStepDisclosure } from '@/lib/step-disclosure';
 import { showPanelStart, trackStepHeight } from '@/lib/step-heading';
@@ -31,7 +31,7 @@ import { fetchArtifact } from '@/lib/artifact-fetch';
 import { useClock } from '@/lib/clock';
 import { ChunkHoldContext, useHoldChunk } from '@/lib/chunk-hold';
 import { councilRequestContent, councilSender } from '@/lib/council-request';
-import { Tabs } from '@/components/Tabs/Tabs';
+import { Tabs } from '@/components/Tabs';
 import { DocPreview, DocStack } from '@/scenes/DocArtifact/DocArtifact';
 import { FilesLine, TurnFilesProvider, UnnamedFiles } from '@/scenes/TurnFiles/TurnFiles';
 import { useAttachmentDoc } from '@/lib/attachment-doc';
@@ -42,10 +42,10 @@ import { LiveRunDialog, LiveRunRow } from '@/scenes/LiveArtifact/LiveArtifact';
 import { liveRunName } from '@/scenes/LiveArtifact/live-record';
 import { AppAttachmentRow, type AppFile } from '@/scenes/AppAttachment/AppAttachment';
 import { LiveView } from '@/scenes/LiveView/LiveView';
-import { SyntaxCodeBlock } from '@/components/SyntaxCodeBlock/SyntaxCodeBlock';
+import { SyntaxCodeBlock } from '@/components/SyntaxCodeBlock';
 import { languageOfPath } from '@/lib/syntax';
-import { JustifiedProse } from '@/components/JustifiedProse/JustifiedProse';
-import { InlineMarkdown, LocalAttachmentPreview, Markdown, type OpenAttachment } from '@/components/Markdown/Markdown';
+import { JustifiedProse } from '@/components/JustifiedProse';
+import { InlineMarkdown, LocalAttachmentPreview, Markdown, type OpenAttachment } from '@/components/Markdown';
 import {
   liveOwnerMatches,
   livePlacement,
@@ -61,11 +61,11 @@ import {
 } from '@/lib/transcript-display';
 import { isForkNotice, isLeaderCancelNotice } from '@/lib/transcript-outline';
 import { useStickyOverlay } from '@/lib/sticky-overlay';
-import { ActivityTargets } from '@/components/ActivityTargets/ActivityTargets';
+import { ActivityTargets } from '@/components/ActivityTargets';
 import { digestCaption } from '@/lib/digest-caption';
-import { LiveText } from '@/components/LiveText/LiveText';
+import { LiveText } from '@/components/LiveText';
 import { ShareToCouncil } from '@/scenes/ShareToCouncil/ShareToCouncil';
-import { AlertIcon, CircleCheckIcon, CircleXIcon, NewSpaceIcon, CodeIcon, ThinkingLevelIcon, ArrowOutIcon, LoadingIcon, ChevronIcon, ImageIcon, MoreIcon, PasteIcon, PauseIcon, PlayIcon, ReplyIcon } from '@/components/Icons/Icons';
+import { AlertIcon, CircleCheckIcon, CircleXIcon, NewSpaceIcon, CodeIcon, ThinkingLevelIcon, ArrowOutIcon, LoadingIcon, ChevronIcon, ImageIcon, MoreIcon, PasteIcon, PauseIcon, PlayIcon, ReplyIcon } from '@/components/Icons';
 import { archiveOpenVerb, keepArchive } from '@/lib/artifact-open';
 import { artifactShareVerb, shareArtifact } from '@/lib/artifact-share';
 import {
@@ -92,27 +92,27 @@ import {
   Button,
   InlineButton,
   LoadMore,
-} from '@/components/Button/Button';
+} from '@/components/Button';
 import { edgeIconClass } from '@/components/Button/button-variants';
 import { FOOTER_TITLE, THINKING_LABEL, iconSize } from '@/lib/ui/classes';
-import { CollapsibleTrigger, CollapsibleContent } from '@/components/Collapsible/Collapsible';
-import { Item } from '@/components/Item/Item';
-import { PROSE, Text } from '@/components/Text/Text';
+import { CollapsibleTrigger, CollapsibleContent } from '@/components/Collapsible';
+import { Item } from '@/components/Item';
+import { PROSE, Text } from '@/components/Text';
 import { councilMarkdown } from '@/lib/council-markdown';
 import { inlineChip } from '@/lib/ui/inline-chip-variants';
-import { FileReferenceChip } from '@/components/FileReferenceChip/FileReferenceChip';
+import { FileReferenceChip } from '@/components/FileReferenceChip';
 import { leadingCommand, SlashCatalog } from '@/lib/slash-catalog';
-import { CommandChip } from '@/components/CommandChip/CommandChip';
+import { CommandChip } from '@/components/CommandChip';
 import { copyWithPastes, parseUserMessage, pasteChipLabel, type UserMessagePart } from '@/lib/paste';
 import { useMediaMatch } from '@/lib/fit-rows';
 import { NARROW_SCREEN } from '@/lib/transcript-outline';
 import { MENU_WIDTH } from '@/lib/ui/menu-sizes';
 import { framedPosition, menuPosition, type MenuPosition } from '@/lib/anchored-menu';
-import { TranscriptDetails } from '@/components/TranscriptDetails/TranscriptDetails';
-import { Popover, PopoverContent } from '@/components/Popover/Popover';
+import { TranscriptDetails } from '@/components/TranscriptDetails';
+import { Popover, PopoverContent } from '@/components/Popover';
 import { fenceMarks, isLiteralLine, joinChips, plainMarkdown } from '@/lib/markdown-source';
 import { messageLinkParts } from '@/lib/message-links';
-import { LinkedText } from '@/components/LinkedText/LinkedText';
+import { LinkedText } from '@/components/LinkedText';
 import { ProseLanguage, textLanguage } from '@/lib/text-language';
 import { useOpenPath } from '@/lib/open-path';
 import { sessionWasStopped } from '@/lib/fleet';
@@ -155,7 +155,7 @@ import {
 import { speechOutput } from '@/lib/speech';
 import { recordingPeaks } from '@/lib/waveform';
 import type { SpokenTrack } from '@/lib/speech';
-import { ExpandableImage, ImageViewer } from '@/components/ImageViewer/ImageViewer';
+import { ExpandableImage, ImageViewer } from '@/components/ImageViewer';
 import { GalleryOpenedContext } from '@/lib/gallery-state';
 import {
   mediaContentClass,
@@ -167,13 +167,13 @@ import {
 } from '@/lib/media-frame';
 import { mediaStreamSrc } from '@/lib/media-stream';
 import type { ViewLiveOwner } from '@/lib/wire.generated';
-import { AudioWaveform } from '@/components/AudioWaveform/AudioWaveform';
-import { ClipVideo } from '@/components/ClipVideo/ClipVideo';
-import { MediaCarousel, MediaTile } from '@/components/MediaCarousel/MediaCarousel';
-import { MediaPlate } from '@/components/MediaPlate/MediaPlate';
-import { MediaRecording } from '@/components/MediaRecording/MediaRecording';
-import { FileActionCells } from '@/components/FileActionCells/FileActionCells';
-import { RecordingPlayer } from '@/components/RecordingPlayer/RecordingPlayer';
+import { AudioWaveform } from '@/components/AudioWaveform';
+import { ClipVideo } from '@/components/ClipVideo';
+import { MediaCarousel, MediaTile } from '@/components/MediaCarousel';
+import { MediaPlate } from '@/components/MediaPlate';
+import { MediaRecording } from '@/components/MediaRecording';
+import { FileActionCells } from '@/components/FileActionCells';
+import { RecordingPlayer } from '@/components/RecordingPlayer';
 import { mediaMeta, mediaSummary } from '@/lib/media-info';
 import { cn } from '@/lib/utils';
 import {

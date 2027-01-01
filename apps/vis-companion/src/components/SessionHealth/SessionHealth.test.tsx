@@ -7,7 +7,7 @@ import { STORY_SESSION_HEALTH, STORY_HEALTH_USAGE, STORY_SESSION_ROW } from '@/t
 import { humanizeCount } from '@/lib/usage';
 import healthCases from '../../../../../contract/fixtures/session-health.json';
 import type { RequestHealth } from '@/lib/wire.generated';
-import { SessionStatsPanel } from '@/components/SessionStatsPanel/SessionStatsPanel';
+import { SessionStatsPanel } from '@/components/SessionStatsPanel';
 
 function paint(health: RequestHealth | undefined = STORY_SESSION_HEALTH) {
   return render(

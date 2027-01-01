@@ -2,7 +2,7 @@ import { useChunkDisclosure } from '@/lib/chunk-hold';
 // @vitest-environment jsdom
 import { act, render } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { AgentTeam } from '@/components/AgentTeam/AgentTeam';
+import { AgentTeam } from '@/components/AgentTeam';
 import { AssistantMessage, TranscriptChunk } from './ChatContent';
 import type { HeldTurn } from '@/lib/types';
 import { storyTrace } from '@/test-data/steps';

@@ -1,5 +1,5 @@
 import { type ReactNode } from 'react';
-import { SettingsPanel } from '@/components/SettingsPanel/SettingsPanel';
+import { SettingsPanel } from '@/components/SettingsPanel';
 
 export function ConnectionPanel({ machine, children }: { machine?: string; children: ReactNode }) {
   return (

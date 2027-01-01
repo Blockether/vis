@@ -2,7 +2,7 @@
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { ProviderPreset } from '@/lib/wire.generated';
-import { AddProviderBand, AddProviderPicker } from '@/components/AddProviderPicker/AddProviderPicker';
+import { AddProviderBand, AddProviderPicker } from '@/components/AddProviderPicker';
 import { type ProviderAuth } from '@/lib/provider-auth';
 
 afterEach(cleanup);

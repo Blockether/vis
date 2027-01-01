@@ -1,11 +1,11 @@
-import { Input } from '@/components/Input/Input';
+import { Input } from '@/components/Input';
 import { useContext, useEffect, useEffectEvent, useRef, useState, type ReactNode } from 'react';
 import { isRetryable, type AppActionResult, type AppActionStatus } from '@/lib/app-actions';
 import { LIVE_MESSAGE_CHARS, isBlankDraft } from '@/lib/live-view';
 import { isSubmitEnter } from '@/lib/keyboard';
 import { ReviewEditorContext, useReviewState } from '@/lib/review-memory';
-import { DraftSubmit } from '@/components/DraftActions/DraftActions';
-import { ActionStatus } from '@/components/ActionStatus/ActionStatus';
+import { DraftSubmit } from '@/components/DraftActions';
+import { ActionStatus } from '@/components/ActionStatus';
 
 function saveLabel(label: string, status: AppActionStatus, conflict: boolean) {
   return conflict ? 'Retry save' : isRetryable(status) ? 'Retry' : label;

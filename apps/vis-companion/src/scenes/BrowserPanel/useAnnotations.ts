@@ -1,6 +1,6 @@
 import { useEffect, useEffectEvent, useMemo, useRef, useState, type RefObject } from 'react';
-import type { BrowserComment } from '@/components/BrowserComments/BrowserComments';
-import type { PageHandle } from '@/components/DesktopPage/DesktopPage';
+import type { BrowserComment } from '@/components/BrowserComments';
+import type { PageHandle } from '@/components/DesktopPage';
 import { pickerTheme, readBounds, readSelection, type PickerPosition, type PagePin, type ParentAction, type Selection } from '@/lib/browser-annotations';
 import { record } from '@/lib/unchecked';
 

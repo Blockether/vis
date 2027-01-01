@@ -1,7 +1,7 @@
 import { useState } from 'react';
-import { Button } from '@/components/Button/Button';
-import { ArchiveIcon, PencilIcon, PinIcon, TrashIcon } from '@/components/Icons/Icons';
-import { Switch } from '@/components/Switch/Switch';
+import { Button } from '@/components/Button';
+import { ArchiveIcon, PencilIcon, PinIcon, TrashIcon } from '@/components/Icons';
+import { Switch } from '@/components/Switch';
 import { Example, Row } from '@/design/Example';
 import { SwipeActions } from './SwipeActions';
 

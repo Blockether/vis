@@ -22,7 +22,7 @@ vi.mock('@capacitor/app', () => ({
 }));
 
 import { renderApp } from './app-harness';
-import { Dialog } from '@/components/Dialog/Dialog';
+import { Dialog } from '@/components/Dialog';
 import { listSession } from '@/scenes/Sessions/sessions-screen-harness';
 import { sessionAgent } from './test-wire';
 

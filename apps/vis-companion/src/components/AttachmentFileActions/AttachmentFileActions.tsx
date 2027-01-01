@@ -1,8 +1,8 @@
 import { type ReactNode, useEffect, useRef, useState } from 'react';
-import { Button } from '@/components/Button/Button';
+import { Button } from '@/components/Button';
 import { downloadArtifact } from '@/lib/artifact-share';
 import { ObjectUrl } from '@/lib/object-url';
-import { PdfReader } from '@/components/PdfReader/PdfReader';
+import { PdfReader } from '@/components/PdfReader';
 
 const MAX_PREVIEW_BYTES = 20 * 1024 * 1024;
 const TEXT_PREVIEW_BYTES = 256 * 1024;

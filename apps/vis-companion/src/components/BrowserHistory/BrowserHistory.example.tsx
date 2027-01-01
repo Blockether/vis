@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { Button } from '@/components/Button/Button';
+import { Button } from '@/components/Button';
 import { Example, Row } from '@/design/Example';
 import type { BrowserVisit } from '@/lib/browser-history';
 import { BrowserHistory } from './BrowserHistory';

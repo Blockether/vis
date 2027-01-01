@@ -12,9 +12,9 @@ import { openPdf, type PdfPages, type PdfRangeSource, type RenderedPage } from '
 import { FIT_SCALE, type Transform } from '@/lib/zoom-pan';
 import { isKeyboardInputElement } from '@/lib/viewport';
 import { useZoomPan, ZOOM_FRAME_CLASS, ZOOMED_CLASS } from '@/lib/zoom-surface';
-import { Button } from '@/components/Button/Button';
-import type { DocumentChrome } from '@/components/MarkdownArtifact/MarkdownArtifact';
-import { ChevronIcon, MinusIcon, PlusIcon } from '@/components/Icons/Icons';
+import { Button } from '@/components/Button';
+import type { DocumentChrome } from '@/components/MarkdownArtifact';
+import { ChevronIcon, MinusIcon, PlusIcon } from '@/components/Icons';
 import { rasterScale } from './pdf-raster';
 
 /** How long a zoom has to rest before the page is drawn again at its new density. */

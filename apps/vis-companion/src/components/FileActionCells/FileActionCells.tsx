@@ -3,10 +3,10 @@ import { artifactShareVerb, shareArtifact } from '@/lib/artifact-share';
 import { isZipMedia } from '@/lib/artifacts';
 import { useState, type ReactNode } from 'react';
 import { type FileVerb } from '@/lib/artifact-save';
-import { ArrowOutIcon, CircleXIcon, DownloadIcon, ShareIcon } from '@/components/Icons/Icons';
-import { DropdownMenuItem } from '@/components/DropdownMenu/DropdownMenu';
+import { ArrowOutIcon, CircleXIcon, DownloadIcon, ShareIcon } from '@/components/Icons';
+import { DropdownMenuItem } from '@/components/DropdownMenu';
 import { COMPACT_MENU } from '@/lib/ui/menu-sizes';
-import { Button } from '@/components/Button/Button';
+import { Button } from '@/components/Button';
 import { iconSize } from '@/lib/ui/classes';
 
 /** The verb a running or failed press belongs to. */

@@ -1,8 +1,8 @@
 import { useAbortableLoad } from '@/lib/use-abortable-load';
 import { memo, useCallback, useState } from 'react';
-import { Text } from '@/components/Text/Text';
+import { Text } from '@/components/Text';
 import { readArtifactText } from '@/lib/text-reader';
-import { TextBody } from '@/components/TextBody/TextBody';
+import { TextBody } from '@/components/TextBody';
 
 /** The artifact, loaded then rendered. Mirrors `DocFrame`'s contract. */
 export const TextFrame = memo(function TextFrame({

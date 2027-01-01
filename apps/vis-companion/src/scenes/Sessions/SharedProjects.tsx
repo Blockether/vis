@@ -1,9 +1,9 @@
 import { createContext, useCallback, useContext, useEffect, useId, useRef, useState, type ReactNode } from 'react';
-import { ShareIcon } from '@/components/Icons/Icons';
+import { ShareIcon } from '@/components/Icons';
 import { LIST_MARK } from '@/lib/ui/navigator-style';
-import { SectionHeader } from '@/components/SectionHeader/SectionHeader';
-import { Button } from '@/components/Button/Button';
-import { Dialog, DialogContent } from '@/components/Dialog/Dialog';
+import { SectionHeader } from '@/components/SectionHeader';
+import { Button } from '@/components/Button';
+import { Dialog, DialogContent } from '@/components/Dialog';
 import { sessionTitle } from '@/lib/draft-messages';
 import type { GatewayClient } from '@/lib/gateway';
 import { loadSigner } from '@/lib/identity-attach';

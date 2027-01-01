@@ -1,4 +1,4 @@
-import { FolderIcon } from '@/components/Icons/Icons';
+import { FolderIcon } from '@/components/Icons';
 import { Example } from '@/design/Example';
 import { IconText } from './IconText';
 

@@ -1,6 +1,6 @@
 import { useState } from 'react';
-import { Button } from '@/components/Button/Button';
-import { Text } from '@/components/Text/Text';
+import { Button } from '@/components/Button';
+import { Text } from '@/components/Text';
 import { Example, Row } from '@/design/Example';
 import { ConversationTranscript } from './ConversationTranscript';
 

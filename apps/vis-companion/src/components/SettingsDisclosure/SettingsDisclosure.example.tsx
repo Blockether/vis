@@ -1,6 +1,6 @@
 import { useState } from 'react';
-import { SpeakerIcon } from '@/components/Icons/Icons';
-import { Text } from '@/components/Text/Text';
+import { SpeakerIcon } from '@/components/Icons';
+import { Text } from '@/components/Text';
 import { Example } from '@/design/Example';
 import { iconSize } from '@/lib/ui/classes';
 import { SettingsDisclosure } from './SettingsDisclosure';

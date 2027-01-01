@@ -1,5 +1,5 @@
 import { useEffect, useEffectEvent, useState } from 'react';
-import { Toggle } from '@/components/Toggle/Toggle';
+import { Toggle } from '@/components/Toggle';
 import { GatewayError, type GatewayClient } from '@/lib/gateway';
 import { useSessionActive } from '@/lib/session-active';
 import type { ClientCallResult, ClientCalls, PluginManifest } from '@/lib/wire.generated';

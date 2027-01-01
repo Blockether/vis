@@ -1,5 +1,5 @@
 import { useId, type ReactNode } from 'react';
-import { CollapsibleTrigger, CollapsibleContent } from '@/components/Collapsible/Collapsible';
+import { CollapsibleTrigger, CollapsibleContent } from '@/components/Collapsible';
 
 export function ViewCollapsible({ label, description, icon, isOpen, onToggle, children }: {
   label: ReactNode; description?: string; icon?: ReactNode; isOpen: boolean;

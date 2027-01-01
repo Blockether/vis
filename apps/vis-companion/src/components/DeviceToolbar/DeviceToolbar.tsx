@@ -1,9 +1,9 @@
 import { viewports } from '@/lib/browser-viewport';
-import type { Viewport } from '@/components/PageSurface/PageSurface';
-import { CloseIcon, RotateLeftIcon } from '@/components/Icons/Icons';
-import { Button } from '@/components/Button/Button';
-import { CommitInput } from '@/components/Input/Input';
-import { Select } from '@/components/Select/Select';
+import type { Viewport } from '@/components/PageSurface';
+import { CloseIcon, RotateLeftIcon } from '@/components/Icons';
+import { Button } from '@/components/Button';
+import { CommitInput } from '@/components/Input';
+import { Select } from '@/components/Select';
 
 const dimensions = [
   { value: 'responsive', label: 'Responsive' },

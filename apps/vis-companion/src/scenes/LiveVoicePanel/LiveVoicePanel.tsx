@@ -1,4 +1,4 @@
-import { Item } from '@/components/Item/Item';
+import { Item } from '@/components/Item';
 import { useCallback, useEffect, useEffectEvent, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { Capacitor } from '@capacitor/core';
@@ -11,10 +11,10 @@ import {
   SpeakerIcon,
   SpeakerMutedIcon,
   StopIcon,
-} from '@/components/Icons/Icons';
-import { Button } from '@/components/Button/Button';
-import { StatusLines, type StatusLine } from '@/components/StatusLines/StatusLines';
-import { Checkbox } from '@/components/Checkbox/Checkbox';
+} from '@/components/Icons';
+import { Button } from '@/components/Button';
+import { StatusLines, type StatusLine } from '@/components/StatusLines';
+import { Checkbox } from '@/components/Checkbox';
 import {
   createLiveVoiceAudio,
   liveVoiceDeviceReason,

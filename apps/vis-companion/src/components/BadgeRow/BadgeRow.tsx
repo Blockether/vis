@@ -1,8 +1,8 @@
-import { InlineMarkdown } from '@/components/Markdown/Markdown';
+import { InlineMarkdown } from '@/components/Markdown';
 import { TONE_WORD } from '@/lib/view-ink';
 import type { ViewBadgeItem } from '@/lib/wire.generated';
-import { LineMark } from '@/components/ToneMark/ToneMark';
-import { EmptyDetail } from '@/components/EmptyDetail/EmptyDetail';
+import { LineMark } from '@/components/ToneMark';
+import { EmptyDetail } from '@/components/EmptyDetail';
 
 /** Short labels side by side (`badge`). The mark says the tone; only a failure colours its word. */
 export function BadgeRow({ badges }: { badges: ViewBadgeItem[] }) {

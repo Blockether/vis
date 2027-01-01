@@ -10,9 +10,9 @@ import {
 } from 'react';
 import { createPortal } from 'react-dom';
 import { cn } from '@/lib/utils';
-import { ButtonBase } from '@/components/Button/Button';
+import { ButtonBase } from '@/components/Button';
 import { useBackLayer } from '@/lib/edge-back';
-import { DropdownChevronIcon } from '@/components/Icons/Icons';
+import { DropdownChevronIcon } from '@/components/Icons';
 import { dropdownRow, dropdownSurface } from '@/components/DropdownMenu/dropdown-menu-variants';
 import { selectVariants } from './select-variants';
 import { showOption, useAnchoredLayer } from '@/lib/ui/use-anchored-layer';

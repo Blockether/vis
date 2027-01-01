@@ -4,7 +4,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { pointing } from '@/test-pointer';
 import { SwipeActions } from './SwipeActions';
-import { PencilIcon, TrashIcon } from '@/components/Icons/Icons';
+import { PencilIcon, TrashIcon } from '@/components/Icons';
 
 /** One row with a Rename and a danger-toned Delete, and a title that opens the session. */
 function setup() {

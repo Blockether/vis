@@ -4,10 +4,10 @@ import { memo, useContext, useEffect, useMemo, useState } from 'react';
 import { commentLines, fileCommentsPrompt } from '@/lib/file-comments';
 import type { FilePreview } from '@/lib/wire.generated';
 import { FileLines, type LineComments } from '@/scenes/FileView/FileView';
-import type { DocumentChrome } from '@/components/MarkdownArtifact/MarkdownArtifact';
+import type { DocumentChrome } from '@/components/MarkdownArtifact';
 import { readArtifactText } from '@/lib/text-reader';
-import { Button } from '@/components/Button/Button';
-import { Text } from '@/components/Text/Text';
+import { Button } from '@/components/Button';
+import { Text } from '@/components/Text';
 
 /** The lines of a text as the window the file reader paints. */
 function codeWindow(name: string, text: string): Extract<FilePreview, { kind: 'text' }> {

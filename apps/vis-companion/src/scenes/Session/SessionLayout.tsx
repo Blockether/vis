@@ -1,4 +1,4 @@
-import { ConversationLayout } from '@/components/ConversationLayout/ConversationLayout';
+import { ConversationLayout } from '@/components/ConversationLayout';
 import { TeamView } from '@/components/AgentTeam/team-view';
 import { ExportChoices } from '@/scenes/SessionExportMenu/SessionExportMenu';
 import { BrowserSession, BrowserDock } from '@/scenes/BrowserSession/BrowserSession';
@@ -14,7 +14,7 @@ import { nextActiveFile, withOpenFile, type OpenFile } from '@/lib/open-files';
 import { FilePanel } from '@/scenes/FilePanel/FilePanel';
 import { HumanInputPrompt } from '@/scenes/HumanInputPrompt/HumanInputPrompt';
 import { LivePanel } from '@/scenes/LivePanel/LivePanel';
-import { PasteEditor } from '@/components/PasteEditor/PasteEditor';
+import { PasteEditor } from '@/components/PasteEditor';
 import { PromptAudit } from '@/scenes/PromptAudit/PromptAudit';
 import { SessionAppSlot } from '@/scenes/SessionAppSlot/SessionAppSlot';
 import { SessionHeader } from '@/scenes/SessionHeader/SessionHeader';

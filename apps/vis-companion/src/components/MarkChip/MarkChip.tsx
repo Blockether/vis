@@ -1,9 +1,9 @@
 import { designLabel } from '@/lib/paste';
-import { FileReferenceChip } from '@/components/FileReferenceChip/FileReferenceChip';
-import { Button } from '@/components/Button/Button';
+import { FileReferenceChip } from '@/components/FileReferenceChip';
+import { Button } from '@/components/Button';
 import { iconSize } from '@/lib/ui/classes';
 import { keepKeyboard } from '@/lib/keyboard';
-import { ImageIcon, PasteIcon, ViewOptionsIcon } from '@/components/Icons/Icons';
+import { ImageIcon, PasteIcon, ViewOptionsIcon } from '@/components/Icons';
 
 /** One composer marker that stands for staged content: a file, picture or long paste. */
 export type ComposerMark = {

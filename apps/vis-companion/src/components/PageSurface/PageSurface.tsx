@@ -1,7 +1,7 @@
 import { useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import type { PageLayout } from '@/lib/browser-proxy';
 import { fitViewport, type BrowserViewport } from '@/lib/browser-viewport';
-import { DeviceToolbar } from '@/components/DeviceToolbar/DeviceToolbar';
+import { DeviceToolbar } from '@/components/DeviceToolbar';
 
 export type Viewport = BrowserViewport | 'width' | null;
 type Size = { width: number; height: number };

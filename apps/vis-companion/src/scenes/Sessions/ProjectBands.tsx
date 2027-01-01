@@ -9,14 +9,14 @@ import {
   type ReactNode,
   type Ref,
 } from 'react';
-import { EditableNameField } from '@/components/EditableName/EditableName';
-import { HeaderActions, SectionHeader } from '@/components/SectionHeader/SectionHeader';
+import { EditableNameField } from '@/components/EditableName';
+import { HeaderActions, SectionHeader } from '@/components/SectionHeader';
 import { HEADER_COUNTS, HOVER_MARK, CONTEXT_TRIGGER, LIST_MARK } from '@/lib/ui/navigator-style';
-import { ProjectCrumb } from '@/components/ProjectCrumb/ProjectCrumb';
+import { ProjectCrumb } from '@/components/ProjectCrumb';
 import { LIST_EDGE_END, sessionStatusTone } from '@/lib/ui/navigator-style';
-import { Checkbox } from '@/components/Checkbox/Checkbox';
-import { ChevronIcon, DotsIcon, LoadingIcon, FolderIcon, NewSessionIcon } from '@/components/Icons/Icons';
-import { Button, LoadMore } from '@/components/Button/Button';
+import { Checkbox } from '@/components/Checkbox';
+import { ChevronIcon, DotsIcon, LoadingIcon, FolderIcon, NewSessionIcon } from '@/components/Icons';
+import { Button, LoadMore } from '@/components/Button';
 import { ALL_SPACES } from '@/lib/gateway';
 import { machineKey } from '@/lib/fleet';
 import { Users, MessageSquare } from 'lucide-react';

@@ -1,6 +1,6 @@
 import { useState } from 'react';
-import { Button } from '@/components/Button/Button';
-import { SearchHeading, SearchResultRows } from '@/components/SearchResultRows/SearchResultRows';
+import { Button } from '@/components/Button';
+import { SearchHeading, SearchResultRows } from '@/components/SearchResultRows';
 import { Example } from '@/design/Example';
 import { SessionSearchDialog } from './SessionSearchDialog';
 

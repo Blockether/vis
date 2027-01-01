@@ -9,7 +9,7 @@ import { SessionEventsContext } from '@/lib/session-events';
 import { SessionSubscriptionHub } from '@/lib/subscriptions';
 import type { AgentsAgent } from '@/lib/wire.generated';
 import type { EventOf, SseEvent, HeldTurn, HeldBlock } from '@/lib/types';
-import { AgentDock } from '@/components/AgentDock/AgentDock';
+import { AgentDock } from '@/components/AgentDock';
 import { stageGraph, stageLayout } from './team-stages';
 import { TeamArrows, TeamView as TeamViewContext } from './team-view';
 import { AgentTeam } from './AgentTeam';

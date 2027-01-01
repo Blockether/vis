@@ -2,10 +2,10 @@
 import { act, render } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { UserMessage } from '@/scenes/ChatContent/ChatContent';
-import { Markdown } from '@/components/Markdown/Markdown';
+import { Markdown } from '@/components/Markdown';
 import { JustifiedProse } from './JustifiedProse';
 import { ProseLanguage } from '@/lib/text-language';
-import { PROSE } from '@/components/Text/Text';
+import { PROSE } from '@/components/Text';
 
 /** Every glyph and natural space is this wide; every line is this tall. */
 const CHAR = 8;

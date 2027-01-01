@@ -1,6 +1,6 @@
 import { inlineChip } from '@/lib/ui/inline-chip-variants';
 import type { SlashCommand } from '@/lib/types';
-import { SlashIcon } from '@/components/Icons/Icons';
+import { SlashIcon } from '@/components/Icons';
 
 function commandLabel(name: string) {
   return name.replace(/^\//, '').toUpperCase();

@@ -4,11 +4,11 @@ import { layoutViewport } from '@/lib/viewport-metrics';
 import { menuPosition, type MenuPosition } from '@/lib/anchored-menu';
 import { hasHardwarePointer } from '@/lib/pointer';
 import type { VisualPick } from '@/lib/visualization-selection';
-import { Button } from '@/components/Button/Button';
-import { CloseIcon } from '@/components/Icons/Icons';
+import { Button } from '@/components/Button';
+import { CloseIcon } from '@/components/Icons';
 import { iconSize } from '@/lib/ui/classes';
-import { DraftEditor } from '@/components/DraftEditor/DraftEditor';
-import { Popover, PopoverContent } from '@/components/Popover/Popover';
+import { DraftEditor } from '@/components/DraftEditor';
+import { Popover, PopoverContent } from '@/components/Popover';
 
 export function VisualizationComment({ pick, members, unselect, frame, box, change, close }: {
   pick: VisualPick;

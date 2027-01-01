@@ -1,6 +1,6 @@
 import { useEffect } from 'react';
-import { PlusIcon, MicIcon, SendIcon } from '@/components/Icons/Icons';
-import { Button } from '@/components/Button/Button';
+import { PlusIcon, MicIcon, SendIcon } from '@/components/Icons';
+import { Button } from '@/components/Button';
 import { QueuedTurnsTray } from '@/scenes/QueuedTurnsTray/QueuedTurnsTray';
 import { QueueEditDialog } from '@/scenes/QueueEditDialog/QueueEditDialog';
 import { collapsePastePlaceholders, createComposerPaste, expandPastePlaceholders } from '@/lib/paste';

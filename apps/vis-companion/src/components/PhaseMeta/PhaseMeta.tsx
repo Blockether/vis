@@ -1,6 +1,6 @@
-import { Separator } from '@/components/Separator/Separator';
+import { Separator } from '@/components/Separator';
 import type { ReactNode } from 'react';
-import { TimeLabel } from '@/components/TimeLabel/TimeLabel';
+import { TimeLabel } from '@/components/TimeLabel';
 
 /**
  * The right end of a phase line: the controls, the iteration and the clock, with a divider between them.

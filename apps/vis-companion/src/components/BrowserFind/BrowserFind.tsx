@@ -1,8 +1,8 @@
 import { useEffect, useRef, useState, type RefObject } from 'react';
-import { Button } from '@/components/Button/Button';
-import { Input } from '@/components/Input/Input';
-import { KeyArrowIcon } from '@/components/Icons/Icons';
-import type { PageHandle } from '@/components/DesktopPage/DesktopPage';
+import { Button } from '@/components/Button';
+import { Input } from '@/components/Input';
+import { KeyArrowIcon } from '@/components/Icons';
+import type { PageHandle } from '@/components/DesktopPage';
 
 type Props = {
   native: RefObject<PageHandle | null>;

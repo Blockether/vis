@@ -1,7 +1,7 @@
 import { useRef, useState } from 'react';
-import { ChevronIcon } from '@/components/Icons/Icons';
-import { Button } from '@/components/Button/Button';
-import { EditableNameField } from '@/components/EditableName/EditableName';
+import { ChevronIcon } from '@/components/Icons';
+import { Button } from '@/components/Button';
+import { EditableNameField } from '@/components/EditableName';
 
 /**
  * Compact navigation over ONE set — a project's sessions, or its wall of bands:

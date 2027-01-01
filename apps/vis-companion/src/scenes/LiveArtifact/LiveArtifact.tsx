@@ -25,9 +25,9 @@ import { type LiveRecord } from '@/lib/live-view';
 import { useStickyOverlay } from '@/lib/sticky-overlay';
 import type { IterationAttachment } from '@/lib/wire.generated';
 import { LiveViewPanel, RunDialog } from '@/scenes/LiveView/LiveView';
-import { Text } from '@/components/Text/Text';
-import { Item } from '@/components/Item/Item';
-import { Button } from '@/components/Button/Button';
+import { Text } from '@/components/Text';
+import { Item } from '@/components/Item';
+import { Button } from '@/components/Button';
 import { liveVerdictLine, readLiveRecord, liveRunName } from './live-record';
 
 /**

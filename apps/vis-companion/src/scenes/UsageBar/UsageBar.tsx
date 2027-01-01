@@ -1,16 +1,16 @@
 import { useEffect, useState } from 'react';
 import { SessionStatistics } from '@/scenes/SessionStatistics/SessionStatistics';
 import { KeepAwake } from '@/scenes/KeepAwake/KeepAwake';
-import { ProviderMark } from '@/components/ProviderMark/ProviderMark';
+import { ProviderMark } from '@/components/ProviderMark';
 import { ResourcePanel } from '@/scenes/ResourcePanel/ResourcePanel';
 import { useClock } from '@/lib/clock';
 import { onProviderAuthChange, ROUTER_TTL_MS, type GatewayClient } from '@/lib/gateway';
 import type { ProviderLimitRow, RouterProvider } from '@/lib/wire.generated';
 import { onAway, onWake } from '@/lib/wake';
-import { AppIcon, ChevronIcon } from '@/components/Icons/Icons';
+import { AppIcon, ChevronIcon } from '@/components/Icons';
 import { useProviderFleet } from '@/hooks/useProviderAuth';
-import { ButtonBase } from '@/components/Button/Button';
-import { Popover, PopoverContent } from '@/components/Popover/Popover';
+import { ButtonBase } from '@/components/Button';
+import { Popover, PopoverContent } from '@/components/Popover';
 
 function resetIn(ms: number) {
   const minutes = Math.max(1, Math.floor(ms / 60_000));

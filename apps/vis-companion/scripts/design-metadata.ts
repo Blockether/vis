@@ -52,11 +52,12 @@ export function designMetadata(root: string, watch?: (file: string) => void) {
     const open = files(component);
     const binding = sharedBindings.get(component);
     if (binding?.kind === 'inherited') open.push(binding.variables.join(' '));
-    if (binding?.kind === 'child' && source(component).includes('@/components/' + binding.component + '/')) {
+    const children = [...source(component).matchAll(/from ['"]@\/components\/(\w+)['"]/g)].map(match => match[1]);
+    if (binding?.kind === 'child' && children.includes(binding.component)) {
       open.push(...files(binding.component));
     }
     if (!binding && !styles[`../components/${component}/${component}.css`]) {
-      for (const [, child] of source(component).matchAll(/from '@\/components\/(\w+)\//g)) open.push(styles[`../components/${child}/${child}.css`] ?? '');
+      for (const child of children) open.push(styles[`../components/${child}/${child}.css`] ?? '');
     }
     const found = new Set<string>();
     for (let text = open.pop(); text !== undefined; text = open.pop()) {

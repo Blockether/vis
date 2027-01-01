@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { Example } from '@/design/Example';
-import { Radio } from '@/components/Radio/Radio';
+import { Radio } from '@/components/Radio';
 import { Item, ItemGroup } from './Item';
 
 export const group = 'Controls';

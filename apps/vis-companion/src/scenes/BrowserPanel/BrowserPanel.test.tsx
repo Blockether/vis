@@ -5,7 +5,7 @@ import { afterEach, expect, it, vi } from 'vitest';
 import { setPrivateLinkRoute } from '@/lib/private-links';
 import { BrowserDraft, useBrowserDraft } from '@/lib/browser-review';
 import type { ComposerPaste } from '@/lib/paste';
-import type { PageEvent } from '@/components/DesktopPage/DesktopPage';
+import type { PageEvent } from '@/components/DesktopPage';
 import { SessionSidebar } from '@/scenes/SessionSidebar/SessionSidebar';
 
 function Sidebar({ sid, space }: { sid: string; space?: string }) {

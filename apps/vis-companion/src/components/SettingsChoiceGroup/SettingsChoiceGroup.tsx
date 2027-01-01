@@ -1,8 +1,8 @@
-import { SaveIndicator } from '@/components/SaveIndicator/SaveIndicator';
+import { SaveIndicator } from '@/components/SaveIndicator';
 import { type SaveStatus } from '@/lib/ui/use-save-status';
 import { useId, type ReactNode } from 'react';
 import { IsNestedChoice } from '@/components/Item/item-context';
-import { Text } from '@/components/Text/Text';
+import { Text } from '@/components/Text';
 import { cn } from '@/lib/utils';
 
 export function SettingsChoiceGroup({

@@ -12,8 +12,8 @@ import { spaceRow } from '@/test-wire';
 const renders = vi.hoisted(() => new Map<string, number>());
 
 // Count the renders of each row behind the same memo as the real row.
-vi.mock('@/components/SessionRow/SessionRow', async (importOriginal) => {
-  const actual = await importOriginal<typeof import('@/components/SessionRow/SessionRow')>();
+vi.mock('@/components/SessionRow', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@/components/SessionRow')>();
   const Counted = memo((props: ComponentProps<typeof actual.SessionRow>) => {
     renders.set(props.session.id, (renders.get(props.session.id) ?? 0) + 1);
     return <actual.SessionRow {...props} />;

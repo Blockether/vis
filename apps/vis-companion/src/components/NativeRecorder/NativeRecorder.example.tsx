@@ -1,6 +1,6 @@
 import { useRef, useState } from 'react';
-import { Button } from '@/components/Button/Button';
-import { CameraIcon, MicIcon, RecordScreenIcon } from '@/components/Icons/Icons';
+import { Button } from '@/components/Button';
+import { CameraIcon, MicIcon, RecordScreenIcon } from '@/components/Icons';
 import { Example } from '@/design/Example';
 import type { CaptureKind } from '@/lib/native-recording';
 import { iconSize } from '@/lib/ui/classes';

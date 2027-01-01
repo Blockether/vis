@@ -2,8 +2,8 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { changeSpaceAccess, spaceAccess, type SpaceAccess, type SpacePerson } from '@/lib/identity-chat';
 import { readerAt, ROLE } from '@/lib/identity-transport';
 import { refreshSharedSpaces } from '@/lib/use-shared-spaces';
-import { Button } from '@/components/Button/Button';
-import { Dialog, DialogContent } from '@/components/Dialog/Dialog';
+import { Button } from '@/components/Button';
+import { Dialog, DialogContent } from '@/components/Dialog';
 
 export function ShareSpaceDialog({ local, owner, onClose }: { local: string; owner: string; onClose: () => void }) {
   const [access, setAccess] = useState<SpaceAccess | 'failed'>();

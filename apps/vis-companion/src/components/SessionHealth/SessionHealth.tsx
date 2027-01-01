@@ -1,8 +1,8 @@
 import { useId, useState } from 'react';
 import { humanizeCount } from '@/lib/usage';
 import type { RequestHealth } from '@/lib/wire.generated';
-import { CollapsibleTrigger, CollapsibleContent } from '@/components/Collapsible/Collapsible';
-import { Text } from '@/components/Text/Text';
+import { CollapsibleTrigger, CollapsibleContent } from '@/components/Collapsible';
+import { Text } from '@/components/Text';
 
 /** Signed change between two measured inputs: `-23.5k` shortened, `+1.2k` grown. */
 function netChange(before: number, after: number): string {

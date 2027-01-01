@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
-import { Button } from '@/components/Button/Button';
-import { Tabs } from '@/components/Tabs/Tabs';
-import { RefreshIcon } from '@/components/Icons/Icons';
+import { Button } from '@/components/Button';
+import { Tabs } from '@/components/Tabs';
+import { RefreshIcon } from '@/components/Icons';
 import type { Diagnostic } from '@/lib/useBrowserPage';
 
 const panels = [

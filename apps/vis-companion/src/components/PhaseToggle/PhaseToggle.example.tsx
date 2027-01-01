@@ -1,7 +1,7 @@
 import { useId, useState, type ReactNode } from 'react';
-import { TeamPhase } from '@/components/AgentDock/AgentDock';
-import { CollapsibleContent } from '@/components/Collapsible/Collapsible';
-import { CircleXIcon, ListIcon } from '@/components/Icons/Icons';
+import { TeamPhase } from '@/components/AgentDock';
+import { CollapsibleContent } from '@/components/Collapsible';
+import { CircleXIcon, ListIcon } from '@/components/Icons';
 import { Example, Row } from '@/design/Example';
 import { iconSize } from '@/lib/ui/classes';
 import { PhaseToggle } from './PhaseToggle';

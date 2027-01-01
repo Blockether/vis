@@ -2,7 +2,7 @@ import { useEffect, useState, useSyncExternalStore } from 'react';
 import { IdentityLogout } from '@/scenes/IdentityHome/IdentityLogout';
 import { MemberHome } from '@/scenes/MemberHome/MemberHome';
 import { OwnerHome } from '@/scenes/OwnerHome/OwnerHome';
-import { Button } from '@/components/Button/Button';
+import { Button } from '@/components/Button';
 import { attachToSession, loadSigner } from '@/lib/identity-attach';
 import { type Call, signIn } from '@/lib/identity-client';
 import { ownIdentity, people } from '@/lib/identity-people';

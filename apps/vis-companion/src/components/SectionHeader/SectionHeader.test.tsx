@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { render } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
-import { SectionHeader } from '@/components/SectionHeader/SectionHeader';
+import { SectionHeader } from '@/components/SectionHeader';
 
 describe('project heading height', () => {
   it('updates the sticky offset when counts wrap and releases the observer on unmount', () => {

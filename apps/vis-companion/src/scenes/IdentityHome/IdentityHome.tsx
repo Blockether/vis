@@ -6,10 +6,10 @@ import { isPersonInvitation, type EnrollmentPrompt } from '@/lib/enrollment';
 import { addDevice, type Call, claimGateway, joinGateway, pinnedGateway, Refused, saveRole, signIn } from '@/lib/identity-client';
 import { deviceSecret, identityLink, isElsewhere } from '@/lib/identity-link';
 import { people, workspaceRole } from '@/lib/identity-people';
-import { Enrollment } from '@/components/Enrollment/Enrollment';
+import { Enrollment } from '@/components/Enrollment';
 import { MemberHome } from '@/scenes/MemberHome/MemberHome';
-import { Button } from '@/components/Button/Button';
-import { Input } from '@/components/Input/Input';
+import { Button } from '@/components/Button';
+import { Input } from '@/components/Input';
 
 type Signer = () => Promise<WebAssembly.Module>;
 type View =

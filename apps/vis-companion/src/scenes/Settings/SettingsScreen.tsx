@@ -36,38 +36,38 @@ import {
   ThinkingIcon,
   AddressIcon,
   McpIcon,
-} from '@/components/Icons/Icons';
-import { Alert } from '@/components/Alert/Alert';
-import { DialogContent, Dialog } from '@/components/Dialog/Dialog';
-import { Button } from '@/components/Button/Button';
-import { SwipeActions } from '@/components/SwipeActions/SwipeActions';
-import { SearchInput } from '@/components/SearchInput/SearchInput';
+} from '@/components/Icons';
+import { Alert } from '@/components/Alert';
+import { DialogContent, Dialog } from '@/components/Dialog';
+import { Button } from '@/components/Button';
+import { SwipeActions } from '@/components/SwipeActions';
+import { SearchInput } from '@/components/SearchInput';
 import { cn } from '@/lib/utils';
-import { FormLabel } from '@/components/FormLabel/FormLabel';
+import { FormLabel } from '@/components/FormLabel';
 import { AppearanceRows } from './AppearanceRows';
 import type { PluginTarget } from '@/lib/open-settings';
 import { PluginSettings } from './PluginSettings';
 import { BrowserSettings } from './BrowserSettings';
 import { browserSettingsMatch } from './browser-rows';
 import { appearanceMatches } from '@/lib/appearance';
-import { Switch } from '@/components/Switch/Switch';
-import { Text } from '@/components/Text/Text';
+import { Switch } from '@/components/Switch';
+import { Text } from '@/components/Text';
 import { AddMachine, MachineIdentity, MachineRows, type ReviewInvitation } from '@/scenes/Machines/Machines';
 import { useFleetHealth } from '@/scenes/Machines/fleet-health';
-import { ThisComputer } from '@/components/ThisComputer/ThisComputer';
+import { ThisComputer } from '@/components/ThisComputer';
 import {
   ENGINE_VERBS,
   connectEngine,
   isLocalPaired,
   useLocalEngine,
 } from '@/lib/local-engine';
-import { DiagnosticsPanel } from '@/components/DiagnosticsPanel/DiagnosticsPanel';
+import { DiagnosticsPanel } from '@/components/DiagnosticsPanel';
 import { machineSections } from './machine-sections';
 import { MachineSettings, type MachineSection } from './MachineSettings';
 import { searchMachine } from './machine-settings-model';
 import { machineLabel } from '@/lib/fleet';
 import { SettingsBandsOpen } from '@/lib/ui/settings-layout-context';
-import { ConnectionPanel } from '@/components/ConnectionPanel/ConnectionPanel';
+import { ConnectionPanel } from '@/components/ConnectionPanel';
 import { SettingsPage } from '@/lib/ui/settings-page';
 import { PeopleSettings, type PeopleRole } from './PeopleSettings';
 

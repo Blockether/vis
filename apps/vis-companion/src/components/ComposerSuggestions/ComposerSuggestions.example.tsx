@@ -1,5 +1,5 @@
 import { useState, type ReactNode } from 'react';
-import { ConversationComposer } from '@/components/ConversationComposer/ConversationComposer';
+import { ConversationComposer } from '@/components/ConversationComposer';
 import { Example } from '@/design/Example';
 import type { SlashCommand } from '@/lib/types';
 import type { FileSuggestion } from '@/lib/wire.generated';

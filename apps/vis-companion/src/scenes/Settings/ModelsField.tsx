@@ -1,10 +1,10 @@
-import { FormLabel } from '@/components/FormLabel/FormLabel';
+import { FormLabel } from '@/components/FormLabel';
 import { type SaveStatus } from '@/lib/ui/use-save-status';
 import { useContext, useId, useState } from 'react';
-import { AgentIcon, ChevronIcon, SubagentsIcon } from '@/components/Icons/Icons';
-import { CollapsibleContent } from '@/components/Collapsible/Collapsible';
-import { Item } from '@/components/Item/Item';
-import { Text } from '@/components/Text/Text';
+import { AgentIcon, ChevronIcon, SubagentsIcon } from '@/components/Icons';
+import { CollapsibleContent } from '@/components/Collapsible';
+import { Item } from '@/components/Item';
+import { Text } from '@/components/Text';
 import { isProviderAuthed } from '@/lib/provider-auth';
 import { useProviderFleet } from '@/hooks/useProviderAuth';
 import type { GatewayClient } from '@/lib/gateway';
@@ -20,8 +20,8 @@ import type { ModelsValue, Setting, SettingValue } from '@/lib/wire.generated';
 import presetsJson from '../../../../../contract/engine/model-presets.json';
 import { ProviderRouterDialog } from '@/scenes/Router/RouterScreen';
 import { profiles } from '@/components/ModelPriorityEditor/priority-profiles';
-import { ModelPriorityEditor } from '@/components/ModelPriorityEditor/ModelPriorityEditor';
-import { SettingsDisclosure } from '@/components/SettingsDisclosure/SettingsDisclosure';
+import { ModelPriorityEditor } from '@/components/ModelPriorityEditor';
+import { SettingsDisclosure } from '@/components/SettingsDisclosure';
 import { SettingMachine } from './setting-context';
 import { SettingTag } from './SettingField';
 

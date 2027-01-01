@@ -5,10 +5,10 @@ import { type FilePeek, type LogPulse, readFilePeek } from '@/lib/file-peek';
 import type { GatewayClient } from '@/lib/gateway';
 import { keyed } from '@/lib/keyed';
 import { type FileMention, TurnFilesContext } from '@/lib/turn-files';
-import { ActivityDiff } from '@/components/ActivityDiff/ActivityDiff';
-import { SyntaxCodeBlock } from '@/components/SyntaxCodeBlock/SyntaxCodeBlock';
-import { FileTypeIcon } from '@/components/Icons/Icons';
-import { Markdown } from '@/components/Markdown/Markdown';
+import { ActivityDiff } from '@/components/ActivityDiff';
+import { SyntaxCodeBlock } from '@/components/SyntaxCodeBlock';
+import { FileTypeIcon } from '@/components/Icons';
+import { Markdown } from '@/components/Markdown';
 
 const KIND_NAMES: Record<string, string> = { TXT: 'Text', MD: 'Markdown' };
 type Of<K extends FilePeek['kind']> = Extract<FilePeek, { kind: K }>;

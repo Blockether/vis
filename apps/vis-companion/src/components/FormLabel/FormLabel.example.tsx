@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { Input } from '@/components/Input/Input';
+import { Input } from '@/components/Input';
 import { Example } from '@/design/Example';
 import { useSaveStatus } from '@/lib/ui/use-save-status';
 import { FormLabel } from './FormLabel';

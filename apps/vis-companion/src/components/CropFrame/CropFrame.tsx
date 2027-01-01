@@ -1,9 +1,9 @@
-import { Separator } from '@/components/Separator/Separator';
-import { ToggleGroup, ToggleGroupItem } from '@/components/ToggleGroup/ToggleGroup';
+import { Separator } from '@/components/Separator';
+import { ToggleGroup, ToggleGroupItem } from '@/components/ToggleGroup';
 import { useRef } from 'react';
-import { Button } from '@/components/Button/Button';
-import { Spinner } from '@/components/Spinner/Spinner';
-import { CheckIcon, CloseIcon, FlipVerticalIcon, FlipIcon, RotateLeftIcon } from '@/components/Icons/Icons';
+import { Button } from '@/components/Button';
+import { Spinner } from '@/components/Spinner';
+import { CheckIcon, CloseIcon, FlipVerticalIcon, FlipIcon, RotateLeftIcon } from '@/components/Icons';
 import { cropTransform, initialCrop, type CropOptions } from '@/lib/crop';
 import type { Rect } from '@/lib/zoom-pan';
 

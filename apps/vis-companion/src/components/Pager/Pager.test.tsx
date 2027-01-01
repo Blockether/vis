@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { fireEvent, render, screen } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
-import { Pager } from '@/components/Pager/Pager';
+import { Pager } from '@/components/Pager';
 
 // Regression: the chosen header layout is `previous · current / total · next` on every device.
 describe('project pages', () => {

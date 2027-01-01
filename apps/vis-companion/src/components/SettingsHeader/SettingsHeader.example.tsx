@@ -1,6 +1,6 @@
 import { useState } from 'react';
-import { Switch } from '@/components/Switch/Switch';
-import { Text } from '@/components/Text/Text';
+import { Switch } from '@/components/Switch';
+import { Text } from '@/components/Text';
 import { Example } from '@/design/Example';
 import { SettingsHeader } from './SettingsHeader';
 

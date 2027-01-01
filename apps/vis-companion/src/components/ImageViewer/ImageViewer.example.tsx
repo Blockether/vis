@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { Button } from '@/components/Button/Button';
+import { Button } from '@/components/Button';
 import { Example, Row } from '@/design/Example';
 import { ImageGallery } from './ImageGallery';
 import { ExpandableImage, ImageViewer } from './ImageViewer';

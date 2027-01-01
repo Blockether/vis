@@ -1,9 +1,9 @@
 import { useLayoutEffect, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
-import { CodeIcon, PaletteIcon, PluginIcon, SidebarIcon } from '@/components/Icons/Icons';
-import { Button } from '@/components/Button/Button';
+import { CodeIcon, PaletteIcon, PluginIcon, SidebarIcon } from '@/components/Icons';
+import { Button } from '@/components/Button';
 import { useMediaMatch } from '@/lib/fit-rows';
 import { iconSize } from '@/lib/ui/classes';
-import { SearchInput, SearchTrigger } from '@/components/SearchInput/SearchInput';
+import { SearchInput, SearchTrigger } from '@/components/SearchInput';
 import { AUTO_THEME_PREF } from '../lib/themes.generated';
 import { paintThemePref } from '../lib/theme';
 import { AppearancePickers } from '@/scenes/Settings/AppearancePickers';

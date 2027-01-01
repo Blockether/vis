@@ -2,8 +2,8 @@ import { useEffect, useRef, type ReactNode } from 'react';
 import { type MenuPosition } from '@/lib/anchored-menu';
 import type { GatewayClient } from '@/lib/gateway';
 import { SESSION_EXPORT_FORMATS, type ExportWay, type ExportedSession, type SessionExportFormat } from '@/lib/session-export';
-import { DownloadIcon, ShareIcon } from '@/components/Icons/Icons';
-import { DropdownMenu, DropdownMenuBack, DropdownMenuContent, DropdownMenuLabel, DropdownMenuItem } from '@/components/DropdownMenu/DropdownMenu';
+import { DownloadIcon, ShareIcon } from '@/components/Icons';
+import { DropdownMenu, DropdownMenuBack, DropdownMenuContent, DropdownMenuLabel, DropdownMenuItem } from '@/components/DropdownMenu';
 
 /** An export that the gateway made, and that waits for the way to keep it. */
 export type MadeExport = { session: ExportedSession; format: SessionExportFormat; blob: Blob; ways: ExportWay[] };

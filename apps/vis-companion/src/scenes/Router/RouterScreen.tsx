@@ -3,24 +3,24 @@ import { hasHardwarePointer } from '@/lib/pointer';
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from 'react';
 import type { GatewayClient } from '@/lib/gateway';
 import type { ProviderAccount, ProviderModel, RouterProvider, ModelPref } from '@/lib/wire.generated';
-import { Alert } from '@/components/Alert/Alert';
-import { DialogContent, Dialog } from '@/components/Dialog/Dialog';
-import { Popover, PopoverContent } from '@/components/Popover/Popover';
-import { ButtonBase } from '@/components/Button/Button';
-import { CollapsibleContent } from '@/components/Collapsible/Collapsible';
-import { SearchInput } from '@/components/SearchInput/SearchInput';
-import { Item } from '@/components/Item/Item';
-import { LevelSlider } from '@/components/LevelSlider/LevelSlider';
-import { Text } from '@/components/Text/Text';
+import { Alert } from '@/components/Alert';
+import { DialogContent, Dialog } from '@/components/Dialog';
+import { Popover, PopoverContent } from '@/components/Popover';
+import { ButtonBase } from '@/components/Button';
+import { CollapsibleContent } from '@/components/Collapsible';
+import { SearchInput } from '@/components/SearchInput';
+import { Item } from '@/components/Item';
+import { LevelSlider } from '@/components/LevelSlider';
+import { Text } from '@/components/Text';
 import { cn } from '@/lib/utils';
-import { CheckIcon, FastIcon, ModalityIcon, PlusIcon, ReasoningIcon } from '@/components/Icons/Icons';
-import { ComposerResponseControls, type ChoiceControl } from '@/components/ComposerResponseControls/ComposerResponseControls';
-import { Marked } from '@/components/SearchResultRows/SearchResultRows';
-import { ProviderMark } from '@/components/ProviderMark/ProviderMark';
+import { CheckIcon, FastIcon, ModalityIcon, PlusIcon, ReasoningIcon } from '@/components/Icons';
+import { ComposerResponseControls, type ChoiceControl } from '@/components/ComposerResponseControls';
+import { Marked } from '@/components/SearchResultRows';
+import { ProviderMark } from '@/components/ProviderMark';
 import { modelName } from '@/lib/model-name';
 import { menuPosition, type MenuPosition } from '@/lib/anchored-menu';
 import { layoutViewport } from '@/lib/viewport-metrics';
-import { ProviderSummary } from '@/components/ProviderSummary/ProviderSummary';
+import { ProviderSummary } from '@/components/ProviderSummary';
 import {
   defaultFirstProviders,
   isProviderAuthed,

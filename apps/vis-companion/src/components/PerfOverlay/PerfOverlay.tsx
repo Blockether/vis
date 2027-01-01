@@ -11,9 +11,9 @@ import {
   type ListenerGroup,
   type PerfReport,
 } from '@/lib/perf';
-import { DotIcon, MinusIcon } from '@/components/Icons/Icons';
-import { Alert } from '@/components/Alert/Alert';
-import { Button } from '@/components/Button/Button';
+import { DotIcon, MinusIcon } from '@/components/Icons';
+import { Alert } from '@/components/Alert';
+import { Button } from '@/components/Button';
 import { formatBytes } from './byte-size';
 
 const REFRESH_MS = 2_000;

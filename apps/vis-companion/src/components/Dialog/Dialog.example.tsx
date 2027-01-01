@@ -1,6 +1,6 @@
 import { useState } from 'react';
-import { Button } from '@/components/Button/Button';
-import { CopyIcon } from '@/components/Icons/Icons';
+import { Button } from '@/components/Button';
+import { CopyIcon } from '@/components/Icons';
 import { Example } from '@/design/Example';
 import { Dialog, DialogContent, DialogDescription, DialogPaneHeader } from './Dialog';
 

@@ -1,4 +1,4 @@
-import { CircleAlertIcon, CircleCheckIcon, CircleDashedIcon, CircleDotIcon, CircleXIcon } from '@/components/Icons/Icons';
+import { CircleAlertIcon, CircleCheckIcon, CircleDashedIcon, CircleDotIcon, CircleXIcon } from '@/components/Icons';
 import { MARK_INK } from '@/lib/view-ink';
 import type { ViewTone } from '@/lib/wire.generated';
 

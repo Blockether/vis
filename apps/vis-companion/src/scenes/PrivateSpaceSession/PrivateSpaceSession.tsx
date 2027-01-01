@@ -3,11 +3,11 @@ import { interruptPrivateSessionTurn, privateSessionHistory, privateSessionStatu
   SpaceChatRefused, SpaceTurnQueueFull } from '@/lib/identity-chat';
 import { randomUuid } from '@/lib/uuid';
 import type { SpaceSessionRef, SpaceSessionTurn, SpaceTurn, SpaceTurnView } from '@/lib/wire.generated';
-import { ComposerEditor } from '@/components/ComposerEditor/ComposerEditor';
+import { ComposerEditor } from '@/components/ComposerEditor';
 import type { ComposerEditorElement } from '@/components/ComposerEditor/composer-box';
-import { ConversationComposerSend, ConversationComposerActions, ConversationComposerBody, ConversationComposer } from '@/components/ConversationComposer/ConversationComposer';
+import { ConversationComposerSend, ConversationComposerActions, ConversationComposerBody, ConversationComposer } from '@/components/ConversationComposer';
 import { spaceTurnStatusLabel } from './space-turn-status';
-import { Button } from '@/components/Button/Button';
+import { Button } from '@/components/Button';
 
 const PRIVATE_LIMIT = 4_096;
 const REFRESH_MS = 2_000;

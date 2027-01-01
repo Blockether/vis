@@ -5,8 +5,8 @@ import userEvent, { PointerEventsCheckLevel } from '@testing-library/user-event'
 import { describe, expect, it, onTestFinished, vi } from 'vitest';
 
 import { dismissTopLayer } from '@/lib/edge-back';
-import { Button } from '@/components/Button/Button';
-import { DialogContent, Dialog } from '@/components/Dialog/Dialog';
+import { Button } from '@/components/Button';
+import { DialogContent, Dialog } from '@/components/Dialog';
 import { Select } from './Select';
 
 const choices = [

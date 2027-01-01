@@ -4,10 +4,10 @@ import type { SettingGroup } from '@/lib/types';
 import type { Setting, SettingLevel, SettingValue, Settings } from '@/lib/wire.generated';
 import { OpenMachineSettings, OpenScopedSettings } from '@/lib/open-settings';
 import { filterSettings, flattenSettings, replaceSetting, settingsSections, settingWriteMessage } from '@/lib/setting-tree';
-import { Alert } from '@/components/Alert/Alert';
-import { Button } from '@/components/Button/Button';
-import { SearchInput } from '@/components/SearchInput/SearchInput';
-import { Text } from '@/components/Text/Text';
+import { Alert } from '@/components/Alert';
+import { Button } from '@/components/Button';
+import { SearchInput } from '@/components/SearchInput';
+import { Text } from '@/components/Text';
 import { settingPreview } from './setting-preview';
 import { McpServersPanel, SettingRow } from './MachineSettings';
 import { settingTree } from './machine-settings-model';
@@ -17,10 +17,10 @@ import { hasExtensionNotice } from './extension-status';
 import { SettingMachine } from './setting-context';
 import { hostOf } from '@/lib/endpoints';
 import { onWake } from '@/lib/wake';
-import { ScopedSettingsShell } from '@/components/ScopedSettingsShell/ScopedSettingsShell';
+import { ScopedSettingsShell } from '@/components/ScopedSettingsShell';
 import { SettingsBandsOpen } from '@/lib/ui/settings-layout-context';
-import { SettingsLoading } from '@/components/SettingsLoading/SettingsLoading';
-import { SettingsPanel } from '@/components/SettingsPanel/SettingsPanel';
+import { SettingsLoading } from '@/components/SettingsLoading';
+import { SettingsPanel } from '@/components/SettingsPanel';
 
 type ScopedSettingsProps = {
   client: GatewayClient;

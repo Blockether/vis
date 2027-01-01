@@ -1,5 +1,5 @@
-import { Button } from '@/components/Button/Button';
-import { SearchInput } from '@/components/SearchInput/SearchInput';
+import { Button } from '@/components/Button';
+import { SearchInput } from '@/components/SearchInput';
 import { useDiffSearch } from './diff-search';
 
 const options = [

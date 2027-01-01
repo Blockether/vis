@@ -1,7 +1,7 @@
 import { useCallback, useRef, type ComponentProps } from 'react';
 
 import type { GatewayClient } from '@/lib/gateway';
-import type { FileInput } from '@/components/Input/Input';
+import type { FileInput } from '@/components/Input';
 import { SESSION_IMPORT_ACCEPT, importFailure, type ImportTarget } from '@/lib/session-import';
 import type { Session } from '@/lib/wire.generated';
 import type { Notices } from '@/lib/use-notices';

@@ -1,4 +1,4 @@
-import { Button } from '@/components/Button/Button';
+import { Button } from '@/components/Button';
 import { memo } from 'react';
 import { keyed } from '@/lib/keyed';
 

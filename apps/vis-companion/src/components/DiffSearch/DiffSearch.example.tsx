@@ -1,5 +1,5 @@
 import { useRef } from 'react';
-import { Button } from '@/components/Button/Button';
+import { Button } from '@/components/Button';
 import { Example } from '@/design/Example';
 import { anchorKey, parseUnifiedDiff } from '@/lib/app-diff';
 import { DiffSearch } from './DiffSearch';

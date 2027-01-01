@@ -10,7 +10,7 @@ import { VISUALIZATION_SHELL, VISUALIZATION_SIZE } from '@/lib/visualization';
 import { previewEdits, VisualizationPrompt } from '@/lib/visualization-prompt';
 import { SessionEventsContext } from '@/lib/session-events';
 import { Visualization, VisualizationPreview } from './Visualization';
-import { VisualizationControls } from '@/components/VisualizationControls/VisualizationControls';
+import { VisualizationControls } from '@/components/VisualizationControls';
 import { iterationAttachment } from '@/test-wire';
 
 afterEach(() => vi.unstubAllGlobals());

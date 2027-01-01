@@ -15,9 +15,9 @@ import { createPortal } from 'react-dom';
 import { cn } from '@/lib/utils';
 import { useEdgeBack } from '@/lib/edge-back';
 import { dialogHeaderVariants, dialogVariants } from './dialog-variants';
-import { Button } from '@/components/Button/Button';
+import { Button } from '@/components/Button';
 import { closeWith, overlayLayer, sessionLayer } from '@/lib/ui/layers';
-import { LIST_EDGE } from '@/components/Text/Text';
+import { LIST_EDGE } from '@/components/Text';
 import { CompactText } from '@/components/Text/text-context';
 
 // A sheet that starts below the top edge has no notch above its header.

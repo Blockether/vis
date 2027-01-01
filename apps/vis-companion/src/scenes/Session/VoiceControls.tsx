@@ -1,6 +1,6 @@
 import { useEffect, useRef } from 'react';
-import { Button } from '@/components/Button/Button';
-import { LiveVoiceIcon, MicIcon } from '@/components/Icons/Icons';
+import { Button } from '@/components/Button';
+import { LiveVoiceIcon, MicIcon } from '@/components/Icons';
 import { keepKeyboard } from '@/lib/keyboard';
 import { microphonePermission, opensWithoutPrompt } from '@/lib/voice';
 import type { SessionParts } from './model';

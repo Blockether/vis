@@ -1,18 +1,18 @@
 import { useEffect, useRef, useState } from 'react';
 
-import { Alert } from '@/components/Alert/Alert';
-import { Button } from '@/components/Button/Button';
-import { SettingInfo } from '@/components/SettingInfo/SettingInfo';
-import { ItemConfirm } from '@/components/Item/Item';
-import { Text } from '@/components/Text/Text';
+import { Alert } from '@/components/Alert';
+import { Button } from '@/components/Button';
+import { SettingInfo } from '@/components/SettingInfo';
+import { ItemConfirm } from '@/components/Item';
+import { Text } from '@/components/Text';
 import type { GatewayClient } from '@/lib/gateway';
 import type { DecisionModel } from '@/lib/wire.generated';
-import { LicenceNotice } from '@/components/LicenceNotice/LicenceNotice';
+import { LicenceNotice } from '@/components/LicenceNotice';
 import { matchesEngineModel } from './engine-model-search';
-import { DecisionIcon, DownloadIcon, LoadingIcon, PlayIcon, TestModelIcon } from '@/components/Icons/Icons';
-import { SettingsDisclosure } from '@/components/SettingsDisclosure/SettingsDisclosure';
+import { DecisionIcon, DownloadIcon, LoadingIcon, PlayIcon, TestModelIcon } from '@/components/Icons';
+import { SettingsDisclosure } from '@/components/SettingsDisclosure';
 import { modelCount } from './model-count';
-import { SettingsItemList } from '@/components/SettingsItemList/SettingsItemList';
+import { SettingsItemList } from '@/components/SettingsItemList';
 
 const RESIDENCY_POLL_MS = 5_000;
 

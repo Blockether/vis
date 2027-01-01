@@ -6,19 +6,19 @@ import {
   type SharedFile, type SharedSession, type SharedSpace, type SpaceAudience, type SpaceMessage, type SpaceWrite,
 } from '@/lib/identity-chat';
 import { randomUuid } from '@/lib/uuid';
-import { AttachmentFileActions } from '@/components/AttachmentFileActions/AttachmentFileActions';
+import { AttachmentFileActions } from '@/components/AttachmentFileActions';
 import { SpaceShortcuts, type Shortcuts } from '@/scenes/SpaceShortcuts/SpaceShortcuts';
-import { Button } from '@/components/Button/Button';
-import { ComposerAttachmentPicker } from '@/components/ComposerAttachmentPicker/ComposerAttachmentPicker';
+import { Button } from '@/components/Button';
+import { ComposerAttachmentPicker } from '@/components/ComposerAttachmentPicker';
 import { useSpaceUploads } from './use-space-uploads';
 import { SpaceDictation } from '@/scenes/SpaceDictation/SpaceDictation';
 import { SharedTranscriptMessage, TurnPhaseLine } from '@/scenes/ChatContent/ChatContent';
-import { ConversationTranscript } from '@/components/ConversationTranscript/ConversationTranscript';
+import { ConversationTranscript } from '@/components/ConversationTranscript';
 import { useListTranscript } from './use-list-transcript';
-import { ConversationHeader, ConversationLayout, ConversationSidebarToggle } from '@/components/ConversationLayout/ConversationLayout';
-import { ConversationComposerSend, ConversationComposerActions, ConversationComposerBody, ConversationComposer } from '@/components/ConversationComposer/ConversationComposer';
+import { ConversationHeader, ConversationLayout, ConversationSidebarToggle } from '@/components/ConversationLayout';
+import { ConversationComposerSend, ConversationComposerActions, ConversationComposerBody, ConversationComposer } from '@/components/ConversationComposer';
 import { spaceTurnStatusLabel } from '@/scenes/PrivateSpaceSession/space-turn-status';
-import { ComposerEditor } from '@/components/ComposerEditor/ComposerEditor';
+import { ComposerEditor } from '@/components/ComposerEditor';
 import type { ComposerEditorElement } from '@/components/ComposerEditor/composer-box';
 
 const audienceClass = 'type-label-compact text-dialog-hint';

@@ -1,4 +1,4 @@
-import { Input } from '@/components/Input/Input';
+import { Input } from '@/components/Input';
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import {
   attachmentsFromFiles, ATTACHMENTS_UNAVAILABLE, editedAttachment, hasAttachmentBytes,
@@ -12,14 +12,14 @@ import {
   collapsePastePlaceholders, createComposerPaste, expandPastePlaceholders, insertPasteReference, queuedPastes,
   shouldCollapsePaste, type ComposerPaste,
 } from '@/lib/paste';
-import { ComposerEditor } from '@/components/ComposerEditor/ComposerEditor';
+import { ComposerEditor } from '@/components/ComposerEditor';
 import type { ComposerEditorElement } from '@/components/ComposerEditor/composer-box';
-import type { ComposerMark } from '@/components/MarkChip/MarkChip';
-import { SendIcon } from '@/components/Icons/Icons';
-import { QueueEditTools } from '@/components/QueueEditTools/QueueEditTools';
-import { Button } from '@/components/Button/Button';
+import type { ComposerMark } from '@/components/MarkChip';
+import { SendIcon } from '@/components/Icons';
+import { QueueEditTools } from '@/components/QueueEditTools';
+import { Button } from '@/components/Button';
 import { useDialogFocus } from '@/lib/ui/use-dialog-focus';
-import { Dialog } from '@/components/Dialog/Dialog';
+import { Dialog } from '@/components/Dialog';
 
 export type QueueEdit = { sid: string; item: QueuedTurn; token: string };
 type Authored = { request: string; attachments: PendingAttachment[]; pastes: Map<string, ComposerPaste> };

@@ -1,8 +1,8 @@
-import { FileInput } from '@/components/Input/Input';
+import { FileInput } from '@/components/Input';
 import { useRef, useState } from 'react';
 import { keepKeyboard } from '@/lib/keyboard';
-import { PlusIcon } from '@/components/Icons/Icons';
-import { Button } from '@/components/Button/Button';
+import { PlusIcon } from '@/components/Icons';
+import { Button } from '@/components/Button';
 import { useDictation, type DictationOptions } from '@/hooks/use-dictation';
 
 export type QueueEditToolsProps = Omit<DictationOptions, 'onWaiting' | 'disabled'> & {

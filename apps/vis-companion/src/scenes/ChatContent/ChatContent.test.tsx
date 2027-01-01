@@ -11,7 +11,7 @@ import {
   SpeechBlock,
   UserMessage,
 } from './ChatContent';
-import { Markdown } from '@/components/Markdown/Markdown';
+import { Markdown } from '@/components/Markdown';
 import { ProviderSettingsContext } from './chat-content';
 import { openStepsMarkup, renderOpenSteps } from './trace-harness';
 import { ArtifactLinkContext } from '@/lib/artifact-links';

@@ -1,7 +1,7 @@
-import { FileInput } from '@/components/Input/Input';
+import { FileInput } from '@/components/Input';
 import { useEffect, useEffectEvent, useRef, useState } from 'react';
-import { Button } from '@/components/Button/Button';
-import { QrScannerView, type ScanPhase } from '@/components/QrScannerView/QrScannerView';
+import { Button } from '@/components/Button';
+import { QrScannerView, type ScanPhase } from '@/components/QrScannerView';
 import {
   decodeFrame,
   liveScanSupported,

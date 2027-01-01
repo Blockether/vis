@@ -1,14 +1,14 @@
-import { Item } from '@/components/Item/Item';
+import { Item } from '@/components/Item';
 import { useRef, useState } from 'react';
 import type { PendingAttachment } from '@/lib/attachments';
 import { Refused } from '@/lib/identity-client';
 import { isTextAttachment, sharedAttachment, type SharedAttachment } from '@/lib/shared-attachment';
 import { randomUuid } from '@/lib/uuid';
 import { ConversationAttachment } from '@/scenes/ChatContent/ChatContent';
-import { RecentSpaces, SpaceShortcut, type SpaceEntry } from '@/components/RecentSpaces/RecentSpaces';
-import { MessageIcon } from '@/components/Icons/Icons';
-import { Button } from '@/components/Button/Button';
-import { Checkbox } from '@/components/Checkbox/Checkbox';
+import { RecentSpaces, SpaceShortcut, type SpaceEntry } from '@/components/RecentSpaces';
+import { MessageIcon } from '@/components/Icons';
+import { Button } from '@/components/Button';
+import { Checkbox } from '@/components/Checkbox';
 import type { AttachmentOrigin } from '@/lib/wire.generated';
 
 type Options = { ticket: string; sessions: { id: string; name: string }[] };

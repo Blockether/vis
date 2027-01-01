@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { Button } from '@/components/Button/Button';
+import { Button } from '@/components/Button';
 import { Example, Row } from '@/design/Example';
 import { LiveVoiceSession, type LiveVoiceView } from '@/lib/live-voice';
 import { LiveVoiceDock } from './LiveVoiceDock';

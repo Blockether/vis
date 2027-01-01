@@ -1,9 +1,9 @@
 import { useRef, useState, type CSSProperties, type PointerEvent } from 'react';
-import { Select } from '@/components/Select/Select';
-import { PipetteIcon } from '@/components/Icons/Icons';
-import { Button } from '@/components/Button/Button';
-import { Input } from '@/components/Input/Input';
-import { RangeSlider } from '@/components/RangeSlider/RangeSlider';
+import { Select } from '@/components/Select';
+import { PipetteIcon } from '@/components/Icons';
+import { Button } from '@/components/Button';
+import { Input } from '@/components/Input';
+import { RangeSlider } from '@/components/RangeSlider';
 import { cn } from '@/lib/utils';
 
 type HSV = { hue: number; saturation: number; value: number };

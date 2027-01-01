@@ -1,7 +1,7 @@
 import { useId, useRef, useState } from 'react';
-import { CollapsibleContent, CollapsibleTrigger } from '@/components/Collapsible/Collapsible';
-import { AppIcon } from '@/components/Icons/Icons';
-import { Button } from '@/components/Button/Button';
+import { CollapsibleContent, CollapsibleTrigger } from '@/components/Collapsible';
+import { AppIcon } from '@/components/Icons';
+import { Button } from '@/components/Button';
 
 type Access = {
   person: string | null;

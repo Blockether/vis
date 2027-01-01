@@ -1,4 +1,4 @@
-import { Input } from '@/components/Input/Input';
+import { Input } from '@/components/Input';
 import { Activity, useEffect, useRef, useState } from 'react';
 
 import { sessionTitle } from '@/lib/draft-messages';
@@ -9,10 +9,10 @@ import {
   personal, personalHistory, projectHistory, projects, projectSessions, workspaceRole,
 } from '@/lib/identity-people';
 import { CouncilFiles } from '@/scenes/CouncilFiles/CouncilFiles';
-import { MessageIcon } from '@/components/Icons/Icons';
+import { MessageIcon } from '@/components/Icons';
 import { PrivateTranscript } from '@/scenes/PrivateTranscript/PrivateTranscript';
 import { ProjectFiles } from '@/scenes/ProjectFiles/ProjectFiles';
-import { Button } from '@/components/Button/Button';
+import { Button } from '@/components/Button';
 
 type Row = Awaited<ReturnType<typeof projectSessions>>[number];
 type Messages = Awaited<ReturnType<typeof projectHistory>>;

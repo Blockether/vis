@@ -1,4 +1,4 @@
-import { PROSE } from '@/components/Text/Text';
+import { PROSE } from '@/components/Text';
 import { Example, Row } from '@/design/Example';
 import { MARKDOWN_LOOK } from '@/lib/ui/markdown-look';
 import { JustifiedProse } from './JustifiedProse';

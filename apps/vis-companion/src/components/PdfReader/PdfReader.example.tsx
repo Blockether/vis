@@ -1,6 +1,6 @@
 import { useState } from 'react';
-import { Button } from '@/components/Button/Button';
-import { Dialog, DialogContent } from '@/components/Dialog/Dialog';
+import { Button } from '@/components/Button';
+import { Dialog, DialogContent } from '@/components/Dialog';
 import { Example } from '@/design/Example';
 import type { PdfRangeSource } from '@/lib/pdf-annotate';
 import { PdfReader } from './PdfReader';

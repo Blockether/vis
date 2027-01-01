@@ -1,6 +1,6 @@
 import { useState } from 'react';
-import { Button } from '@/components/Button/Button';
-import { PlusIcon } from '@/components/Icons/Icons';
+import { Button } from '@/components/Button';
+import { PlusIcon } from '@/components/Icons';
 import { Example, Field } from '@/design/Example';
 import { SearchInput, SearchTrigger } from './SearchInput';
 

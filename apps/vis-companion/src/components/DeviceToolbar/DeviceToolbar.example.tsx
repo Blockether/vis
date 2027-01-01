@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { Example } from '@/design/Example';
-import type { Viewport } from '@/components/PageSurface/PageSurface';
+import type { Viewport } from '@/components/PageSurface';
 import { DeviceToolbar } from './DeviceToolbar';
 
 export const group = 'Browser';

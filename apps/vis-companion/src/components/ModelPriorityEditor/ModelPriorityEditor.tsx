@@ -1,10 +1,10 @@
 import { profiles } from './priority-profiles';
-import { SettingInfo } from '@/components/SettingInfo/SettingInfo';
-import { Button } from '@/components/Button/Button';
-import { Item } from '@/components/Item/Item';
-import { Tabs } from '@/components/Tabs/Tabs';
-import { Text } from '@/components/Text/Text';
-import { MoveDownIcon, MoveUpIcon, PlusIcon, TrashIcon } from '@/components/Icons/Icons';
+import { SettingInfo } from '@/components/SettingInfo';
+import { Button } from '@/components/Button';
+import { Item } from '@/components/Item';
+import { Tabs } from '@/components/Tabs';
+import { Text } from '@/components/Text';
+import { MoveDownIcon, MoveUpIcon, PlusIcon, TrashIcon } from '@/components/Icons';
 import { editableOrder, resolvePriority, sameChoice, type FleetModel, type ModelChoice, type ModelPresets } from '@/lib/model-priority';
 import { formatPin } from '@/lib/provider-accounts';
 import type { ModelsValue } from '@/lib/wire.generated';

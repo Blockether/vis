@@ -1,6 +1,6 @@
 import { type MouseEvent, useState } from 'react';
-import { Button } from '@/components/Button/Button';
-import { Text } from '@/components/Text/Text';
+import { Button } from '@/components/Button';
+import { Text } from '@/components/Text';
 import { Example } from '@/design/Example';
 import { menuPosition, type MenuPosition } from '@/lib/anchored-menu';
 import { PANEL_SIZES } from '@/lib/ui/menu-sizes';

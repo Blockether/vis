@@ -3,22 +3,22 @@ import { clientFor } from '@/lib/gateway';
 import { SharedProjects, SharedProjectsProvider } from './SharedProjects';
 import type { SharedSpace } from '@/lib/identity-chat';
 import { ExportChoices } from '@/scenes/SessionExportMenu/SessionExportMenu';
-import { FileInput } from '@/components/Input/Input';
+import { FileInput } from '@/components/Input';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
-import { Button } from '@/components/Button/Button';
+import { Button } from '@/components/Button';
 import { menuPosition } from '@/lib/anchored-menu';
 import { PANEL_SIZES } from '@/lib/ui/menu-sizes';
-import { Alert } from '@/components/Alert/Alert';
+import { Alert } from '@/components/Alert';
 import { overlayLayer } from '@/lib/ui/layers';
-import { Text } from '@/components/Text/Text';
-import { NoticeToast } from '@/components/NoticeToast/NoticeToast';
-import { MachineGap, MachineSwitcher, MachineTab } from '@/components/MachineSwitcher/MachineSwitcher';
-import { LoadingIcon, NewSessionIcon } from '@/components/Icons/Icons';
+import { Text } from '@/components/Text';
+import { NoticeToast } from '@/components/NoticeToast';
+import { MachineGap, MachineSwitcher, MachineTab } from '@/components/MachineSwitcher';
+import { LoadingIcon, NewSessionIcon } from '@/components/Icons';
 import { LIST_MARK } from '@/lib/ui/navigator-style';
-import { SearchTrigger } from '@/components/SearchInput/SearchInput';
-import { ProjectsHeader } from '@/components/ProjectsHeader/ProjectsHeader';
-import { NavigatorSkeleton } from '@/components/NavigatorSkeleton/NavigatorSkeleton';
+import { SearchTrigger } from '@/components/SearchInput';
+import { ProjectsHeader } from '@/components/ProjectsHeader';
+import { NavigatorSkeleton } from '@/components/NavigatorSkeleton';
 import {
   MachineSpaces,
   PinnedSessions,

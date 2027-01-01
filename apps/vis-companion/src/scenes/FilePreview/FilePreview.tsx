@@ -1,8 +1,8 @@
 import type { GatewayClient } from '@/lib/gateway';
 import { fileName, useSessionFile } from '@/lib/session-file';
-import { ImageViewer } from '@/components/ImageViewer/ImageViewer';
+import { ImageViewer } from '@/components/ImageViewer';
 import { SessionFileView } from '@/scenes/FilePanel/FilePanel';
-import { Dialog } from '@/components/Dialog/Dialog';
+import { Dialog } from '@/components/Dialog';
 
 /**
  * THE FILE A PRESS NAMED, READ WHERE THE SESSION IS READ.

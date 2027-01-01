@@ -1,10 +1,10 @@
 import { useId, useState } from 'react';
 import type { useBrowserHistory } from '@/lib/browser-history';
-import { CheckIcon } from '@/components/Icons/Icons';
-import { Button } from '@/components/Button/Button';
-import { Checkbox } from '@/components/Checkbox/Checkbox';
-import { DropdownMenu } from '@/components/DropdownMenu/DropdownMenu';
-import { ToggleGroup, ToggleGroupItem } from '@/components/ToggleGroup/ToggleGroup';
+import { CheckIcon } from '@/components/Icons';
+import { Button } from '@/components/Button';
+import { Checkbox } from '@/components/Checkbox';
+import { DropdownMenu } from '@/components/DropdownMenu';
+import { ToggleGroup, ToggleGroupItem } from '@/components/ToggleGroup';
 import { browserError, type BrowserHost, type useProfileAction } from '@/lib/useProfileAction';
 
 const hour = 3_600_000;

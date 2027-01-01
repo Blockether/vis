@@ -2,7 +2,7 @@ import type { AuthFlow } from '@/lib/types';
 import type { ProviderAccount, ProviderAdd, ProviderAuthPurpose, ProviderPreset, ProviderReport, ProviderResetOutcome, RouterProvider } from '@/lib/wire.generated';
 import { providerAccounts } from '@/lib/provider-accounts';
 import { isQuotaSpent } from '@/lib/provider-limits';
-import { CircleAlertIcon, CircleCheckIcon, CircleDashedIcon, CircleXIcon } from '@/components/Icons/Icons';
+import { CircleAlertIcon, CircleCheckIcon, CircleDashedIcon, CircleXIcon } from '@/components/Icons';
 
 /** The daemon classifies live evidence once; every surface only paints it. */
 export function providerAuthState(provider: RouterProvider): ProviderAccount['status']['auth_state'] {

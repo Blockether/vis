@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { Text } from '@/components/Text/Text';
+import { Text } from '@/components/Text';
 
 /** How long a gateway may take to answer before its settings show a loading panel. */
 const LOADING_DELAY_MS = 400;

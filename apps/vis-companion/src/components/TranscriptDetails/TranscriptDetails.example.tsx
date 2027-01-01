@@ -1,5 +1,5 @@
-import { Button } from '@/components/Button/Button';
-import { MoreIcon } from '@/components/Icons/Icons';
+import { Button } from '@/components/Button';
+import { MoreIcon } from '@/components/Icons';
 import { Example, Row } from '@/design/Example';
 import { TranscriptDetails } from './TranscriptDetails';
 

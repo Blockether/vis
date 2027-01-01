@@ -40,7 +40,7 @@ it('resolves every shared binding to public variables from the component, child 
     expect(shown.length, name).toBeGreaterThan(0);
     if (binding.kind === 'inherited') expect(shown, name).toEqual(expect.arrayContaining([...binding.variables]));
     if (binding.kind === 'child') {
-      expect(source(name)).toContain('@/components/' + binding.component + '/');
+      expect(source(name)).toContain(`'@/components/${binding.component}'`);
       expect(shown, name).toEqual(expect.arrayContaining(componentRoles(binding.component)));
     }
   }

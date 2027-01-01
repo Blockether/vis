@@ -1,6 +1,6 @@
 import { useAbortableLoad } from '@/lib/use-abortable-load';
 import { useSaveStatus } from '@/lib/ui/use-save-status';
-import { FormLabel } from '@/components/FormLabel/FormLabel';
+import { FormLabel } from '@/components/FormLabel';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 import { GatewayClient, GatewayError } from '@/lib/gateway';
@@ -18,7 +18,7 @@ import {
 } from '@/lib/storage';
 import { speechOutput } from '@/lib/speech';
 import { startWavRecording, type WavRecording } from '@/lib/voice';
-import { DownloadIcon, MicIcon, SpeakerIcon, PlayIcon, StopIcon, TrashIcon } from '@/components/Icons/Icons';
+import { DownloadIcon, MicIcon, SpeakerIcon, PlayIcon, StopIcon, TrashIcon } from '@/components/Icons';
 import {
   bestDeviceVoices,
   deviceVoices,
@@ -26,18 +26,18 @@ import {
   type DeviceVoice,
 } from '@/lib/speech-voices';
 import { onWake } from '@/lib/wake';
-import { SettingsChoiceDisclosure } from '@/components/SettingsChoiceDisclosure/SettingsChoiceDisclosure';
-import { SettingsChoiceGroup } from '@/components/SettingsChoiceGroup/SettingsChoiceGroup';
-import { SettingsDisclosure } from '@/components/SettingsDisclosure/SettingsDisclosure';
-import { SettingsItemList } from '@/components/SettingsItemList/SettingsItemList';
-import { Alert } from '@/components/Alert/Alert';
-import { Button } from '@/components/Button/Button';
-import { CollapsibleContent } from '@/components/Collapsible/Collapsible';
-import { FileInput, Input } from '@/components/Input/Input';
-import { ItemChoiceCell, ItemConfirm } from '@/components/Item/Item';
-import { Text } from '@/components/Text/Text';
-import { SwipeActions } from '@/components/SwipeActions/SwipeActions';
-import { LicenceNotice } from '@/components/LicenceNotice/LicenceNotice';
+import { SettingsChoiceDisclosure } from '@/components/SettingsChoiceDisclosure';
+import { SettingsChoiceGroup } from '@/components/SettingsChoiceGroup';
+import { SettingsDisclosure } from '@/components/SettingsDisclosure';
+import { SettingsItemList } from '@/components/SettingsItemList';
+import { Alert } from '@/components/Alert';
+import { Button } from '@/components/Button';
+import { CollapsibleContent } from '@/components/Collapsible';
+import { FileInput, Input } from '@/components/Input';
+import { ItemChoiceCell, ItemConfirm } from '@/components/Item';
+import { Text } from '@/components/Text';
+import { SwipeActions } from '@/components/SwipeActions';
+import { LicenceNotice } from '@/components/LicenceNotice';
 
 function speechVoiceLabel(voice: CapabilitySpeechVoice): string {
   return voice.label ?? voice.id;

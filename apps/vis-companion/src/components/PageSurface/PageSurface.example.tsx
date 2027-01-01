@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { Switch } from '@/components/Switch/Switch';
+import { Switch } from '@/components/Switch';
 import { Example } from '@/design/Example';
 import { viewports } from '@/lib/browser-viewport';
 import { PageSurface, type Viewport } from './PageSurface';

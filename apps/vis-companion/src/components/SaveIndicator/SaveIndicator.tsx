@@ -1,4 +1,4 @@
-import { AlertIcon, CheckIcon, LoadingIcon, PencilIcon } from '@/components/Icons/Icons';
+import { AlertIcon, CheckIcon, LoadingIcon, PencilIcon } from '@/components/Icons';
 import type { SaveStatus } from '@/lib/ui/use-save-status';
 
 const feedback = {

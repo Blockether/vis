@@ -15,14 +15,14 @@ import {
   readZipEntries,
   type ZipEntry,
 } from '@/lib/zip';
-import { DataTable } from '@/components/DataTable/DataTable';
+import { DataTable } from '@/components/DataTable';
 import { parseCsv } from '@/components/DataTable/table-data';
-import { ChevronIcon } from '@/components/Icons/Icons';
-import { FileActionCells } from '@/components/FileActionCells/FileActionCells';
-import { TextBody } from '@/components/TextBody/TextBody';
-import { CollapsibleContent } from '@/components/Collapsible/Collapsible';
-import { Item } from '@/components/Item/Item';
-import { Text } from '@/components/Text/Text';
+import { ChevronIcon } from '@/components/Icons';
+import { FileActionCells } from '@/components/FileActionCells';
+import { TextBody } from '@/components/TextBody';
+import { CollapsibleContent } from '@/components/Collapsible';
+import { Item } from '@/components/Item';
+import { Text } from '@/components/Text';
 import { zipEntryMediaType } from './zip-media';
 
 const TEXT_PREVIEW_BYTES = 200_000;

@@ -2,8 +2,8 @@
 import { fireEvent, render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it } from 'vitest';
-import { MediaRecording } from '@/components/MediaRecording/MediaRecording';
-import { RecordingPlayer } from '@/components/RecordingPlayer/RecordingPlayer';
+import { MediaRecording } from '@/components/MediaRecording';
+import { RecordingPlayer } from '@/components/RecordingPlayer';
 
 // A recording is the one artifact with nothing to paint. Given the plate it
 // would reserve a 4:3 box around silence and caption it like a picture that

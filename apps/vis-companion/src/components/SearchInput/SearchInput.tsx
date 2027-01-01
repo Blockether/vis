@@ -1,8 +1,8 @@
-import { Input } from '@/components/Input/Input';
+import { Input } from '@/components/Input';
 import { useRef, useImperativeHandle, type ComponentPropsWithRef, type ReactNode } from 'react';
 import { cn } from '@/lib/utils';
-import { ClearIcon, CloseIcon, SearchIcon } from '@/components/Icons/Icons';
-import { Button } from '@/components/Button/Button';
+import { ClearIcon, CloseIcon, SearchIcon } from '@/components/Icons';
+import { Button } from '@/components/Button';
 
 const searchRow = 'picker-height search-band rail-list-row m-(--layout-search-margin) border border-field-edge focus-within:border-accent-edge min-w-0 shrink-0 rounded-none text-dialog-hint';
 

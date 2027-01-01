@@ -1,4 +1,4 @@
-import { FileActionCells, FileActionNotice, type Press } from '@/components/FileActionCells/FileActionCells';
+import { FileActionCells, FileActionNotice, type Press } from '@/components/FileActionCells';
 import { createElement, useState, type ReactNode } from 'react';
 import { keepArchive, openSpreadsheet } from './artifact-open';
 import { canShareArtifactFiles, downloadArtifact, shareArtifact } from './artifact-share';

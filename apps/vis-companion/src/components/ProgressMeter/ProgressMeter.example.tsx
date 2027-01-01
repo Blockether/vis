@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { RangeSlider } from '@/components/RangeSlider/RangeSlider';
+import { RangeSlider } from '@/components/RangeSlider';
 import { Example, Field, Row } from '@/design/Example';
 import { ProgressMeter, ProgressRing } from './ProgressMeter';
 

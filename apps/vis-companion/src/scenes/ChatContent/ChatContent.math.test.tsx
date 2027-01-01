@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { render } from '@testing-library/react';
 import { expect, it, vi } from 'vitest';
-import { Markdown } from '@/components/Markdown/Markdown';
+import { Markdown } from '@/components/Markdown';
 
 it('renders inline and display math alongside lists and tables', () => {
   const { container } = render(<Markdown>{String.raw`- Cost $C_{max}$

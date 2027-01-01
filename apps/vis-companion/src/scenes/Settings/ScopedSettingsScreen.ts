@@ -1,6 +1,6 @@
 import { createElement } from 'react';
 import { splitScreen } from '@/lib/split-screen';
-import { ScopedSettingsLoading } from '@/components/ScopedSettingsShell/ScopedSettingsShell';
+import { ScopedSettingsLoading } from '@/components/ScopedSettingsShell';
 
 // The list, transcript and shell share one split for the settings panels.
 const scopedSettings = splitScreen(

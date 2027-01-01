@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { FileInput } from '@/components/Input/Input';
+import { FileInput } from '@/components/Input';
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -8,7 +8,7 @@ import { mockGateway, reply } from '@/test-gateway';
 import { GatewayClient, GatewayError } from '@/lib/gateway';
 import type { Session } from '@/lib/wire.generated';
 import { useNotices } from '@/lib/use-notices';
-import { NoticeToast } from '@/components/NoticeToast/NoticeToast';
+import { NoticeToast } from '@/components/NoticeToast';
 import { useSessionImport } from './use-session-import';
 
 const target = { root: '/Users/dev/shop', spaceId: 'group-1' };

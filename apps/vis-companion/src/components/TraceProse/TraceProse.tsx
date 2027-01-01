@@ -1,5 +1,5 @@
 import type { ReactNode } from 'react';
-import { JustifiedProse } from '@/components/JustifiedProse/JustifiedProse';
+import { JustifiedProse } from '@/components/JustifiedProse';
 
 export function TraceProse({ children, className }: { children: ReactNode; className: string }) {
   return (

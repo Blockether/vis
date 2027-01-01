@@ -1,11 +1,11 @@
-import { Separator } from '@/components/Separator/Separator';
+import { Separator } from '@/components/Separator';
 import { modelName } from '@/lib/model-name';
 import { useEffect, useRef } from 'react';
 
 import { useCommands } from '@/lib/command-registry';
 import { levelName } from '@/lib/level-name';
 import { keepKeyboard } from '@/lib/keyboard';
-import { ButtonBase } from '@/components/Button/Button';
+import { ButtonBase } from '@/components/Button';
 import type { ReactNode } from 'react';
 
 type CycleControl = {

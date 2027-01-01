@@ -3,7 +3,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-libra
 import { afterEach, expect, it, vi } from 'vitest';
 import { BrowserTools } from './BrowserTools';
 import { BrowserPanel } from '@/scenes/BrowserPanel/BrowserPanel';
-import type { PageEvent } from '@/components/DesktopPage/DesktopPage';
+import type { PageEvent } from '@/components/DesktopPage';
 
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); vi.restoreAllMocks(); });
 

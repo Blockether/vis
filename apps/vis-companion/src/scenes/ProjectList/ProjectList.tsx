@@ -2,10 +2,10 @@ import { useEffect, useState } from 'react';
 import type { GatewayClient } from '@/lib/gateway';
 import { homeifyPath, projectName } from '@/lib/path';
 import type { Project } from '@/lib/wire.generated';
-import { ProjectsIcon } from '@/components/Icons/Icons';
-import { DropdownMenuItem, DropdownMenuNote } from '@/components/DropdownMenu/DropdownMenu';
+import { ProjectsIcon } from '@/components/Icons';
+import { DropdownMenuItem, DropdownMenuNote } from '@/components/DropdownMenu';
 import { COMPACT_MENU } from '@/lib/ui/menu-sizes';
-import { SearchInput } from '@/components/SearchInput/SearchInput';
+import { SearchInput } from '@/components/SearchInput';
 
 export type ProjectChoice = { id: string; name: string; root: string; note?: string };
 

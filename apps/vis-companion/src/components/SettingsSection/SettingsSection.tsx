@@ -1,6 +1,6 @@
 import { type ReactNode } from 'react';
 import { SettingsNested } from '@/lib/ui/settings-layout-context';
-import { SettingsPanel } from '@/components/SettingsPanel/SettingsPanel';
+import { SettingsPanel } from '@/components/SettingsPanel';
 
 /** One section band: every settings panel inside it is a subsection. */
 export function SettingsSection({

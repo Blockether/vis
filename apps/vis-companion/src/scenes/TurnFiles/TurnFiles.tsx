@@ -9,9 +9,9 @@ import { type FileMention, mentionedFiles, type TurnFile, turnFiles, TurnFilesCo
 import type { IterationAttachment } from '@/lib/wire.generated';
 import { DocOverlay } from '@/scenes/DocArtifact/DocArtifact';
 import { FilePeekCard } from '@/scenes/FilePeek/FilePeek';
-import { FileUrlLink } from '@/components/LinkedText/LinkedText';
+import { FileUrlLink } from '@/components/LinkedText';
 import { overlayLayer } from '@/lib/ui/layers';
-import { Tooltip } from '@/components/Tooltip/Tooltip';
+import { Tooltip } from '@/components/Tooltip';
 
 type FileSource = { client: GatewayClient; sid: string };
 

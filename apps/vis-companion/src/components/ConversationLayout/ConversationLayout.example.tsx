@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { ConversationSidebar } from '@/components/ConversationSidebar/ConversationSidebar';
+import { ConversationSidebar } from '@/components/ConversationSidebar';
 import { Example } from '@/design/Example';
 import { ConversationHeader, ConversationLayout, ConversationSidebarToggle } from './ConversationLayout';
 

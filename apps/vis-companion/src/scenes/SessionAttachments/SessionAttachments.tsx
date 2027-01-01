@@ -1,9 +1,9 @@
 import { useCallback, useContext, useEffect, useState } from 'react';
-import { Button } from '@/components/Button/Button';
-import { Dialog, DialogContent } from '@/components/Dialog/Dialog';
+import { Button } from '@/components/Button';
+import { Dialog, DialogContent } from '@/components/Dialog';
 import type { GatewayClient } from '@/lib/gateway';
 import type { HeldAttachment } from '@/lib/types';
-import { AttachmentFileActions } from '@/components/AttachmentFileActions/AttachmentFileActions';
+import { AttachmentFileActions } from '@/components/AttachmentFileActions';
 import { ShareToSpace } from '@/scenes/ShareToSpace/ShareToSpace';
 import { OpenSharedSpace } from './pending-space-share';
 

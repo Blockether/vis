@@ -1,7 +1,7 @@
 import { attachmentBytes } from '@/lib/artifacts';
 import type { LiveMediaSource, LiveNodeOf } from '@/lib/live-view';
-import { ClipVideo } from '@/components/ClipVideo/ClipVideo';
-import { RecordingPlayer } from '@/components/RecordingPlayer/RecordingPlayer';
+import { ClipVideo } from '@/components/ClipVideo';
+import { RecordingPlayer } from '@/components/RecordingPlayer';
 
 function MediaVersion({
   source,

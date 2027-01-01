@@ -1,4 +1,4 @@
-import type { StatusLine } from '@/components/StatusLines/StatusLines';
+import type { StatusLine } from '@/components/StatusLines';
 import { voiceModelAction, type VoiceModelKind, type VoiceModelState } from '@/lib/live-voice-model';
 import type { SessionViewModel } from './model';
 

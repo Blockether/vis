@@ -1,8 +1,8 @@
 import { memo, type ReactElement, type ReactNode, useEffect, useState } from 'react';
 
-import { MarkdownDocument } from '@/components/MarkdownDocument/MarkdownDocument';
+import { MarkdownDocument } from '@/components/MarkdownDocument';
 import { readArtifactText } from '@/lib/text-reader';
-import { Text } from '@/components/Text/Text';
+import { Text } from '@/components/Text';
 
 export type DocumentChrome = (parts: {
   actions: ReactNode;

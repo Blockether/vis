@@ -1,8 +1,8 @@
 import { Fragment, type ReactNode } from 'react';
 import type { SessionMatch, SessionMatchHit } from '@/lib/gateway';
 import { searchSegments, searchTerms } from '@/lib/search-highlight';
-import { Button } from '@/components/Button/Button';
-import { SearchResultIcon } from '@/components/Icons/Icons';
+import { Button } from '@/components/Button';
+import { SearchResultIcon } from '@/components/Icons';
 
 const MARK = 'bg-transparent emphasis-heading text-accent-ink';
 

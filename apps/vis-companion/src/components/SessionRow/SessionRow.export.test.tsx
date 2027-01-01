@@ -6,7 +6,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { STORY_GATEWAYS, STORY_SESSION_ROW } from '@/test-data/gateway-data';
 import { EMPTY_DRAFT_MESSAGE } from '@/lib/draft-messages';
 import type { Session } from '@/lib/wire.generated';
-import { SessionRow, type SessionRowCommands } from '@/components/SessionRow/SessionRow';
+import { SessionRow, type SessionRowCommands } from '@/components/SessionRow';
 
 // The export of a session is a row action, in the same drawer as Fork and Delete. The pointer
 // menu and the touch tray both read this list of actions.

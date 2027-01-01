@@ -1,6 +1,6 @@
 import type { ReactNode, Ref } from 'react';
-import { LivePanelIcon } from '@/components/Icons/Icons';
-import { Button } from '@/components/Button/Button';
+import { LivePanelIcon } from '@/components/Icons';
+import { Button } from '@/components/Button';
 import { iconSize } from '@/lib/ui/classes';
 import { sessionBarClass } from '@/lib/ui/session-bar';
 

@@ -1,7 +1,7 @@
-import { LiveVoiceIcon, StopIcon } from '@/components/Icons/Icons';
-import { ButtonBase } from '@/components/Button/Button';
+import { LiveVoiceIcon, StopIcon } from '@/components/Icons';
+import { ButtonBase } from '@/components/Button';
 import { startTransition } from 'react';
-import { ComposerEditor } from '@/components/ComposerEditor/ComposerEditor';
+import { ComposerEditor } from '@/components/ComposerEditor';
 import { composerSuggestionListId } from '@/components/ComposerSuggestions/composer-suggestions';
 import { detachLostReferences } from '@/lib/composer-images';
 import { isLayerUp } from '@/lib/edge-back';

@@ -2,7 +2,7 @@ import { useState, type ReactNode } from 'react';
 import { type LiveInputNode, type LiveNode, type LiveNodeOf } from '@/lib/live-view';
 import { COMMAND_ICONS } from '@/lib/ui/command-icons';
 import { ariaShortcut } from '@/lib/app-shortcuts';
-import { DropdownMenu, type DropdownMenuEntry } from '@/components/DropdownMenu/DropdownMenu';
+import { DropdownMenu, type DropdownMenuEntry } from '@/components/DropdownMenu';
 import type { ViewShortcut } from '@/lib/wire.generated';
 
 /** What the toolbar of a diff needs from its view: the click and the key of each button. */

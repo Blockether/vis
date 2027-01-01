@@ -1,4 +1,4 @@
-import { SearchInput } from '@/components/SearchInput/SearchInput';
+import { SearchInput } from '@/components/SearchInput';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 
 import type { GatewayClient } from '@/lib/gateway';
@@ -34,13 +34,13 @@ import type {
   PromptAuditVariant,
   PromptAuditVerdict,
 } from '@/lib/wire.generated';
-import { Button } from '@/components/Button/Button';
-import { Checkbox } from '@/components/Checkbox/Checkbox';
-import { FloatingWindow } from '@/components/FloatingWindow/FloatingWindow';
-import { Input } from '@/components/Input/Input';
-import { Select } from '@/components/Select/Select';
-import { Tabs } from '@/components/Tabs/Tabs';
-import { Text } from '@/components/Text/Text';
+import { Button } from '@/components/Button';
+import { Checkbox } from '@/components/Checkbox';
+import { FloatingWindow } from '@/components/FloatingWindow';
+import { Input } from '@/components/Input';
+import { Select } from '@/components/Select';
+import { Tabs } from '@/components/Tabs';
+import { Text } from '@/components/Text';
 
 const VERDICT_WORD: Record<PromptAuditVerdict, string> = {
   keep: 'Keep',

@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { ChevronIcon } from '@/components/Icons/Icons';
+import { ChevronIcon } from '@/components/Icons';
 import { Example } from '@/design/Example';
 import { HeaderTitle } from './HeaderTitle';
 

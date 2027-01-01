@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
-import { DropdownMenuItem, DropdownMenuNote } from '@/components/DropdownMenu/DropdownMenu';
-import { NewSpaceIcon, ProjectsIcon } from '@/components/Icons/Icons';
+import { DropdownMenuItem, DropdownMenuNote } from '@/components/DropdownMenu';
+import { NewSpaceIcon, ProjectsIcon } from '@/components/Icons';
 import type { Session, Space } from '@/lib/wire.generated';
 import type { GatewayClient } from '@/lib/gateway';
 import { sessionSpaces } from '@/lib/fleet';

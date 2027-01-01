@@ -1,5 +1,5 @@
 import { type ReactNode } from 'react';
-import { Text } from '@/components/Text/Text';
+import { Text } from '@/components/Text';
 
 export function SettingsGroup({ title, children }: { title: string; children: ReactNode }) {
   return (

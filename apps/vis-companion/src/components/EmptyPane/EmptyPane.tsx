@@ -1,6 +1,6 @@
 import type { ReactNode } from 'react';
 import { sessionBarClass } from '@/lib/ui/session-bar';
-import { Text } from '@/components/Text/Text';
+import { Text } from '@/components/Text';
 
 /**
  * What the desk's transcript column holds while no session is open.

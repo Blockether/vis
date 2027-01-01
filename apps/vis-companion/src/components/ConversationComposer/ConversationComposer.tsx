@@ -2,8 +2,8 @@ import type { ComponentPropsWithoutRef, ReactNode } from 'react';
 import { keepKeyboard, keepKeyboardInside } from '@/lib/keyboard';
 import { useHoldPress } from '@/lib/use-hold-press';
 import { cn } from '@/lib/utils';
-import { SendIcon } from '@/components/Icons/Icons';
-import { Button } from '@/components/Button/Button';
+import { SendIcon } from '@/components/Icons';
+import { Button } from '@/components/Button';
 
 type DivProps = ComponentPropsWithoutRef<'div'>;
 

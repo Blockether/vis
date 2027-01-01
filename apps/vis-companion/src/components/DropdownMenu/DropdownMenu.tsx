@@ -1,4 +1,4 @@
-import { Separator } from '@/components/Separator/Separator';
+import { Separator } from '@/components/Separator';
 import { Slot } from '@radix-ui/react-slot';
 import {
   forwardRef,
@@ -18,8 +18,8 @@ import { createPortal } from 'react-dom';
 import { cn } from '@/lib/utils';
 import { EDGE_MARGIN, type MenuPosition } from '@/lib/anchored-menu';
 import { useBackLayer } from '@/lib/edge-back';
-import { CheckIcon, ChevronIcon } from '@/components/Icons/Icons';
-import { Button, ButtonBase } from '@/components/Button/Button';
+import { CheckIcon, ChevronIcon } from '@/components/Icons';
+import { Button, ButtonBase } from '@/components/Button';
 import {
   dropdownSurface,
   dropdownTrigger,
@@ -30,7 +30,7 @@ import {
   dropdownMenuLabelText,
   dropdownMenuLabelVariants,
 } from './dropdown-menu-variants';
-import { Popover, PopoverContent } from '@/components/Popover/Popover';
+import { Popover, PopoverContent } from '@/components/Popover';
 import { panelLimit, useAnchoredLayer, visibleFrame } from '@/lib/ui/use-anchored-layer';
 
 export type DropdownMenuEntry = {

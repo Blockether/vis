@@ -1,17 +1,17 @@
-import { Separator } from '@/components/Separator/Separator';
+import { Separator } from '@/components/Separator';
 import { useRef, useState } from 'react';
 import { menuPosition } from '@/lib/anchored-menu';
 import type { GatewayClient } from '@/lib/gateway';
 import { homeifyPath, projectName } from '@/lib/path';
 import type { Session } from '@/lib/wire.generated';
-import { CheckIcon, CloseIcon, PlusIcon } from '@/components/Icons/Icons';
+import { CheckIcon, CloseIcon, PlusIcon } from '@/components/Icons';
 import { ProjectList, type ProjectChoice } from '@/scenes/ProjectList/ProjectList';
 import { ProjectFolderSheet } from '@/scenes/ProjectFolderSheet/ProjectFolderSheet';
-import { DropdownMenuItem } from '@/components/DropdownMenu/DropdownMenu';
+import { DropdownMenuItem } from '@/components/DropdownMenu';
 import { dropdownSurface } from '@/components/DropdownMenu/dropdown-menu-variants';
 import { COMPACT_MENU, PANEL_SIZES } from '@/lib/ui/menu-sizes';
-import { Popover, PopoverContent } from '@/components/Popover/Popover';
-import { ButtonBase } from '@/components/Button/Button';
+import { Popover, PopoverContent } from '@/components/Popover';
+import { ButtonBase } from '@/components/Button';
 
 function headingName(session: Session) {
   if (session.project_id === null) return '';

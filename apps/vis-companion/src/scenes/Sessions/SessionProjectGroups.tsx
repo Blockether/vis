@@ -1,12 +1,12 @@
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { SessionRow, type SessionListActions, type SessionRowDeletion } from '@/components/SessionRow/SessionRow';
+import { SessionRow, type SessionListActions, type SessionRowDeletion } from '@/components/SessionRow';
 import { CONTEXT_TRIGGER, HOVER_MARK, LIST_MARK } from '@/lib/ui/navigator-style';
-import { HeaderActions } from '@/components/SectionHeader/SectionHeader';
-import { Pager } from '@/components/Pager/Pager';
+import { HeaderActions } from '@/components/SectionHeader';
+import { Pager } from '@/components/Pager';
 import { ScopedSettingsScreen } from '@/scenes/Settings/ScopedSettingsScreen';
-import { ChevronIcon, DotsIcon } from '@/components/Icons/Icons';
-import { CollapsibleContent } from '@/components/Collapsible/Collapsible';
-import { Button } from '@/components/Button/Button';
+import { ChevronIcon, DotsIcon } from '@/components/Icons';
+import { CollapsibleContent } from '@/components/Collapsible';
+import { Button } from '@/components/Button';
 import { draftMessageKey, EMPTY_DRAFT_MESSAGE, type DraftMessageStore } from '@/lib/draft-messages';
 import { machineKey, projectLabel, sessionRowKey, sessionSpaces, type FleetMachine, type ProjectGroupView } from '@/lib/fleet';
 import { hasHardwarePointer } from '@/lib/pointer';

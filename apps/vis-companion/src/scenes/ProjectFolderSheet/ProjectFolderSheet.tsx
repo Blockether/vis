@@ -23,16 +23,16 @@
  * that slides up from the bottom.
  */
 import { useCallback, useEffect, useRef, useState, type KeyboardEvent, type MouseEvent } from 'react';
-import { Button } from '@/components/Button/Button';
-import { Spinner } from '@/components/Spinner/Spinner';
-import { Text } from '@/components/Text/Text';
-import { Toggle } from '@/components/Toggle/Toggle';
-import { Alert } from '@/components/Alert/Alert';
-import { DropdownMenuLabel, DropdownMenuItem, DropdownMenuNote } from '@/components/DropdownMenu/DropdownMenu';
-import { Popover, PopoverContent } from '@/components/Popover/Popover';
+import { Button } from '@/components/Button';
+import { Spinner } from '@/components/Spinner';
+import { Text } from '@/components/Text';
+import { Toggle } from '@/components/Toggle';
+import { Alert } from '@/components/Alert';
+import { DropdownMenuLabel, DropdownMenuItem, DropdownMenuNote } from '@/components/DropdownMenu';
+import { Popover, PopoverContent } from '@/components/Popover';
 import type { MenuPosition } from '@/lib/anchored-menu';
-import { SearchInput } from '@/components/SearchInput/SearchInput';
-import { FolderPlusIcon, ProjectsIcon } from '@/components/Icons/Icons';
+import { SearchInput } from '@/components/SearchInput';
+import { FolderPlusIcon, ProjectsIcon } from '@/components/Icons';
 import { GatewayError, type GatewayClient } from '@/lib/gateway';
 import { shellHost } from '@/lib/host';
 import type { FsEntry, FsListing } from '@/lib/wire.generated';

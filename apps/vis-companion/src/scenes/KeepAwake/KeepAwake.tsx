@@ -1,10 +1,10 @@
-import { ToggleGroup, ToggleGroupItem } from '@/components/ToggleGroup/ToggleGroup';
+import { ToggleGroup, ToggleGroupItem } from '@/components/ToggleGroup';
 import { useEffect, useState } from 'react';
 import type { GatewayClient } from '@/lib/gateway';
 import type { KeepAwake as KeepAwakeState } from '@/lib/wire.generated';
-import { HelpIcon, KeepAwakeIcon } from '@/components/Icons/Icons';
-import { ButtonBase } from '@/components/Button/Button';
-import { Popover, PopoverContent } from '@/components/Popover/Popover';
+import { HelpIcon, KeepAwakeIcon } from '@/components/Icons';
+import { ButtonBase } from '@/components/Button';
+import { Popover, PopoverContent } from '@/components/Popover';
 
 const choices = [
   ['on', 'On', 'Keep this computer awake continuously'],

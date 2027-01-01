@@ -1,8 +1,8 @@
 import { useAbortableLoad } from '@/lib/use-abortable-load';
-import { SaveIndicator } from '@/components/SaveIndicator/SaveIndicator';
+import { SaveIndicator } from '@/components/SaveIndicator';
 import { useSaveStatus, type SaveStatus } from '@/lib/ui/use-save-status';
-import { SettingInfo } from '@/components/SettingInfo/SettingInfo';
-import { Text } from '@/components/Text/Text';
+import { SettingInfo } from '@/components/SettingInfo';
+import { Text } from '@/components/Text';
 import { type ReactNode, useCallback, useEffect, useMemo, useState } from 'react';
 
 import { GatewayClient, GatewayError } from '@/lib/gateway';
@@ -51,10 +51,10 @@ import {
   unregisterFromPush,
 } from '@/lib/relay';
 import { getGatewayNotify } from '@/lib/storage';
-import { Alert } from '@/components/Alert/Alert';
-import { Button } from '@/components/Button/Button';
-import { Switch } from '@/components/Switch/Switch';
-import { SettingsPanel } from '@/components/SettingsPanel/SettingsPanel';
+import { Alert } from '@/components/Alert';
+import { Button } from '@/components/Button';
+import { Switch } from '@/components/Switch';
+import { SettingsPanel } from '@/components/SettingsPanel';
 
 /**
  * Native push ON THIS GATEWAY: whether it can push at all, and whether THIS

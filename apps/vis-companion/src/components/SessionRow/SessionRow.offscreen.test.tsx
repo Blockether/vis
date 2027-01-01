@@ -5,7 +5,7 @@ import { describe, expect, it, vi } from 'vitest';
 
 import { STORY_GATEWAYS, STORY_SESSION_ROW } from '@/test-data/gateway-data';
 import { EMPTY_DRAFT_MESSAGE } from '@/lib/draft-messages';
-import { SessionRow } from '@/components/SessionRow/SessionRow';
+import { SessionRow } from '@/components/SessionRow';
 
 const SKIPPED_OFF_SCREEN = 'in-data-rows-settled:[content-visibility:auto]';
 

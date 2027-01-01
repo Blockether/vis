@@ -1,4 +1,4 @@
-import { Separator } from '@/components/Separator/Separator';
+import { Separator } from '@/components/Separator';
 import {
   Fragment,
   useCallback,
@@ -15,9 +15,9 @@ import { DIALOG_SELECTOR } from '@/lib/ui/layers';
 import { flushSync } from 'react-dom';
 import { CONTEXT_TRIGGER } from '@/lib/ui/navigator-style';
 import { LIST_EDGE_END } from '@/lib/ui/navigator-style';
-import { DotsIcon } from '@/components/Icons/Icons';
-import { DropdownMenu, DropdownMenuContent, DropdownMenuItem } from '@/components/DropdownMenu/DropdownMenu';
-import { Button } from '@/components/Button/Button';
+import { DotsIcon } from '@/components/Icons';
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem } from '@/components/DropdownMenu';
+import { Button } from '@/components/Button';
 import { COMPACT_MENU, MENU_WIDTH } from '@/lib/ui/menu-sizes';
 import {
   menuPosition,

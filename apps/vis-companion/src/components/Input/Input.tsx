@@ -1,8 +1,8 @@
 import { forwardRef, useState, type ComponentPropsWithRef, type InputHTMLAttributes, type ReactNode } from 'react';
 import type { VariantProps } from 'class-variance-authority';
 import { cn } from '@/lib/utils';
-import { VisibilityIcon } from '@/components/Icons/Icons';
-import { Button } from '@/components/Button/Button';
+import { VisibilityIcon } from '@/components/Icons';
+import { Button } from '@/components/Button';
 import { fieldClass } from '@/lib/ui/classes';
 import { inputVariants } from './input-variants';
 

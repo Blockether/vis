@@ -1,5 +1,5 @@
 import { LIST_MARK } from '@/lib/ui/navigator-style';
-import { SectionHeader } from '@/components/SectionHeader/SectionHeader';
+import { SectionHeader } from '@/components/SectionHeader';
 
 // Same frames as the session transcript's spinner and the TUI's
 // `paint-content-loading!` — one vocabulary for "working" across the product.

@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { LogIcon, SidebarTabIcon } from '@/components/Icons/Icons';
+import { LogIcon, SidebarTabIcon } from '@/components/Icons';
 import { Example, Row } from '@/design/Example';
 import { Tabs } from './Tabs';
 

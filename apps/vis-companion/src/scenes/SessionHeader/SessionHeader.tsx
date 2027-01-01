@@ -1,14 +1,14 @@
-import { Separator } from '@/components/Separator/Separator';
+import { Separator } from '@/components/Separator';
 import type { GatewayClient } from '@/lib/gateway';
 import { SessionAttachments } from '@/scenes/SessionAttachments/SessionAttachments';
 import { SessionSpaceActions, type SessionSpaces } from '@/scenes/SessionSpaceActions/SessionSpaceActions';
-import { GoalList } from '@/components/GoalList/GoalList';
-import { StateIcon } from '@/components/StateIcon/StateIcon';
+import { GoalList } from '@/components/GoalList';
+import { StateIcon } from '@/components/StateIcon';
 import { goalDuration, GOAL_MARKS } from '@/components/GoalList/goal-marks';
 import { PANEL_SIZES } from '@/lib/ui/menu-sizes';
-import { Popover, PopoverContent } from '@/components/Popover/Popover';
-import { ConversationHeader, ConversationSidebarToggle } from '@/components/ConversationLayout/ConversationLayout';
-import { Input } from '@/components/Input/Input';
+import { Popover, PopoverContent } from '@/components/Popover';
+import { ConversationHeader, ConversationSidebarToggle } from '@/components/ConversationLayout';
+import { Input } from '@/components/Input';
 import { type MouseEvent, type ReactNode, type Ref, useCallback, useEffect, useEffectEvent, useRef, useState } from 'react';
 import { GOAL_STATUSES } from '@/lib/gateway-vocabulary.generated';
 import type { SessionGoal } from '@/lib/wire.generated';
@@ -16,7 +16,7 @@ import { EDGE_MARGIN, menuPosition, type AnchorBox, type MenuPosition } from '@/
 import { useClock } from '@/lib/clock';
 import { appStateWord, canOpenApp } from '@/lib/app-view';
 import { copiedSessionId } from '@/lib/session-id';
-import { DropdownMenu, DropdownMenuContent, DropdownMenuItem } from '@/components/DropdownMenu/DropdownMenu';
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem } from '@/components/DropdownMenu';
 import { layoutViewport } from '@/lib/viewport-metrics';
 import {
   AlertIcon,
@@ -33,8 +33,8 @@ import {
   ArchiveIcon,
   TrashIcon,
   DropdownChevronIcon,
-} from '@/components/Icons/Icons';
-import { Button } from '@/components/Button/Button';
+} from '@/components/Icons';
+import { Button } from '@/components/Button';
 
 const titleTypography = 'type-title emphasis-heading';
 const GOAL_STATUS = Object.fromEntries(GOAL_STATUSES.map(({ status, title }) => [status, title]));

@@ -4,7 +4,7 @@ import { describe, expect, it, vi } from 'vitest';
 
 import { STORY_GATEWAYS, STORY_SESSION_ROW } from '@/test-data/gateway-data';
 import { EMPTY_DRAFT_MESSAGE } from '@/lib/draft-messages';
-import { SessionRow, type SessionRowCommands } from '@/components/SessionRow/SessionRow';
+import { SessionRow, type SessionRowCommands } from '@/components/SessionRow';
 
 // Regression, this Vis session (paraphrased: "switching between sessions on the web is
 // very slow"): the read began only after the click had mounted the screen.

@@ -1,13 +1,13 @@
-import { ConversationSidebar } from '@/components/ConversationSidebar/ConversationSidebar';
-import { ConversationTabs } from '@/components/ConversationTabs/ConversationTabs';
-import { ResizablePanel } from '@/components/ResizablePanel/ResizablePanel';
+import { ConversationSidebar } from '@/components/ConversationSidebar';
+import { ConversationTabs } from '@/components/ConversationTabs';
+import { ResizablePanel } from '@/components/ResizablePanel';
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { changeSessionSharing, permissionRight, type SharedSession, type SessionShareAction, type SpaceAudience } from '@/lib/identity-chat';
 import type { SpacePermission, SpaceRight } from '@/lib/wire.generated';
 import { PrivateSpaceSession } from '@/scenes/PrivateSpaceSession/PrivateSpaceSession';
-import { AppIcon } from '@/components/Icons/Icons';
-import { Button } from '@/components/Button/Button';
-import { Select } from '@/components/Select/Select';
+import { AppIcon } from '@/components/Icons';
+import { Button } from '@/components/Button';
+import { Select } from '@/components/Select';
 
 const rightLabels: Record<SpaceRight, string> = {
   send: 'Send', direct: 'Direct', read: 'Read', interrupt: 'Interrupt', approve: 'Approve',

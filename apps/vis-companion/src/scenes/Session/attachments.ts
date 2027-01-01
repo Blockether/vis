@@ -4,11 +4,11 @@ import {
 } from 'react';
 import type {
   ComposerAttachmentCommands, ComposerAttachmentSource,
-} from '@/components/ComposerAttachmentPicker/ComposerAttachmentPicker';
+} from '@/components/ComposerAttachmentPicker';
 import type { ComposerEditorElement } from '@/components/ComposerEditor/composer-box';
-import type { ComposerMarkCommands } from '@/components/MarkChip/MarkChip';
+import type { ComposerMarkCommands } from '@/components/MarkChip';
 import type { ComposerPayloadCommands } from '@/scenes/ComposerPayloadShelf/ComposerPayloadShelf';
-import type { AudioRecording } from '@/components/NativeRecorder/NativeRecorder';
+import type { AudioRecording } from '@/components/NativeRecorder';
 import {
   ATTACHMENTS_UNAVAILABLE, attachmentLimits, attachmentsFromFiles, capturePhotoAttachment,
   dragCarriesFiles, editedAttachment, isVideoMediaType, memberAttachmentRefusal, pickDocumentAttachments, pickMediaAttachments,

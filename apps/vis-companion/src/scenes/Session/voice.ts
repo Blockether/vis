@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { useDictation, useReportDictation } from '@/lib/dictation';
 import { DictationSocket } from '@/lib/dictation-socket';
 import { isLiveVoiceActive, isLiveVoiceOf, useLiveVoice } from '@/lib/live-voice-owner';
-import type { StatusLine } from '@/components/StatusLines/StatusLines';
+import type { StatusLine } from '@/components/StatusLines';
 import type { VoiceDownload } from '@/lib/live-voice-model';
 import { speechOutput } from '@/lib/speech';
 import type { VoiceProgress } from '@/lib/types';

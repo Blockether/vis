@@ -1,5 +1,5 @@
 import { useRef, useState } from 'react';
-import { Button } from '@/components/Button/Button';
+import { Button } from '@/components/Button';
 import { Example } from '@/design/Example';
 import { DesktopPage, type PageHandle } from './DesktopPage';
 

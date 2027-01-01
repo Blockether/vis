@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { ToneMark } from '@/components/ToneMark/ToneMark';
+import { ToneMark } from '@/components/ToneMark';
 import { Example } from '@/design/Example';
 import { canvasItemWidth } from '@/lib/canvas';
 import { liveViewFromWire } from '@/lib/live-view';

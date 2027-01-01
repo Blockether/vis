@@ -1,5 +1,5 @@
 import { useState, type ComponentProps } from 'react';
-import { Select } from '@/components/Select/Select';
+import { Select } from '@/components/Select';
 import { Example, Row } from '@/design/Example';
 import { QrScannerView } from './QrScannerView';
 

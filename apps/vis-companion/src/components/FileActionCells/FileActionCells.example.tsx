@@ -1,6 +1,6 @@
 import { useState } from 'react';
-import { Button } from '@/components/Button/Button';
-import { DropdownMenuContent } from '@/components/DropdownMenu/DropdownMenu';
+import { Button } from '@/components/Button';
+import { DropdownMenuContent } from '@/components/DropdownMenu';
 import { Example, Row } from '@/design/Example';
 import type { FileVerb } from '@/lib/artifact-save';
 import { FileActionCells, FileActionNotice, type Press } from './FileActionCells';

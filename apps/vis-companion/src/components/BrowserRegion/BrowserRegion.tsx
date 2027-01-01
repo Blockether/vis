@@ -1,5 +1,5 @@
 import { useState, type PointerEvent } from 'react';
-import { Button } from '@/components/Button/Button';
+import { Button } from '@/components/Button';
 import type { PagePin, Selection } from '@/lib/browser-annotations';
 
 function point(event: PointerEvent<HTMLDivElement>) {

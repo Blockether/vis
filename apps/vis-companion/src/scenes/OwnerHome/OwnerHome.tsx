@@ -1,4 +1,4 @@
-import { Item } from '@/components/Item/Item';
+import { Item } from '@/components/Item';
 import { type ComponentProps, useEffect, useId, useRef, useState } from 'react';
 import type { Call } from '@/lib/identity-client';
 import { councilAccess, councilLinks, type Attach } from '@/lib/identity-council';
@@ -8,10 +8,10 @@ import { invitations, people, projects, projectShare, removePerson, setPeopleMod
 import { CouncilAttachments } from '@/scenes/CouncilAttachments/CouncilAttachments';
 import { InvitePerson } from '@/scenes/InvitePerson/InvitePerson';
 import { OwnerDevices } from '@/scenes/OwnerDevices/OwnerDevices';
-import { ProjectSharing } from '@/components/ProjectSharing/ProjectSharing';
-import { RemoveMember } from '@/components/RemoveMember/RemoveMember';
-import { Button } from '@/components/Button/Button';
-import { Switch } from '@/components/Switch/Switch';
+import { ProjectSharing } from '@/components/ProjectSharing';
+import { RemoveMember } from '@/components/RemoveMember';
+import { Button } from '@/components/Button';
+import { Switch } from '@/components/Switch';
 
 type Props = {
   call: Call;

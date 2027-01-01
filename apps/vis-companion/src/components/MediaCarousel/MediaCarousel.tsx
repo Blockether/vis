@@ -2,8 +2,8 @@ import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { mediaCarouselClass, mediaTileFrameClass, type PictureSize } from '@/lib/media-frame';
 import { itemStarts, useDragScroll } from '@/lib/drag-scroll';
 import { ImageGallery } from '@/components/ImageViewer/ImageGallery';
-import { ChevronIcon } from '@/components/Icons/Icons';
-import { Button } from '@/components/Button/Button';
+import { ChevronIcon } from '@/components/Icons';
+import { Button } from '@/components/Button';
 import { cn } from '@/lib/utils';
 
 /**

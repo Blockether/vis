@@ -1,11 +1,11 @@
-import { Separator } from '@/components/Separator/Separator';
-import { Button } from '@/components/Button/Button';
+import { Separator } from '@/components/Separator';
+import { Button } from '@/components/Button';
 import { useLayoutEffect, useState, type ReactNode } from 'react';
-import { SyntaxCodeBlock } from '@/components/SyntaxCodeBlock/SyntaxCodeBlock';
-import { CodeIcon, ViewOptionsIcon } from '@/components/Icons/Icons';
+import { SyntaxCodeBlock } from '@/components/SyntaxCodeBlock';
+import { CodeIcon, ViewOptionsIcon } from '@/components/Icons';
 import { iconSize } from '@/lib/ui/classes';
-import { ButtonBase } from '@/components/Button/Button';
-import { Tabs } from '@/components/Tabs/Tabs';
+import { ButtonBase } from '@/components/Button';
+import { Tabs } from '@/components/Tabs';
 import { role } from './designIndex';
 import { variables as roles } from './groups';
 

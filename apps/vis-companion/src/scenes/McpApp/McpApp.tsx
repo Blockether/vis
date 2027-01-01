@@ -11,9 +11,9 @@ import {
 } from '@/lib/mcp-app';
 import type { IterationAttachment, McpAppEnvelope } from '@/lib/wire.generated';
 import { OverlayScreen } from '@/scenes/DocArtifact/DocArtifact';
-import { FullScreenIcon } from '@/components/Icons/Icons';
-import { Item } from '@/components/Item/Item';
-import { Button } from '@/components/Button/Button';
+import { FullScreenIcon } from '@/components/Icons';
+import { Item } from '@/components/Item';
+import { Button } from '@/components/Button';
 
 /** The tallest that an inline view can make itself. */
 const INLINE_MAX_HEIGHT = 720;
