@@ -10,7 +10,6 @@ import time
 from dataclasses import dataclass
 from ipaddress import IPv6Address, ip_address
 from typing import Literal, Protocol
-from urllib.parse import urlsplit
 
 
 class Denied(Exception):
@@ -18,6 +17,8 @@ class Denied(Exception):
 
 
 def _canonical_origin(origin: str) -> bool:
+    from urllib.parse import urlsplit
+
     try:
         url = urlsplit(origin)
         host, port = url.hostname, url.port
