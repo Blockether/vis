@@ -80,7 +80,7 @@
     --layout-slider-height: var(--height-md);
 
     /* A compact field can extend its touch target beyond the visible frame. */
-    --layout-control-min: calc(var(--layout-touch-target) - --spacing(3));
+    --layout-control-min: var(--_mobile);
     --layout-compact-min: var(--layout-touch-target);
     @variant pointer-fine {
       --layout-control-min: 0px;
@@ -225,6 +225,7 @@
 /* Rows stand on each other without a gap. A control in a row reaches to its ends, not into the next row. */
 @utility row-reach {
   & .icon-control::after { top: 50%; height: var(--height-sm); }
+  & [data-slot='switch']::after { inset-block: min(0px, calc((100% - var(--layout-row)) / 2)); }
   & > [data-slot='item']::after { inset-block: 0; }
 }
 

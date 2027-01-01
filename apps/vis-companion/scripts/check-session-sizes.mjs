@@ -36,7 +36,7 @@ async function checkComposer(page, scale, mouse, size) {
   assert.deepEqual(actual, {
     heights: [scale.compact], icons: [scale.action], mark: scale.mark,
     model: [size.width < 640 || (size.touch && size.pane < 640) ? '6px' : '12px', true],
-    header: size.touch ? 32 : 24,
+    header: scale.small,
     queue: scale.row, overflow: false, inset: [12, 12, 12], missed: [],
   }, JSON.stringify({ ...size, actual }));
 }
@@ -48,7 +48,7 @@ async function checkMessages(page, base, touch) {
   for (const width of [320, 360, 390, 639, 640, 768, 1280]) {
     await page.setViewportSize({ width, height: 900 });
     const mouse = !touch && width >= 640;
-    const { mark } = expectedScale(width, mouse, touch);
+    const { mark, small } = expectedScale(width, mouse, touch);
     const measured = await page.evaluate((mouse) => {
       const buttons = [...document.querySelectorAll('[data-message-actions] button, [data-code-copy] button')];
       const headings = [...document.querySelectorAll('article[data-transcript-message] > :first-child, [data-assistant-footer]')];
@@ -63,8 +63,7 @@ async function checkMessages(page, base, touch) {
         }).map((el) => el.ariaLabel),
       };
     }, !touch);
-    const row = touch ? 32 : 24;
-    assert.deepEqual(measured, { rows: [row, row, row], insets: [12, 12, 12], marks: Array(4).fill(mark), missed: [] }, 'Messages at ' + width);
+    assert.deepEqual(measured, { rows: [small, small, small], insets: [12, 12, 12], marks: Array(4).fill(mark), missed: [] }, 'Messages at ' + width);
   }
 }
 
@@ -75,7 +74,7 @@ async function checkActivity(page, base, touch) {
   for (const width of [320, 390, 768, 1280]) {
     await page.setViewportSize({ width, height: 900 });
     const mouse = !touch && width >= 640;
-    const { row, mark } = expectedScale(width, mouse, touch);
+    const { row, mark, small } = expectedScale(width, mouse, touch);
     const measured = await page.locator('[data-activity-chronology]').evaluateAll((lists) => {
       const groups = lists.flatMap((list) => [...list.children]);
       return groups.map((group) => {
@@ -86,7 +85,7 @@ async function checkActivity(page, base, touch) {
       });
     });
     assert.ok(measured.length);
-    for (const group of measured) assert.deepEqual(group, [touch ? 32 : 24, row, 0, 0], 'Activity at ' + width);
+    for (const group of measured) assert.deepEqual(group, [small, row, 0, 0], 'Activity at ' + width);
     const meta = await page.locator(':is([data-activity-axis], [data-digest-row]) :is([data-count-pair], time)').evaluateAll(nodes =>
       nodes.filter(node => node.offsetWidth).map(node => {
         const label = node.closest('[data-digest-row]')?.querySelector('[data-step-digest]') ??
@@ -111,7 +110,7 @@ async function checkActivity(page, base, touch) {
   }
 }
 
-async function checkQueue(page, touch) {
+async function checkQueue(page) {
   const toggle = page.getByRole('button', { name: 'Queued, 3' });
   await toggle.click();
   const tray = page.getByRole('region', { name: 'Queued messages' });
@@ -127,8 +126,7 @@ async function checkQueue(page, touch) {
         fits: node.getBoundingClientRect().top > 0 && document.querySelector('[data-composer-card]').getBoundingClientRect().bottom <= innerHeight,
       };
     });
-    const row = touch ? 32 : 28;
-    assert.deepEqual(measured, { heights: [row], overflow: 0, capped: true, fits: true }, 'Open queue at ' + width);
+    assert.deepEqual(measured, { heights: [28], overflow: 0, capped: true, fits: true }, 'Open queue at ' + width);
   }
   await toggle.click();
 }
@@ -218,7 +216,7 @@ export async function checkSessionSizes(browser, base) {
       }), [34, 48, '10px', 48]);
       await override.evaluate((node) => node.remove());
       await checkComposer(page, expectedScale(320, false, touch), false, { width: 320, touch });
-      await checkQueue(page, touch);
+      await checkQueue(page);
       await page.setViewportSize({ width: 320, height: 640 });
       const draft = page.locator('[data-composer-card] [role=textbox]');
       await draft.fill('LongPathWithoutBreaks'.repeat(12));

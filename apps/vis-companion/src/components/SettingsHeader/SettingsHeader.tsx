@@ -29,7 +29,7 @@ export function SettingsHeader({
     label: string;
   } | null;
 }) {
-  const layout = 'flex min-h-(--layout-row) min-w-0 items-center gap-(--layout-gap) px-(--layout-gutter)';
+  const layout = 'flex row-reach min-h-(--layout-row) min-w-0 items-center gap-(--layout-gap) px-(--layout-gutter)';
   const content = (
     <>
       {children}

@@ -14,7 +14,7 @@ export const itemVariants = cva(
     variants: {
       variant: { default: '', outline: 'border' },
       size: {
-        default: 'min-h-(--layout-item) py-(--layout-sm)',
+        default: 'min-h-(--layout-item) py-(--layout-xs)',
         sm: 'relative min-h-(--layout-item-small) py-(--layout-hairline) after:absolute after:inset-x-0 after:-inset-y-1 after:content-[""] mouse:min-h-(--layout-item-small) mouse:py-0 mouse:after:content-none',
       },
       inset: itemInsets,

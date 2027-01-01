@@ -37,6 +37,11 @@
   & .level-slider-words {
     color: var(--color-primary-foreground);
   }
+
+  /* Cover only the part of the edge that would cross the right-aligned text. */
+  & .level-slider-hint {
+    background: var(--color-primary);
+  }
 }
 
 /* The last 3px of the block. */

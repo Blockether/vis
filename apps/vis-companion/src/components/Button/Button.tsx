@@ -187,7 +187,7 @@ const ButtonFace = forwardRef<HTMLButtonElement, ButtonProps>(function ButtonFac
   return (
     <span data-button-group data-shaped={(!tab && !inline) || undefined} className={cn(
       tab ? 'flex max-w-48 shrink-0' : inline ? inlineChip({ editing: true, split: true })
-        : [style, 'inline-flex items-stretch p-0 sm:px-0 after:content-none'],
+        : [style, 'inline-flex items-stretch p-0 sm:px-0 pointer-coarse:after:content-none'],
       tab && selected && 'bg-accent',
     )}>
       {primary}
@@ -200,7 +200,7 @@ const ButtonFace = forwardRef<HTMLButtonElement, ButtonProps>(function ButtonFac
           'relative inline-flex shrink-0 items-center justify-center enabled:hover:opacity-(--hover-opacity) enabled:active:opacity-(--hover-opacity) app-focus-ring',
           tab && 'pr-(--layout-compact) pointer-coarse:after:absolute pointer-coarse:after:inset-y-0 pointer-coarse:after:right-0 pointer-coarse:after:w-9',
           tab && (selected ? 'text-accent-foreground' : 'text-dialog-hint'),
-          !tab && (inline ? 'h-4 w-6 mouse:w-(--layout-lg)' : '-my-(--layout-pixel) pl-(--layout-xs) pr-(--layout-button-inset) sm:pr-(--layout-button-wide-inset) after:absolute after:inset-x-0 after:-inset-y-[6px] mouse:after:content-none'),
+          !tab && (inline ? 'h-4 w-6 mouse:w-(--layout-lg)' : '-my-(--layout-pixel) pl-(--layout-xs) pr-(--layout-button-inset) sm:pr-(--layout-button-wide-inset) pointer-coarse:vertical-target'),
         )}
       >
         {trailingIcon ? <span className="inline-flex" aria-hidden="true">{trailingIcon}</span>

@@ -21,7 +21,7 @@ import { itemInsets, itemChoiceVariants, itemOptionVariants, itemVariants } from
 
 /**
  * The page row uses an open frame. A card adds a border. Selection uses raised paper.
- * The small row extends its 36px face to a 44px touch target.
+ * The small row extends its touch area into the gap above and below it.
  * The live-view inset aligns the row with the other cells in that view.
  */
 export const Item = forwardRef<HTMLButtonElement, ButtonHTMLAttributes<HTMLButtonElement> & {

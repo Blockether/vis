@@ -57,7 +57,7 @@ export function RecentSpaces({ spaces, onOpen }: ListProps) {
           {visible.map(space => <SpaceRow key={space.id} space={space} onOpen={onOpen} />)}
         </ul>
         {spaces.length > 2 && (
-          <Button variant="meta" className="px-0 after:top-0" onClick={() => setAll(!all)}>{all ? 'Show less' : 'Show all'}</Button>
+          <Button variant="meta" className="px-0 pointer-coarse:min-h-(--layout-touch-target)" onClick={() => setAll(!all)}>{all ? 'Show less' : 'Show all'}</Button>
         )}
       </CollapsibleContent>
     </section>

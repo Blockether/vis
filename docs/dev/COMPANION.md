@@ -162,9 +162,9 @@ Components use the private `--layout-*` names for spacing.
 
 | Token | Mouse | Touch | Use |
 |---|---:|---:|---|
-| `--height-lg` | 28px | 32px | Headers, tabs and navigation rows |
-| `--height-md` | 28px | 32px | Buttons, inputs, pickers and sliders |
-| `--height-sm` | 24px | 32px | Small actions and transcript rows |
+| `--height-lg` | 28px | 28px | Headers, tabs and navigation rows |
+| `--height-md` | 28px | 28px | Buttons, inputs, pickers and sliders |
+| `--height-sm` | 24px | 28px | Small actions and transcript rows |
 
 ```css
 :root {

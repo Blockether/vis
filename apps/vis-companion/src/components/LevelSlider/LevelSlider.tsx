@@ -50,12 +50,11 @@ export function LevelSlider({ label, icon, levels, value, name, hint, onPick, cl
   const isLocked = last < 1;
   const at = ((drag?.isDrag ? drag.at : level) + 1) / levels.length;
   useLiquid(row, at);
-  // The edge must not cross a word. Near the start it pushes the name to its right; near the
-  // end the hint moves into the light, to its left.
+  // On a narrow track the first stop can land under the name. Keep the hint at the far end.
   const end = (level + 1) / levels.length;
   const nameShift = end > 0 && end <= 1 / 3
     ? `calc(${end * 100}cqw - var(--layout-gutter) - var(--icon-row))` : undefined;
-  const hintShift = end > 0.7 && end < 1 ? `calc(${(1 - end) * 100}% + 8px)` : undefined;
+  const description = hint?.(shown);
 
   function read(event: PointerEvent): Press {
     const box = event.currentTarget.getBoundingClientRect();
@@ -102,7 +101,7 @@ export function LevelSlider({ label, icon, levels, value, name, hint, onPick, cl
       {icon}
       <span className="level-slider-word shrink-0 capitalize" data-shift-narrow={end > 0.2 || undefined}
         style={{ '--name-shift': nameShift } as CSSProperties}>{word}</span>
-      <span className="level-slider-word level-slider-hint ml-auto truncate" style={{ marginRight: hintShift }}>{hint?.(shown)}</span>
+      <span className="level-slider-hint ml-auto truncate">{description}</span>
     </span>
   );
 
@@ -144,7 +143,12 @@ export function LevelSlider({ label, icon, levels, value, name, hint, onPick, cl
     >
       {words}
       {[2, 1, 0].map((depth) => (
-        <span key={depth} aria-hidden="true" data-liquid={depth} className="level-slider-fill">{depth === 0 && words}</span>
+        <span key={depth} aria-hidden="true" data-liquid={depth} className="level-slider-fill">
+          {depth === 0 && <>
+            <span data-liquid="edge" className="level-slider-edge" />
+            {words}
+          </>}
+        </span>
       ))}
       {/* The edge stands on the tick of the chosen level. */}
       {levels.slice(1).map((next, index) => index !== level && (
@@ -156,7 +160,6 @@ export function LevelSlider({ label, icon, levels, value, name, hint, onPick, cl
           style={{ left: `${((index + 1) / levels.length) * 100}%` }}
         />
       ))}
-      <span aria-hidden="true" data-liquid="edge" className="level-slider-edge" />
     </div>
   );
 }

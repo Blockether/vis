@@ -34,7 +34,7 @@ export async function checkSidebars(browser, base) {
       await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))));
     };
     const settings = new Map();
-    const rowHeight = touch ? 32 : 28;
+    const rowHeight = 28;
     try {
       await open('Settings', 'navigation');
       for (const width of widths) {
@@ -57,7 +57,7 @@ export async function checkSidebars(browser, base) {
           const compact = await search(field);
           await add.click();
           const standard = await search(field);
-          assert.deepEqual(compact, { ...standard, height: touch ? 32 : 28 }, 'Application search at ' + width);
+          assert.deepEqual(compact, { ...standard, height: 28 }, 'Application search at ' + width);
           assert.deepEqual(await application.boundingBox(), position, 'Settings rail moved at ' + width);
           settings.set(width, standard);
           await nav.getByRole('button', { name: 'Cancel adding a machine' }).click();
@@ -145,7 +145,7 @@ export async function checkSidebars(browser, base) {
           const menu = page.getByRole('menu', { name: 'Group actions' });
           assert.deepEqual(await menu.evaluate((node) => [
             node.querySelector('[role=menuitem]').offsetHeight, node.scrollHeight - node.clientHeight,
-          ]), [touch ? 32 : 24, 0], 'Group menu at ' + width);
+          ]), [touch ? 28 : 24, 0], 'Group menu at ' + width);
           await page.keyboard.press('Escape');
           await menu.waitFor({ state: 'detached' });
           for (const [name, selector] of [
@@ -156,8 +156,7 @@ export async function checkSidebars(browser, base) {
             await tab(name).click();
             const height = await panel.locator(selector).first().evaluate((el) => el.offsetHeight);
             // Task rows are compact headers over their output.
-            const compact = touch ? 32 : 28;
-            assert.equal(height, name === 'Tasks' ? compact : rowHeight, name + ' at ' + width);
+            assert.equal(height, rowHeight, name + ' at ' + width);
           }
           await tab('Files').click();
         }

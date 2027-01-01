@@ -124,7 +124,7 @@
     /* One scale for all single-line surfaces. Width only changes the icon scale. */
     --_desktop-sm: --spacing(6);
     --_desktop-md: --spacing(7);
-    --_mobile: --spacing(8);
+    --_mobile: --spacing(7);
     --height-sm: var(--_mobile);
     --height-md: var(--_mobile);
     --height-lg: var(--_mobile);

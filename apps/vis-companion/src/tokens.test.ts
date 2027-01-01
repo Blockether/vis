@@ -128,7 +128,7 @@ it('uses square defaults and keeps the Modern radii independent of spacing', () 
   expect(modern).toContain('--surface-radius: 0.75rem;');
 });
 
-it('keeps the larger touch defaults and uses pointer-only sizing for list rows', () => {
+it('uses 28px touch defaults and keeps small mouse rows compact', () => {
   // User report: menu rows grew in a narrow window with a mouse. Their size follows the pointer only.
   const pointerOnly = publicDefaults.filter(({ within }) => within.includes('@variant pointer-fine'));
   expect(pointerOnly.map(({ name }) => name)).toEqual(['--height-sm', '--height-md', '--height-lg']);
@@ -136,7 +136,7 @@ it('keeps the larger touch defaults and uses pointer-only sizing for list rows',
   expect([...names(tokens)].filter(name => name.includes('height') || name === '--touch-target'))
     .toEqual(['--height-sm', '--height-md', '--height-lg']);
   expect(['sm', 'md'].map(size => touch.get('--_desktop-' + size))).toEqual([6, 7]);
-  expect(touch.get('--_mobile')).toBe(8);
+  expect(touch.get('--_mobile')).toBe(7);
   for (const [name, value] of mouse) expect(touch.get(name), name).toBeGreaterThanOrEqual(value);
   // User report: the smaller gap of the desktop put the header arrows too close together.
   expect(touch.get('--action-gap')).toBe(3);

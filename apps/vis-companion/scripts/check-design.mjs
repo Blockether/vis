@@ -34,6 +34,26 @@ async function checkSections(page, names) {
   assert.deepEqual(chosen.filter(item => item.overflow > 1), [], 'Clipped sections');
 }
 
+async function checkLevelSlider(page) {
+  const section = page.locator('#level-slider');
+  const slider = section.getByRole('slider', { name: 'Thinking' });
+  const hints = () => slider.locator('.level-slider-hint').evaluateAll(nodes => nodes.map(node => {
+    if (!node.getClientRects().length) return null;
+    const row = node.parentElement;
+    return Math.round(row.getBoundingClientRect().right - node.getBoundingClientRect().right
+      - parseFloat(getComputedStyle(row).paddingRight));
+  }));
+  assert.equal(await slider.getAttribute('aria-valuetext'), 'medium');
+  const medium = await hints();
+  await slider.press('ArrowRight');
+  assert.equal(await slider.getAttribute('aria-valuetext'), 'high');
+  assert.deepEqual(await hints(), medium, 'Keep the right edge of both hint layers fixed between Medium and High');
+  if (page.viewportSize().width >= 1024) assert.deepEqual(medium, [0, 0]);
+  assert.equal(await section.getByRole('tab').count(), 0);
+  assert(await slider.locator('svg').first().isVisible());
+  await slider.press('ArrowLeft');
+}
+
 async function checkCopySize(page) {
   const button = page.locator('#button [data-action="copy"]');
   await button.evaluate(node => node.scrollIntoView({ block: 'center' }));
@@ -204,12 +224,11 @@ async function check(page) {
     })), 'The whole 44px touch target activates its own button');
   }
   assert.deepEqual(await page.locator('#layout [data-size]').evaluateAll(nodes => nodes.map(n => n.offsetHeight)),
-    [28, 32, 28, 32, 24, 32]);
-  const fine = await page.evaluate(() => matchMedia('(pointer: fine)').matches);
+    [28, 28, 28, 28, 24, 28]);
   assert.deepEqual(await page.locator('#tabs [role="tab"]').evaluateAll(nodes => [...new Set(nodes.map(n => n.offsetHeight))]),
-    [fine ? 28 : 32]);
+    [28]);
   assert.deepEqual(await page.locator('#button [data-sample] > *').evaluateAll(nodes => nodes.map(n => n.offsetHeight)),
-    buttonLabels.map(() => fine ? 28 : 32));
+    buttonLabels.map(() => 28));
   await page.locator('#button').getByRole('button', { name: 'Image', exact: true }).click();
   await page.locator('#button').getByRole('button', { name: 'Remove image' }).click();
   await page.locator('#button').getByRole('button', { name: 'Restore' }).click();
@@ -314,11 +333,19 @@ async function check(page) {
   assert.equal(await notifications.isChecked(), false);
   assert.equal(await checkbox.getByRole('checkbox', { name: 'All channels' }).getAttribute('aria-checked'), 'mixed');
   assert(await checkbox.getByRole('checkbox', { name: 'Disabled' }).isDisabled());
+  const item = page.locator('#item [data-slot="item"]');
   const projects = page.locator('#item [role=radiogroup]');
+  assert.equal(await item.evaluate(row => row.offsetHeight), 28, 'Single-line Item fits the default row');
+  assert.deepEqual(await projects.getByRole('radio').evaluateAll(rows => rows.map(row => row.offsetHeight)), [28, 28, 28]);
   await projects.getByText('Gateway', { exact: true }).click();
   assert.deepEqual(await projects.getByRole('radio', { checked: true }).allTextContents(), ['●Gateway']);
   await projects.getByRole('radio', { name: 'Gateway' }).press('ArrowDown');
   assert.deepEqual(await projects.getByRole('radio', { checked: true }).allTextContents(), ['●Contract']);
+  assert.match(await item.innerText(), /Contract/);
+  await item.click();
+  await projects.waitFor({ state: 'hidden' });
+  await item.press('Enter');
+  assert(await projects.getByRole('radio', { name: 'Contract' }).isChecked());
   const toggle = page.locator('#switch').getByRole('switch');
   await page.locator('#switch [data-preview]').getByText('Notifications', { exact: true }).click();
   assert.equal(await toggle.isChecked(), false);
@@ -410,9 +437,6 @@ async function check(page) {
   assert.equal(await slider.inputValue(), value);
   await range.getByRole('tab', { name: 'Disabled' }).click();
   assert(await slider.isDisabled());
-  const levels = page.locator('#level-slider');
-  await levels.getByRole('tab', { name: 'Plain' }).click();
-  assert.equal(await levels.getByRole('slider').getAttribute('aria-label'), 'Effort');
   const form = page.locator('#form-label');
   const formMetrics = await form.locator('[data-slot="form-label"]').evaluateAll(rows => rows.map(row => {
     const labelNode = row.querySelector('label > [data-slot="text"]');
@@ -522,6 +546,7 @@ try {
       if (!(await page.locator('header').first().getByRole('button', { name: 'Mode: Auto' }).count())) {
         assert.equal(await page.locator('html').getAttribute('data-theme'), theme);
       }
+      if (!only.length || only.includes('LevelSlider')) await checkLevelSlider(page);
       await (only.length ? checkSections(page, only) : check(page));
       await checkContrast(page);
       await page.locator('[data-component="CommandSurface"]').getByRole('button', { name: 'Command palette' }).click();

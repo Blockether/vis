@@ -9,9 +9,7 @@ export const iconSizes = ['icon', 'icon-roomy', 'icon-band'] as const;
 const composerVariants = ['composer', 'composer-starting', 'composer-recording', 'composer-send', 'composer-stop'] as const;
 
 const dimmed = 'disabled:border-edge disabled:bg-panel-2 disabled:text-muted';
-// Extend the box inside the 1px border to a 44px touch target.
-const textReach =
-  'relative after:absolute after:inset-x-0 after:-top-[7px] after:-bottom-[7px] after:content-[""] mouse:after:content-none';
+const textReach = 'relative pointer-coarse:vertical-target';
 const textBox =
   'border py-(--layout-button-padding) emphasis-strong transition-[background-color,border-color,color,opacity] focus-visible:outline-none focus-visible:ring-(length:--focus-width) focus-visible:ring-accent-edge disabled:opacity-100 motion-reduce:transition-none';
 const colorTransition = 'transition-colors motion-reduce:transition-none';
@@ -21,7 +19,7 @@ const focusRing = 'focus-visible:outline-none focus-visible:ring-(length:--focus
 const iconBox =
   'grid size-auto shrink-0 place-items-center self-center p-0 after:absolute after:left-1/2 after:top-1/2 after:size-(--layout-touch-target) after:-translate-x-1/2 after:-translate-y-1/2 after:content-[""]';
 const metaBox =
-  'relative inline-flex min-h-(--layout-control-height) min-w-(--layout-control-width) items-center gap-(--layout-xs) py-(--layout-xs) text-left face-app type-control-caption emphasis-heading casing-heading spacing-default after:absolute after:inset-x-0 after:-top-1.5 after:-bottom-1.5 after:content-[""] enabled:hover:text-accent-ink focus-visible:text-accent-ink focus-visible:outline-none focus-visible:ring-(length:--focus-width) focus-visible:ring-inset focus-visible:ring-accent-edge mouse:min-h-(--layout-control-height) mouse:min-w-(--layout-control-width) mouse:after:content-none';
+  'relative pointer-coarse:vertical-target inline-flex min-h-(--layout-control-height) min-w-(--layout-control-width) items-center gap-(--layout-xs) py-(--layout-xs) text-left face-app type-control-caption emphasis-heading casing-heading spacing-default enabled:hover:text-accent-ink focus-visible:text-accent-ink focus-visible:outline-none focus-visible:ring-(length:--focus-width) focus-visible:ring-inset focus-visible:ring-accent-edge mouse:min-h-(--layout-control-height) mouse:min-w-(--layout-control-width)';
 const linkBox = 'min-w-0 text-left face-app focus-visible:outline-none focus-visible:ring-(length:--focus-width) focus-visible:ring-inset focus-visible:ring-accent-edge';
 const proseLink = 'px-(--layout-xs) text-dialog-foreground enabled:hover:text-accent-ink focus-visible:bg-hover';
 const inlineLink =

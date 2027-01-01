@@ -157,7 +157,7 @@ async function checkControls(page, width, touch, modern) {
       icon: box('[data-slot=search-input] button'),
     };
   });
-  const control = touch ? 32 : 28;
+  const control = 28;
   const { compact, mark } = expectedScale(width, mouse, touch);
   const radius = modern ? 8 : 0;
   const initial = await read();
@@ -169,7 +169,7 @@ async function checkControls(page, width, touch, modern) {
     track: [20, 2, radius], thumb: [16, 0, radius], icon: [mark, 0, 0],
   });
   const inline = page.getByRole('button', { name: 'Edit', exact: true });
-  assert.equal(await inline.evaluate((el) => el.offsetHeight), touch ? 32 : 24);
+  assert.equal(await inline.evaluate((el) => el.offsetHeight), touch ? 28 : 24);
   await override(page, '--space-sm: 10px; --height-md: 38px; --height-sm: 30px;', async () => {
     const shared = await read();
     assert.deepEqual(shared.theme, [38, 10, radius]);
@@ -195,7 +195,7 @@ async function checkControls(page, width, touch, modern) {
   if (touch) {
     await override(page, '--height-md: 18px;', async () => {
       const adjusted = await read();
-      const floor = 32;
+      const floor = 28;
       for (const name of ['search', 'trigger', 'field', 'select']) assert.equal(adjusted[name][0], floor);
       assert.equal(adjusted.theme[0], floor);
       assert.equal(adjusted.mode[0], floor);
@@ -368,7 +368,7 @@ async function checkSession(page, width, touch) {
   });
   const initial = await session();
   const border = width < 640 ? 0 : 1;
-  assert.deepEqual(initial, ['12px', border ? '11px' : '12px', '8px', border ? '8px' : '6px', '0px', touch ? '32px' : '28px', '84px']);
+  assert.deepEqual(initial, ['12px', border ? '11px' : '12px', '8px', border ? '8px' : '6px', '0px', '28px', '84px']);
   await scoped(page, `
     :root { --height-md: 34px; --space-xs: 10px; }
     .transcript-column { --edge: 17px; }
@@ -408,8 +408,8 @@ async function checkSession(page, width, touch) {
   });
   const mouse = width >= 640 && !touch;
   const defaults = {
-    session: touch ? 32 : 28, project: touch ? 32 : 28, settings: touch ? 32 : 28,
-    header: expectedScale(width, mouse, touch).header, section: width < 640 ? 12 : 16, choice: touch ? 32 : 28,
+    session: 28, project: 28, settings: 28,
+    header: expectedScale(width, mouse, touch).header, section: width < 640 ? 12 : 16, choice: 28,
   };
   assert.deepEqual(await rows(), defaults);
   await override(page, `
@@ -432,8 +432,8 @@ async function checkModels(page, width, touch) {
       ...['.picker-provider', '.picker-add', '.level-slider'].map((selector) => document.querySelector(selector).offsetHeight)];
   });
   const initial = await read();
-  const row = touch ? 32 : 28;
-  const slider = touch ? 32 : 28;
+  const row = 28;
+  const slider = 28;
   if (width >= 640) {
     const insets = await page.locator('.picker-provider').evaluateAll(rows => rows.map(button => {
       const row = button.getBoundingClientRect();

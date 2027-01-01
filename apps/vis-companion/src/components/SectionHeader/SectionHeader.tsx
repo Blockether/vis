@@ -5,7 +5,7 @@ import { HEADER_TRAIL } from '@/lib/ui/navigator-style';
  * Project headings share the navigation row height.
  * A lower rule separates each sticky heading from the content below.
  */
-const HEADER_BAND = 'project-row-height items-stretch z-10';
+const HEADER_BAND = 'project-row-height row-reach items-stretch z-10';
 
 /**
  * A row's disclosure sits just inside its separate menu cell. A small end inset

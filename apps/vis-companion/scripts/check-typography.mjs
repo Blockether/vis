@@ -162,7 +162,7 @@ async function checkModels(page) {
   const search = page.getByRole('searchbox');
   await page.locator('.level-slider').first().waitFor();
   // Reported: the words in the foot had three sizes and weights.
-  const foot = await page.locator('.picker-add > span, .level-slider-word').evaluateAll((nodes) => nodes.map((node) => {
+  const foot = await page.locator('.picker-add > span, .level-slider-word, .level-slider-hint').evaluateAll((nodes) => nodes.map((node) => {
     const style = getComputedStyle(node);
     return [style.fontSize, style.lineHeight, style.fontWeight].join(' ');
   }));

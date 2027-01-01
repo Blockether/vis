@@ -89,6 +89,16 @@ it('writes the words again inside the block, hidden from a reader', () => {
   expect(slider).toHaveAttribute('aria-valuetext', 'deep');
 });
 
+it('paints the moving edge behind the hint on the filled part of the track', () => {
+  const { slider } = open('deep', ['low', 'medium', 'high', 'deep', 'max']);
+  const front = slider.querySelector('[data-liquid="0"]')!;
+  const edge = front.querySelector('[data-liquid="edge"]');
+  const hint = front.querySelector('.level-slider-hint')!;
+  expect(hint).toHaveTextContent('Hard problems');
+  expect(edge).toBeInTheDocument();
+  expect(edge!.compareDocumentPosition(hint) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+});
+
 // Reported twice: marks under the slider did not line up with it.
 it('ends the light of a level where its tick was, and draws no tick beside the edge', () => {
   const read = (level: string) => {

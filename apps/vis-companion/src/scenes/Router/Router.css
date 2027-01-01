@@ -128,11 +128,10 @@
   }
 }
 
-@media (pointer: fine) {
-  .picker-provider > .grid > span,
-  .picker-name > span {
-    line-height: var(--leading-chip);
-  }
+/* Two lines fit the same model row on touch and desktop. */
+.picker-provider > .grid > span,
+.picker-name > span {
+  line-height: var(--leading-chip);
 }
 
 @utility picker-provider {

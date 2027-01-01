@@ -75,7 +75,7 @@ export function Foundations() {
               <td key={device} className="pt-(--layout-md)">
                 <Button asChild variant="outline" className="pointer-events-none inline-flex items-center justify-center @max-sm/preview:min-w-0 @max-sm/preview:px-(--layout-sm)">
                   <span data-size={size} style={{ minHeight: device === 'mobile' ? 'var(--_mobile)' : desktop === 24 ? 'var(--_desktop-sm)' : 'var(--_desktop-md)' }}>
-                    {device === 'mobile' ? 32 : desktop} px
+                    {device === 'mobile' ? 28 : desktop} px
                   </span>
                 </Button>
               </td>
