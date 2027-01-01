@@ -103,14 +103,13 @@ function EnabledPlugin({ client, sid, manifest, active, onUninstalled }: Props) 
     if (!state) return Promise.reject(new Error('Install ' + manifest.title + ' first.'));
     // Only the active session panel can resolve a session placeholder. This
     // passes an identifier, never a gateway credential or agent permission.
-    if (action.sessionId === '$vis.session') {
-      if (!active || !sid || document.hidden || !panel.current?.contains(document.activeElement)
-          || !(document.activeElement instanceof HTMLIFrameElement)) {
-        return Promise.reject(new Error('Open this plugin in an active session.'));
-      }
-      action = { ...action, sessionId: sid };
+    const bindSession = action.sessionId === '$vis.session';
+    if (bindSession && (!active || !sid || document.hidden || !panel.current?.contains(document.activeElement)
+        || !(document.activeElement instanceof HTMLIFrameElement))) {
+      return Promise.reject(new Error('Open this plugin in an active session.'));
     }
-    return write(() => api.dispatch(state.revision, action)).catch(reason => {
+    const request = bindSession && sid ? { ...action, sessionId: sid } : action;
+    return write(() => api.dispatch(state.revision, request)).catch(reason => {
       refresh();
       throw reason;
     });
