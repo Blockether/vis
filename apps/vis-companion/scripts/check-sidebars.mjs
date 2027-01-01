@@ -316,10 +316,16 @@ async function checkAnnotations(page, panel, base, touch) {
   const barHeight = await bar.evaluate(node => node.offsetHeight);
   assert.ok(barHeight <= (touch ? 32 : 28));
   await pick('#save');
+  const height = () => comment.evaluate(node => node.parentElement.offsetHeight);
+  assert.equal(await height(), 28);
+  await comment.fill('Wrapped comment '.repeat(12));
+  assert.equal(await height(), 28);
   await comment.fill('Update button');
   assert.ok(await bar.isVisible());
   assert.equal(await bar.evaluate(node => node.offsetHeight), barHeight);
-  assert.ok(await bar.getByRole('button', { name: 'Accept' }).isEnabled());
+  const accept = bar.getByRole('button', { name: 'Accept' });
+  assert.ok(await accept.isEnabled());
+  assert.equal(await accept.evaluate(node => node.nextElementSibling.dataset.slot), 'separator');
   await pick('h2');
   await frame.locator('vis-pick-pin').nth(1).waitFor();
   assert.equal(await comment.inputValue(), '');

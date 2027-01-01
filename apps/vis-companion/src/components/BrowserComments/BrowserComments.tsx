@@ -69,9 +69,9 @@ export function BrowserComments({ notes, edit, onEdit, onChange, onClose, expand
             }}><TrashIcon /></Button>}
           <Button variant="close" aria-label="Cancel comment" onClick={cancel} />
         </div>
-        <div className="draft-frame draft-row flex flex-wrap items-center icon-row px-(--layout-field-inset) text-muted [&>p]:basis-full">
-          <Input ref={field} multiline autoGrow autoFocus={hasHardwarePointer()} aria-label="Comment"
-            className="min-h-0 flex-1 border-0 bg-transparent px-0" placeholder="Add a comment…"
+        <div className="draft-frame min-h-7 flex flex-wrap items-center icon-row px-(--layout-field-inset) text-muted [&>p]:basis-full">
+          <Input ref={field} multiline rows={1} autoFocus={hasHardwarePointer()} aria-label="Comment"
+            className="h-lh min-h-0 flex-1 resize-none overflow-y-auto overscroll-contain border-0 bg-transparent p-0" placeholder="Add a comment…"
             value={edit.comment} maxLength={2000} onChange={event => change(event.target.value)} />
           <DraftSubmit field={field} onChange={change} onBusy={setBusy} submitLabel="Save comment" disabled={disabled} />
         </div>
@@ -100,13 +100,13 @@ export function BrowserComments({ notes, edit, onEdit, onChange, onClose, expand
         <Button size="icon" variant="ghost" aria-label="Clear all" title="Clear all" disabled={!notes.length || !!edit}
           onClick={() => onChange([])}><TrashIcon /></Button>
         {prepare && <>
-          <Separator decorative className="mx-(--layout-xs)" />
           <Button size="icon" variant="ghost" aria-label="Accept" title="Accept"
             className="enabled:text-accent-ink" disabled={busy || !pending.length} onClick={() => {
               if (pending !== notes) onChange(pending);
               for (const note of pending) prepare(describe(note), note.label, 'Browser');
               onClose();
             }}><CheckIcon /></Button>
+          <Separator decorative className="mx-(--layout-xs)" />
         </>}
         <Button variant="close" aria-label="Stop annotating" title="Stop annotating" onClick={onClose} />
       </div>
