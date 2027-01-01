@@ -1732,7 +1732,7 @@
           "response_schema": "client_call_result",
           "tag": "mutation",
           "summary": "Run a background browser tool",
-          "description": "Start or stop the session browser, manage tabs and profiles, or search X. Start binds Python tools until stop or session teardown.",
+          "description": "Start or stop the session browser, manage tabs and profiles, or search X. Browser tools stay available until the browser stops or the session ends.",
           "section": "Plugins",
           "statuses": {
             "200": {

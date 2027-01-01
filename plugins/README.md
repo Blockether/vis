@@ -322,10 +322,10 @@ try {
 ```
 
 Start once on an idle session. Other clients use `vis.browser(sid)` directly.
-Python in that session can use `await browser.tabs.list()` and
+Code running in that session can use `await browser.tabs.list()` and
 `await browser.profiles.use(tab, 'X')`. A switch retires the old handle.
 Use `browser.profiles.create(name)` to add profiles. Stop releases all tabs
-and the Python binding. It conflicts with a foreground client grant.
+and the session binding. A foreground client grant prevents background use.
 
 The Rust gateway handles `POST /v1/sessions/:sid/browser/tools` directly.
 The separate client call queue serves foreground tools. Background tabs
