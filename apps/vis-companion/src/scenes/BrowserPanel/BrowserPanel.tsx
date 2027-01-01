@@ -147,10 +147,10 @@ export function BrowserPanel({ slot, active, session, scope, focused = true }: {
 
   useEffect(() => {
     if (!loading) return;
+    // Slow subresources can delay load after the page is usable. Only stop the spinner.
     const timeout = setTimeout(() => {
       requested.current = false;
       setLoading(false);
-      setError('This page is taking too long. Reload it or open it in your browser.');
     }, 20000);
     return () => clearTimeout(timeout);
   }, [loading, url]);

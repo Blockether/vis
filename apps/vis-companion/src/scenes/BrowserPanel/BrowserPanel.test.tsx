@@ -225,6 +225,9 @@ it('offers one device list and changes size without replacing the live frame', (
   const first = page();
   click('Toggle device toolbar');
   expect(screen.getByText('Dimensions:')).toHaveClass('emphasis-heading');
+  const toolbar = screen.getByRole('group', { name: 'Device toolbar' });
+  expect(toolbar.firstElementChild).toBe(screen.getByRole('button', { name: 'Rotate viewport' }));
+  expect(toolbar.querySelector('input')?.parentElement?.nextElementSibling?.tagName).toBe('svg');
   fireEvent.click(screen.getByRole('combobox', { name: 'Dimensions' }));
   fireEvent.click(screen.getByRole('option', { name: 'iPhone 15 Pro' }));
   expect(first).toHaveStyle({ width: '393px', height: '852px' });
@@ -382,4 +385,20 @@ it('opens full-panel history and restores the same device preview on close', () 
   expect(address()).toBeVisible();
   expect(screen.queryByRole('combobox', { name: 'Dimensions' })).toBeNull();
   expect(screen.getByRole('button', { name: 'Toggle device toolbar' })).toBeDisabled();
+});
+
+it('does not report a failed page when subresources delay the load event', () => {
+  vi.useFakeTimers();
+  try {
+    render(<Sidebar sid="late-load" />);
+    enter('https://render.test');
+    const frame = page();
+    act(() => vi.advanceTimersByTime(21000));
+    expect(screen.queryByText(/taking too long/i)).toBeNull();
+    fireEvent.load(frame);
+    expect(screen.queryByRole('alert')).toBeNull();
+    expect(page()).toBe(frame);
+  } finally {
+    vi.useRealTimers();
+  }
 });
