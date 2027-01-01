@@ -2333,6 +2333,27 @@ async fn a_member_reads_only_a_shared_project_until_it_is_withdrawn() {
             .unwrap(),
         sessions
     );
+    // A transient login lock must not hide an authorized member's workspace.
+    let authority = SERVED.lock().as_ref().unwrap().upgrade().unwrap();
+    #[derive(serde::Serialize)]
+    struct PersonalPage {
+        offset: u32,
+    }
+    let routes = [
+        ("projects/sessions", page.clone()),
+        ("projects/history", read(&chat)),
+        (
+            "personal",
+            serde_json::to_value(PersonalPage { offset: 0 }).unwrap(),
+        ),
+    ];
+    for (route, body) in routes.iter().chain(&files) {
+        authority.test_busy_at(0);
+        let result = post(route, &bob_auth, body.clone()).await;
+        assert!(authority.test_busy_at(-1));
+        assert!(result.is_some(), "busy login on {route}");
+    }
+    drop(authority);
     let history = post("projects/history", &bob_auth, read(&chat))
         .await
         .unwrap();

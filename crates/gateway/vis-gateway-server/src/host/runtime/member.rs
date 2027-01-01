@@ -462,7 +462,20 @@ pub(in crate::host) fn member_policy(
     }
     let private = IDENTITY_ROOTS.lock().clone();
     for path in private {
-        check_layout(&path, &state, &home, std::slice::from_ref(&root))?;
+        let private = canonicalize(&path)?;
+        check_layout(&private, &state, &home, &[])?;
+        // Personal lives below the identity root. Open only a live seat's exact
+        // project, never a protected root itself or a directory containing it.
+        if is_within(&root, &private)
+            || (is_within(&private, &root)
+                && !(root.starts_with(&private)
+                    && PLACES
+                        .lock()
+                        .get(&root)
+                        .is_some_and(|owner| !is_ended(owner))))
+        {
+            return Err(not_real());
+        }
     }
     // A read rule for the state directory would also close the runtime package in it.
     // So nothing that the jail opens may hold that directory or lie in it: see also
@@ -641,6 +654,60 @@ mod tests {
         assert!(opened.is_empty(), "{opened:?}");
         // The programs of the user can also lie in the state directory.
         assert!(member_policy(&home, &home, &root).is_err());
+    }
+
+    #[cfg(all(feature = "identity-bootstrap", unix))]
+    #[test]
+    fn a_bound_personal_project_stays_inside_the_identity_jail() {
+        // Startup publishes the protected roots for the life of the process.
+        const CHILD: &str = "VIS_TEST_PERSONAL_JAIL_CHILD";
+        if std::env::var_os(CHILD).is_none() {
+            let status = std::process::Command::new(std::env::current_exe().unwrap())
+                .args([
+                    "a_bound_personal_project_stays_inside_the_identity_jail",
+                    "--nocapture",
+                ])
+                .env(CHILD, "1")
+                .status()
+                .unwrap();
+            assert!(status.success());
+            return;
+        }
+        let area = Area::new("personal-jail");
+        let identity = area.at("identity");
+        let personal = identity.join("owner-test/personal");
+        let root = personal.join("bob/files");
+        let sibling = personal.join("eve/files");
+        for path in [&root, &sibling] {
+            fs::create_dir_all(path).unwrap();
+        }
+        protect_installation(vec![identity.clone()]);
+        reserve(&personal).unwrap();
+        let state = area.at("state");
+        let home = area.at("home");
+        let settings = Sandboxes::default();
+        let policy = |path: &Path| session_policy(&state, &home, path, &settings, true);
+        assert!(policy(&area.at("alice")).is_ok());
+        assert!(policy(&root).is_err());
+        bind(&root, "personal-jail-bob").unwrap();
+        let admitted = policy(&root).unwrap();
+        assert!(admitted.enabled && admitted.pin_roots);
+        assert_eq!(admitted.read_write, std::slice::from_ref(&root));
+        assert!(admitted.read_only.is_empty() && !admitted.keychain);
+        assert_eq!(admitted.network.denied_domains, ["*"]);
+        for path in [&identity, &personal, &sibling, &root.join("..")] {
+            assert!(policy(path).is_err(), "opened {path:?}");
+        }
+        assert!(check_boot(&state, std::slice::from_ref(&root)).is_err());
+        let keys = root.join("keys");
+        fs::create_dir(&keys).unwrap();
+        protect_installation(vec![identity.clone(), keys]);
+        assert!(policy(&root).is_err());
+        protect_installation(vec![identity, root.clone()]);
+        assert!(policy(&root).is_err());
+        protect_installation(vec![area.at("identity")]);
+        end("personal-jail-bob");
+        assert!(policy(&root).is_err());
     }
 
     #[test]

@@ -34,13 +34,14 @@ impl SqliteStore {
                     "Cached store does not match the bound file.",
                 ));
             }
+            let until = std::time::Instant::now() + std::time::Duration::from_millis(250);
             {
-                let writer = lock_handle(&pool.writer)?;
+                let writer = lock_handle(&pool.writer, until)?;
                 check_writer(&writer)?;
                 identity.verify(&file, binding, &writer)?;
             }
             for handle in &pool.readers {
-                identity.verify(&file, binding, &*lock_handle(handle)?)?;
+                identity.verify(&file, binding, &*lock_handle(handle, until)?)?;
             }
             pool
         } else {
@@ -80,10 +81,22 @@ impl SqliteStore {
     }
 }
 
-fn lock_handle(handle: &Mutex<Connection>) -> Result<std::sync::MutexGuard<'_, Connection>> {
-    handle
-        .try_lock()
-        .map_err(|_| Error::Invalid("Bound store connection unavailable."))
+// Store startup can still be using the pool while member seats are restored.
+// Wait without holding the registry or any other handle. Bound the total wait
+// because a caller may itself be serving work needed by the lock holder.
+fn lock_handle(
+    handle: &Mutex<Connection>,
+    until: std::time::Instant,
+) -> Result<std::sync::MutexGuard<'_, Connection>> {
+    loop {
+        match handle.try_lock() {
+            Ok(guard) => return Ok(guard),
+            Err(std::sync::TryLockError::WouldBlock) if std::time::Instant::now() < until => {
+                std::thread::sleep(std::time::Duration::from_millis(1));
+            }
+            Err(_) => return Err(Error::Invalid("Bound store connection unavailable.")),
+        }
+    }
 }
 
 fn check_writer(db: &Connection) -> Result<()> {

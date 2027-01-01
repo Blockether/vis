@@ -32,6 +32,27 @@ mod bound {
     }
 
     #[test]
+    fn bound_open_tolerates_brief_startup_contention() {
+        let (_temp, dir, original, binding, device, inode) = fixture();
+        let pool = original.pool().unwrap();
+        for handle in [&pool.writer, &pool.readers[0]] {
+            let ready = std::sync::Barrier::new(2);
+            std::thread::scope(|scope| {
+                let guard = handle.lock().unwrap();
+                let open = || {
+                    ready.wait();
+                    SqliteStore::open_bound(&dir, &binding, device, inode).map(|_| ())
+                };
+                let result = scope.spawn(open);
+                ready.wait();
+                std::thread::sleep(std::time::Duration::from_millis(15));
+                drop(guard);
+                result.join().unwrap().unwrap();
+            });
+        }
+    }
+
+    #[test]
     fn bound_open_reuses_verified_pool_and_opens_snapshot_readers() {
         let (_temp, dir, original, binding, device, inode) = fixture();
         let bound = SqliteStore::open_bound(&dir, &binding, device, inode).unwrap();
