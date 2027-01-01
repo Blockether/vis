@@ -89,16 +89,15 @@ it('matches only network categories and accepts an omitted list filter', () => {
   expect(page('network.wait')).toContain('trace.start');
 });
 
-it('keeps X profile labels local and does not select other sites or stale tabs', async () => {
+it('keeps profile labels out of the default tab listing and removes closed tabs', async () => {
   const tabs = browserTabs();
   const page = { profile: 'Work X', info: () => ({ focused: true, loading: false, address: 'https://x.com/home' }), run: async () => '' };
   const remove = tabs.attach('x', page);
   tabs.attach('other', { ...page, info: () => ({ ...page.info(), address: 'https://x.com.example.org/' }) });
-  expect(tabs.xTabs()).toEqual([{ id: expect.any(String), profile: 'Work X' }]);
   const list = await tabs.run({ kind: 'tabs.list' }, () => {}, new AbortController().signal);
   expect(JSON.stringify(list)).not.toContain('Work X');
   remove();
-  expect(tabs.xTabs()).toEqual([]);
+  expect(await tabs.run({ kind: 'tabs.list' }, () => {}, new AbortController().signal)).toHaveLength(1);
 });
 
 it('routes browser.profiles.list and use to the focused tab and returns its fresh handle', async () => {

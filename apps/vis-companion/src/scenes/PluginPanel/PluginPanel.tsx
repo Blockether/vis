@@ -1,6 +1,4 @@
-import { scanX } from '@/plugins/x-search';
-import { BrowserContext } from '@/lib/browser-control';
-import { useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ArrowOutIcon, CloseIcon, FullScreenIcon, MoreIcon, RefreshIcon, TrashIcon } from '@/components/Icons';
 import { PanelLoading } from '@/components/PanelLoading';
 import { Alert } from '@/components/Alert';
@@ -21,7 +19,6 @@ type Props = {
   manifest: PluginManifest;
   active: boolean;
   onUninstalled: (id: string) => void;
-  returnToPanel?: () => void;
 };
 
 export function PluginPanel(props: Props) {
@@ -30,13 +27,7 @@ export function PluginPanel(props: Props) {
   return <EnabledPlugin {...props} />;
 }
 
-function EnabledPlugin({ client, sid, manifest, active, onUninstalled, returnToPanel }: Props) {
-  const browser = useContext(BrowserContext);
-  const [choices, choose] = useState<{ id: string; profile: string }[]>([]);
-  const pending = useRef<AbortController | null>(null);
-  const restore = useRef(returnToPanel);
-  useEffect(() => { restore.current = returnToPanel; }, [returnToPanel]);
-  useEffect(() => () => pending.current?.abort(), [sid, browser?.enabled]);
+function EnabledPlugin({ client, sid, manifest, active, onUninstalled }: Props) {
   const api = useMemo(() => pluginClient(client, manifest), [client, manifest]);
   const [state, setState] = useState<PluginState | null>();
   const [web, setWeb] = useState('');
@@ -108,35 +99,6 @@ function EnabledPlugin({ client, sid, manifest, active, onUninstalled, returnToP
     });
   }
 
-  async function readX(tab: string) {
-    choose([]);
-    if (!browser?.enabled || pending.current) return;
-    const controller = new AbortController();
-    const { signal } = controller;
-    pending.current = controller;
-    try {
-      await write(async () => {
-        await new Promise(resolve => setTimeout(resolve, 0));
-        signal.throwIfAborted();
-        const posts = await scanX(browser.tabs, tab, signal);
-        signal.throwIfAborted();
-        const before = await api.read(signal);
-        if (!before) return null;
-        let next = await api.dispatch(before.revision, { kind: 'scan' });
-        if (!next) return null;
-        const run = String(next.revision);
-        for (const post of posts) {
-          if (!next) return null;
-          next = await api.dispatch(next.revision, { kind: 'found', run, ...post });
-        }
-        const result = !posts.length ? 'empty' : new Set(posts.map(post => post.lang)).size === 2 ? 'complete' : 'partial';
-        return next && api.dispatch(next.revision, { kind: 'finish', run, result });
-      });
-    } catch { refresh(); }
-    pending.current = null;
-    if (!signal.aborted) restore.current?.();
-  }
-
   function dispatch(action: PluginAction) {
     if (!state) return Promise.reject(new Error('Install ' + manifest.title + ' first.'));
     // Only the active session panel can resolve a session placeholder. This
@@ -151,10 +113,6 @@ function EnabledPlugin({ client, sid, manifest, active, onUninstalled, returnToP
           || !(document.activeElement instanceof HTMLIFrameElement) || manifest.network?.length) {
         return Promise.reject(new Error('Open Marketing in an active session.'));
       }
-      const tabs = browser?.enabled ? browser.tabs.xTabs() : [];
-      if (!tabs.length) return Promise.reject(new Error('Open x.com in Vis Browser on Mac, select a profile and allow Browser control in this session.'));
-      choose(tabs);
-      return Promise.resolve();
     }
     const request = bindSession && sid ? { ...action, sessionId: sid } : action;
     return write(() => api.dispatch(state.revision, request)).catch(reason => {
@@ -206,16 +164,6 @@ function EnabledPlugin({ client, sid, manifest, active, onUninstalled, returnToP
         onReview={draft => { if (active) setReview(current => current ?? draft); }} />
       : error ? <Button variant="outline" onClick={() => { setError(''); refresh(); retry(value => value + 1); }}>Retry</Button>
       : <PanelLoading label={'Loading ' + manifest.title + '…'} />}
-    {active && choices.length > 0 && <Dialog variant="fit" onOpenChange={() => choose([])}>
-      <DialogContent title="Scan X in Vis Browser" onClose={() => choose([])} manageFocus>
-        <div className="flex flex-col gap-(--layout-md) p-(--layout-edge) type-ui">
-          <p>Choose an X tab. It will navigate to two public searches. Allow JS on each page to share post previews, links and likes with Marketing.</p>
-          {choices.map((item, index) => <Button key={item.id} variant="outline" onClick={() => void readX(item.id)}>
-            {item.profile} · X tab {index + 1}
-          </Button>)}
-        </div>
-      </DialogContent>
-    </Dialog>}
     {active && review && <Dialog variant="fit" onOpenChange={open => { if (!open) setReview(undefined); }}>
       <DialogContent title="Review draft" onClose={() => setReview(undefined)} manageFocus>
         <div className="flex min-w-0 flex-col gap-(--layout-md) p-(--layout-edge) type-body">

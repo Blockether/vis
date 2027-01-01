@@ -10,6 +10,7 @@
   "exports": {
     ".": "./plugins/sdk/index.ts",
     "./contract": "./apps/vis-companion/src/lib/wire.generated.ts",
+    "./browser": "./plugins/sdk/browser.ts",
     "./plugin": "./plugins/sdk/plugin.ts",
     "./frame": "./plugins/sdk/frame.tsx",
     "./theme": "./plugins/sdk/theme.ts",

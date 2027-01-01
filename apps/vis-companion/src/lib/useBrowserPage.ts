@@ -187,7 +187,7 @@ export function useBrowserPage(slot: string, native: RefObject<PageHandle | null
       if (!profiles || !focused || obstructed || document.hidden || browserCovered()) throw new Error('Focus an unprotected Browser tab first.');
       return profiles;
     }
-    const detach = tabs?.attach(slot, { info, run, canRead: () => grant.current,
+    const detach = tabs?.attach(slot, { info, run,
       ...(current.current.profiles && {
         profile: current.current.profiles.current.name,
         profiles: () => {

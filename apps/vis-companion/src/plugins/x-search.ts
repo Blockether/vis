@@ -1,8 +1,6 @@
-import type { browserTabs, BrowserAction } from '../lib/browser-control';
 import { record } from '../lib/unchecked.ts';
 
 type Language = 'PL' | 'EN';
-type Tabs = ReturnType<typeof browserTabs>;
 type Post = { lang: Language; url: string; published: string; likes: string; title: string; summary: string };
 const ageLimit = 72 * 3600000;
 const x = 'https://x.com';
@@ -112,36 +110,18 @@ function ranked(raw: string, lang: Language, posts: Map<string, Post>) {
   }
 }
 
-// Only the selected, visible Vis tab can run the fixed reader. Navigation revokes JS.
-export async function scanX(tabs: Tabs, tab: string, signal: AbortSignal) {
-  const collected: Post[] = [];
-  const visible = () => tabs.xTabs().some(item => item.id === tab);
-  const run = async (action: BrowserAction) => {
-    signal.throwIfAborted();
-    if (!visible()) throw new Error('Sign in to X in the selected Browser profile.');
-    const reply = await tabs.run({ kind: 'page', tab, action }, () => {}, signal);
-    if (typeof reply !== 'string') throw new Error('Missing Browser reply.');
-    return reply;
+export function xSearchPlan() {
+  return {
+    urls: [search('PL'), search('EN')],
+    reader: '(' + extract.toString() + ')()',
   };
-  if (!visible()) throw new Error('Select an open X tab.');
-  await tabs.run({ kind: 'tabs.focus', tab }, () => {}, signal);
-  for (const lang of ['PL', 'EN'] as const) {
+}
+
+export function rankXPages(pages: readonly string[][]) {
+  if (pages.length !== 2) throw Error('Expected PL and EN search pages.');
+  return (['PL', 'EN'] as const).flatMap((lang, index) => {
     const posts = new Map<string, Post>();
-    await run({ kind: 'navigate', url: search(lang) });
-    const limit = Date.now() + 45000;
-    while (!tabs.canRead(tab)) {
-      signal.throwIfAborted();
-      if (!visible() || Date.now() > limit) throw new Error('Allow JS on each visible X search page.');
-      await new Promise(resolve => setTimeout(resolve, 250));
-    }
-    for (let pass = 0; pass < 6; pass++) {
-      await run({ kind: 'snapshot' });
-      ranked(await run({ kind: 'evaluate', expression: '(' + extract.toString() + ')()' }), lang, posts);
-      if (pass === 5 || posts.size >= 40) break;
-      await run({ kind: 'scroll', direction: 'down' });
-      await new Promise(resolve => setTimeout(resolve, 750));
-    }
-    collected.push(...[...posts.values()].sort((a, b) => Number(b.likes) - Number(a.likes)).slice(0, 10));
-  }
-  return collected;
+    for (const raw of pages[index]) ranked(raw, lang, posts);
+    return [...posts.values()].sort((a, b) => Number(b.likes) - Number(a.likes)).slice(0, 10);
+  });
 }

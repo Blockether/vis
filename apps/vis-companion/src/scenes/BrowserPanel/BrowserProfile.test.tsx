@@ -225,8 +225,9 @@ it('switches named profiles without sharing site data and restores the default',
     {sidebar('profile-choice', ['named'])}
   </BrowserContext.Provider>);
   const signal = new AbortController().signal;
-  await waitFor(() => expect(tabs.xTabs()).toHaveLength(1));
-  const tab = tabs.xTabs()[0].id;
+  const rows = await tabs.run({ kind: 'tabs.list' }, vi.fn(), signal);
+  if (!Array.isArray(rows) || !rows[0] || typeof rows[0] === 'string') throw Error('Missing Browser tab');
+  const tab = rows[0].id;
   expect(await tabs.run({ kind: 'profiles.list', tab }, vi.fn(), signal)).toEqual(['Work X', 'Default']);
   await act(async () => {
     const next = await tabs.run({ kind: 'profiles.use', tab, profile: 'Default' }, vi.fn(), signal);

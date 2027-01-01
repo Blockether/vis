@@ -229,3 +229,18 @@ it('leaves the full sidebar to a session-bound panel', async () => {
   expect(screen.queryByRole('button', { name: 'Plugin options' })).toBeNull();
   expect(screen.queryByText('Agent')).toBeNull();
 });
+
+it('queues a Marketing scan without a foreground Browser or a focus change', async () => {
+  const scoped = { ...manifest, id: 'marketing', actions: [{ kind: 'scan', params: [], description: 'Scan.' }] };
+  const gateway = mockGateway({ pluginPackage: { ...pkg, manifest: scoped }, runPlugin: inOrder(installed, edited) });
+  const client = new GatewayClient({ url: 'https://gateway.test', token: 'test-token' });
+  render(<PluginPanel client={client} sid="current" manifest={scoped} active onUninstalled={vi.fn()} />);
+  const frame = await screen.findByTitle<HTMLIFrameElement>('Notes');
+  const { send } = connect(frame.contentWindow);
+  frame.focus();
+  send({ kind: 'scan' });
+  await waitFor(() => expect(gateway.to('runPlugin')[1]?.body).toMatchObject({
+    operation: 'dispatch', revision: 0, action: { kind: 'scan' },
+  }));
+  expect(document.activeElement).toBe(frame);
+});

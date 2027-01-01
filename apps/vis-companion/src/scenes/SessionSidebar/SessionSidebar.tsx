@@ -298,7 +298,7 @@ function Workspace({ fileGroup, plugins, storage, scope, sid, kinds: builtins, s
           {isPlugin(tab.kind) ? (
             <Suspense fallback={<PanelLoading label={'Loading ' + title(tab.kind) + '…'} />}>
               {plugins && <PluginPanel active={active} key={catalog.entries.get(tab.kind)!.digest} client={plugins} sid={sid}
-                returnToPanel={() => activate(tree, tab.id)} manifest={catalog.entries.get(tab.kind)!} onUninstalled={catalog.remove} />}
+                manifest={catalog.entries.get(tab.kind)!} onUninstalled={catalog.remove} />}
             </Suspense>
           )
             : scope === null ? <PanelLoading label="Loading Browser…" /> : (

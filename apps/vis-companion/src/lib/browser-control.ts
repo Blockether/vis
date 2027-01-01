@@ -204,7 +204,6 @@ type Page = {
   profile?: string;
   profiles?: () => string[];
   switchProfile?: (profile: string) => void;
-  canRead?: () => boolean;
   info(): TabState;
   run(action: BrowserAction, signal: AbortSignal): Promise<string>;
 };
@@ -276,15 +275,7 @@ export function browserTabs() {
     }
     return tab.run(command.action, signal);
   }
-  // Profile names are local UI data. They never enter the agent's tab list.
-  function xTabs() {
-    return [...tabs.values()].flatMap(tab => {
-      const { address } = tab.info();
-      return tab.profile && address.startsWith('https://x.com/') ? [{ id: tab.id, profile: tab.profile }] : [];
-    });
-  }
-  function canRead(id: string) { return !!tabs.get(id)?.canRead?.(); }
-  return { attach, bind, run, xTabs, canRead };
+  return { attach, bind, run };
 }
 
 export const BrowserContext = createContext<{

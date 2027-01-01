@@ -26,6 +26,7 @@ The map reads repository files only. It never opens your installed plugins.
 | Import | Purpose |
 | --- | --- |
 | `vis-sdk-ts` | Typed gateway client for host applications. |
+| `vis-sdk-ts/browser` | Local Vis Browser for trusted Node hosts on macOS 14+ with Swift. |
 | `vis-sdk-ts/contract` | Generated Vis wire types shared by the client and plugin helpers. |
 | `vis-sdk-ts/components/Button`, `vis-sdk-ts/lib/utils`, `vis-sdk-ts/hooks/…` | Companion source and TypeScript types for the app view. |
 | `vis-sdk-ts/styles.css` | Companion typography, tokens and utility styles. |
@@ -301,3 +302,30 @@ Component and scene overrides stay in Companion. Replace references in both Type
 Build the package again and install it over the existing plugin with the same id.
 Keep the state shape unchanged. Existing packages still receive the same transport keys for
 shared properties. They need a rebuild if they depend on removed overrides without fallbacks.
+
+## Background Vis Browser
+
+Use the Browser entry point in a trusted local worker. A sandboxed view
+dispatches a request through its server. The worker chooses its allowed
+profile and returns public results. Keep login and credentials out of plugin state.
+
+```ts
+import { createBrowser } from 'vis-sdk-ts/browser';
+
+const browser = createBrowser();
+if (!browser.profiles.list().includes('X')) browser.profiles.create('X');
+const tab = browser.profiles.use(browser.tabs.open().id, 'X');
+const posts = browser.scanX(tab.id);
+browser.tabs.close(tab.id);
+```
+
+The synchronous API blocks its caller. Use a worker outside the UI.
+Tab handles are local to the worker. Switching profiles retires the old handle.
+The SDK compiles a local WebKit helper on first use and launches it per scan.
+The helper searches X in Polish and English without opening a window.
+It samples visible results and reports at most ten per language.
+
+Profiles persist under the current macOS user. They are separate from
+Safari and foreground Companion profiles. For initial setup only, the owner
+can run `browser.profiles.signInX('X')`. That explicit action opens a window.
+Closing it returns control to the worker. A scan never opens sign-in.
