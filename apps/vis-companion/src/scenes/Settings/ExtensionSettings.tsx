@@ -198,7 +198,7 @@ export function ExtensionsPanel({
         hasActions ? (
           <Button
             size="icon"
-            variant="ghost"
+            variant="plain"
             aria-label="Reload plugins"
             disabled={busy}
             onClick={() => void reload()}

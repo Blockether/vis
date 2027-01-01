@@ -102,7 +102,7 @@ function PreviewButton({ client, sid, path, format }: {
   const [preview, setPreview] = useFilePreview(client, sid, path);
   return (
     <Button
-      variant="ghost"
+      variant="plain"
       size="icon"
       data-keep-draft=""
       aria-label={`${format} preview`}
@@ -276,7 +276,7 @@ export function FilePanel({
       }
     }
     return (
-      <Button variant="ghost" size="icon" ref={back ? leftArrow : rightArrow} aria-label={label} title={label}
+      <Button variant="plain" size="icon" ref={back ? leftArrow : rightArrow} aria-label={label} title={label}
         disabled={back ? !edges.left : !edges.right} onClick={scroll}
         className={cn("disabled:opacity-[var(--disabled-opacity,0.3)]", back ? "ml-(--layout-edge)" : "narrow-glyph")}>
         <ChevronIcon back={back} className="size-(--icon-action)" />

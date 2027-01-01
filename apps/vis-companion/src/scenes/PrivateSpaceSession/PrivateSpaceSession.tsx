@@ -311,7 +311,7 @@ function PrivateSession({ space, audience, session, revision, title, direct, rea
           <ConversationComposerActions className="flex-wrap">
             {!read && interruptAction}
             {statusUnknown && <Button type="button" variant="outline" disabled={Boolean(busy)} onClick={() => void refresh(true)}>Retry status check</Button>}
-            {retry && <Button type="button" variant="ghost" disabled={Boolean(busy)} onClick={() => {
+            {retry && <Button type="button" variant="cancel" disabled={Boolean(busy)} onClick={() => {
               setRetry(undefined); setDraft('');
             }}>Discard retry</Button>}
             <div className="min-w-0 flex-1" />

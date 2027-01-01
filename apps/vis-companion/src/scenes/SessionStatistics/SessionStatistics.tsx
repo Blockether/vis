@@ -14,7 +14,7 @@ type Props = { client: GatewayClient; sessionId?: string };
 export function SessionStatistics({ client, sessionId }: Props) {
   const [open, setOpen] = useState(false);
   return <>
-    <Button size="icon" variant="ghost" title="Session statistics" aria-label="Session statistics" aria-haspopup="dialog" aria-expanded={open}
+    <Button size="icon" variant="plain" title="Session statistics" aria-label="Session statistics" aria-haspopup="dialog" aria-expanded={open}
       className="text-dialog-hint hover:text-white aria-expanded:text-white"
       onClick={() => setOpen(true)}>
       <AppIcon name="chart" className="size-(--icon-action)" />

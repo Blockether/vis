@@ -805,9 +805,9 @@ function CanvasToolbar({
           className="pointer-events-auto flex max-w-full flex-wrap items-center border border-dialog-edge bg-ink shadow-float"
         >
           <Button
-            variant="ghost"
+            variant="link"
             size="sm"
-            className="inline-flex min-w-11 items-center justify-center gap-(--layout-compact) figures-table"
+            className="min-h-(--height-sm) type-compact-control inline-flex min-w-11 items-center justify-center gap-(--layout-compact) figures-table"
             aria-label={`Comments, ${node.threads.length} ${node.threads.length === 1 ? 'thread' : 'threads'}`}
             title="Comments"
             ref={boardComments}
@@ -819,9 +819,9 @@ function CanvasToolbar({
           </Button>
           {canComment && (
             <Button
-              variant="ghost"
+              variant="link"
               size="sm"
-              className="inline-flex min-w-11 items-center justify-center gap-(--layout-compact)"
+              className="min-h-(--height-sm) type-compact-control inline-flex min-w-11 items-center justify-center gap-(--layout-compact)"
               aria-label="Comment on items"
               title="Show the comment control on each item"
               aria-pressed={isCommenting}
@@ -843,9 +843,9 @@ function CanvasToolbar({
             <MinusIcon className="size-(--icon-action)" />
           </Button>
           <Button
-            variant="ghost"
+            variant="link"
             size="sm"
-            className="min-w-8 px-0 sm:px-0 figures-table"
+            className="min-h-(--height-sm) type-compact-control min-w-8 px-0 sm:px-0 figures-table"
             style={{ color: 'var(--palette-fg)' }}
             aria-label="Full size"
             title="Full size"
@@ -857,9 +857,9 @@ function CanvasToolbar({
             <PlusIcon className="size-(--icon-action)" />
           </Button>
           <Button
-            variant="ghost"
+            variant="link"
             size="sm"
-            className="min-w-11 px-0 sm:px-0"
+            className="min-h-(--height-sm) type-compact-control min-w-11 px-0 sm:px-0"
             style={{ color: 'var(--palette-fg)' }}
             aria-label="Fit the board"
             title="Fit the board"

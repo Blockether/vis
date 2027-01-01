@@ -20,7 +20,7 @@ export default function SettingsPanelExample() {
         <SettingsPanel title="Closed" meta="2 settings"><Text as="p" variant="description" className="px-(--layout-gutter)">Language and region</Text></SettingsPanel>
         <SettingsPanel title="Notifications" action={<Switch label="Notifications" checked={isOn} onCheckedChange={setOn} />}>{null}</SettingsPanel>
         <SettingsPanel title="Servers" note="for all sessions" action={
-          <Button variant="ghost" size="icon" aria-label="Add server" onClick={() => setServers(servers + 1)}><PlusIcon className={iconSize.action} /></Button>
+          <Button variant="plain" size="icon" aria-label="Add server" onClick={() => setServers(servers + 1)}><PlusIcon className={iconSize.action} /></Button>
         }>
           <Text as="p" variant="description" className="px-(--layout-gutter)">Servers: {servers}</Text>
         </SettingsPanel>

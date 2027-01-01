@@ -30,7 +30,7 @@ export function ShareToSpace(props: Props) {
   const scope = pendingShareScope(props.source);
   if (!scope) return <>
     <p role="alert">Could not identify the signed-in reader. No share was sent.</p>
-    <Button className="self-start" variant="ghost" onClick={props.onBack}>Back to attachments</Button>
+    <Button className="self-start" variant="outline" onClick={props.onBack}>Back to attachments</Button>
   </>;
   return <ScopedShare key={scope} {...props} scope={scope} />;
 }
@@ -129,7 +129,7 @@ function ScopedShare({ source, name, scope, onBack, onSent }: Props & { scope: s
       <h3 ref={heading} tabIndex={-1} className="emphasis-strong">Choose a Shared Space</h3>
       <p>Only <bdi>{name}</bdi> will be shared.</p>
       {saved.length > 0 && <ul className="divide-y divide-edge">
-        {saved.map(share => <li key={share.space.id}><Button variant="ghost" onClick={() => void review(share.space, true)}>
+        {saved.map(share => <li key={share.space.id}><Button variant="outline" onClick={() => void review(share.space, true)}>
           Resume share for <bdi>{share.space.name}</bdi>
         </Button></li>)}
       </ul>}
@@ -138,11 +138,11 @@ function ScopedShare({ source, name, scope, onBack, onSent }: Props & { scope: s
           <p role="alert">Could not load Shared Spaces.</p>
           <Button className="self-start" variant="outline" onClick={refresh}>Try again</Button>
         </> : publishable.length ? <ul className="divide-y divide-edge">
-          {publishable.map(space => <li key={space.id}><Button variant="ghost" onClick={() => void review(space)}>
+          {publishable.map(space => <li key={space.id}><Button variant="outline" onClick={() => void review(space)}>
             Review for <bdi>{space.name}</bdi>
           </Button></li>)}
         </ul> : saved.length === 0 && <p>No Shared Spaces where you can share a file.</p>}
-      <Button className="self-start" variant="ghost" onClick={onBack}>Back to attachments</Button>
+      <Button className="self-start" variant="outline" onClick={onBack}>Back to attachments</Button>
     </> : <>
       <h3 ref={heading} tabIndex={-1} className="emphasis-strong">Share to <bdi>{view.space.name}</bdi></h3>
       {view.step === 'reviewing' ? <p role="status">Checking the file and audience…</p> :
@@ -153,7 +153,7 @@ function ScopedShare({ source, name, scope, onBack, onSent }: Props & { scope: s
           <p role="alert">Could not confirm whether the file was shared. Retry this same share or check the chat before starting a new share.</p>
           <p>Retrying <bdi>{name}</bdi> uses the original ticket and audience.</p>
           <Button className="self-start" onClick={() => void send(view, true)}>Retry same share</Button>
-          <Button className="self-start" variant="ghost" onClick={() => setView({ ...view, step: 'discard' })}>Start a new review…</Button>
+          <Button className="self-start" variant="outline" onClick={() => setView({ ...view, step: 'discard' })}>Start a new review…</Button>
         </> : view.step === 'discard' ? <>
           <p role="alert">The previous share may already be in the chat. Discarding the saved retry does not withdraw it. Confirming a new share may create a duplicate.</p>
           <Button className="self-start" onClick={() => setView({ ...view, step: 'uncertain' })}>Keep saved retry</Button>
@@ -174,7 +174,7 @@ function ScopedShare({ source, name, scope, onBack, onSent }: Props & { scope: s
           <Button className="self-start" onClick={() => void send({ space: view.space, ticket: view.review.ticket }, false)}>Confirm and share file</Button>
         </>}
       {view.step !== 'reviewing' && view.step !== 'sending' &&
-        <Button className="self-start" variant="ghost" onClick={() => {
+        <Button className="self-start" variant="outline" onClick={() => {
           setLocalError(false);
           setPending(loadPendingShares(scope));
           setView(undefined);

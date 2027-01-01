@@ -38,7 +38,7 @@ export function DeviceToolbar({ width, height, selected, choose, native, fitPerc
   );
   return (
     <div role="group" aria-label="Device toolbar" className="@container browser-field flex min-h-[calc(var(--layout-touch-target)+var(--layout-pixel))] shrink-0 flex-wrap items-center icon-row gap-y-(--layout-sm) border-b border-edge bg-panel-2 edge-start edge-end py-(--layout-compact) type-ui mouse:py-(--layout-xs)">
-      <Button size="icon" variant="ghost" aria-label="Rotate viewport" title="Rotate viewport" onClick={() => {
+      <Button size="icon" variant="plain" aria-label="Rotate viewport" title="Rotate viewport" onClick={() => {
         if (fixed) choose({ ...fixed, width: height, height: width });
         else responsive(height, width);
       }}><RotateLeftIcon /></Button>

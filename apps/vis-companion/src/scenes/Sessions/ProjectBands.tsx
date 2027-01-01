@@ -195,7 +195,7 @@ function SetHeader({
               size="icon"
               className={CONTEXT_TRIGGER}
               aria-label={action.label}
-              variant="ghost"
+              variant="plain"
               aria-haspopup="dialog"
               aria-expanded={action.expanded}
               onClick={(event) => action.open(event.currentTarget)}
@@ -474,7 +474,7 @@ function SpaceBand({
           size="icon"
           className={CONTEXT_TRIGGER}
           aria-label={`Actions for ${name}`}
-          variant="ghost"
+          variant="plain"
           aria-haspopup="dialog"
           onClick={(event) => onActions(event.currentTarget)}
         >
@@ -535,7 +535,7 @@ export function ProjectHeader({ view }: { view: ProjectView }) {
       <span className="flex shrink-0 items-center icon-row pr-(--layout-gutter)">
         <Button
           size="icon"
-          variant="ghost"
+          variant="plain"
           aria-label={`New session in ${project}`}
           disabled={creating?.at === creationKey(base, root)}
           aria-busy={creating?.at === creationKey(base, root) || undefined}
@@ -549,7 +549,7 @@ export function ProjectHeader({ view }: { view: ProjectView }) {
           size="icon"
           className={CONTEXT_TRIGGER}
           aria-label={`Actions for ${project}`}
-          variant="ghost"
+          variant="plain"
           aria-haspopup="dialog"
           aria-expanded={menu?.step.kind === 'project' || fromProjectMenu(menu?.step)}
           onClick={(event) => openMenu(event.currentTarget, { kind: 'project' })}
@@ -666,7 +666,7 @@ export function ProjectBands({ view, shared }: { view: ProjectView; shared?: Sha
               color={band.color}
               status={filed.statuses.get(band.id)!}
               create={hasOwnerControls && !band.archived && !shelf.shown.length && !hidden && (
-                <Button size="icon" variant="ghost" aria-label={`New session in ${band.name}`}
+                <Button size="icon" variant="plain" aria-label={`New session in ${band.name}`}
                   disabled={busy} aria-busy={busy || undefined} aria-haspopup="dialog"
                   onClick={(event) => openMenu(event.currentTarget, { kind: 'pick-project', id: band.id, to: 'create' })}>
                   {busy ? <LoadingIcon className="size-(--icon-action)" /> : <NewSessionIcon className="size-(--icon-action)" />}

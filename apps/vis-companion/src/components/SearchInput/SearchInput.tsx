@@ -22,7 +22,7 @@ type SearchTriggerProps = Pick<ComponentPropsWithRef<'button'>, 'ref' | 'aria-co
 
 export function SearchTrigger({ onPress, label, iconOnly, ...props }: SearchTriggerProps) {
   if (iconOnly) return (
-    <Button {...props} nativeClick variant="ghost" size="icon" aria-label={label} disabled={!onPress} onClick={() => onPress?.()}>
+    <Button {...props} nativeClick variant="plain" size="icon" aria-label={label} disabled={!onPress} onClick={() => onPress?.()}>
       <SearchIcon />
     </Button>
   );
@@ -98,7 +98,7 @@ export function SearchInput({
       {(value || onCloseSearch || actions) && (
         <div className="search-actions">
           {value && (
-            <Button variant="ghost" size="icon" className="[&_svg]:size-(--icon-mark)" aria-label={clearLabel} title={clearLabel} onClick={() => {
+            <Button variant="plain" size="icon" className="[&_svg]:size-(--icon-mark)" aria-label={clearLabel} title={clearLabel} onClick={() => {
               onClear();
               field.current?.focus();
             }}>
@@ -108,7 +108,7 @@ export function SearchInput({
           {actions}
           {onCloseSearch && (
             // Closing on pointerup would send the tap's click to Search underneath.
-            <Button nativeClick variant="ghost" size="icon" aria-label={closeLabel} title={closeLabel} onClick={onCloseSearch}>
+            <Button nativeClick variant="plain" size="icon" aria-label={closeLabel} title={closeLabel} onClick={onCloseSearch}>
               <CloseIcon />
             </Button>
           )}

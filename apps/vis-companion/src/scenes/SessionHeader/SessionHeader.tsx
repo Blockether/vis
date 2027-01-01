@@ -98,7 +98,7 @@ function GoalTrigger({ ref, goal, now, isOpen, onClick }: {
   const { state, ink } = GOAL_MARKS[goal.status];
   const label = `Goal: ${GOAL_STATUS[goal.status]} - ${goalDuration(goal, now)}`;
   return (
-    <Button ref={ref} size="icon" variant="ghost" title={label} aria-label={label}
+    <Button ref={ref} size="icon" variant="plain" title={label} aria-label={label}
       aria-haspopup="dialog" aria-expanded={isOpen} className={ink} onClick={onClick}>
       <StateIcon state={state} size="action" />
     </Button>
@@ -332,7 +332,7 @@ export function SessionHeader({
           size="icon"
           ref={kebab}
           aria-label={menuLabel}
-          variant="ghost"
+          variant="plain"
           aria-haspopup="dialog"
           aria-expanded={menu !== null}
           className="shrink-0"

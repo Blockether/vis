@@ -305,7 +305,7 @@ function ListFooter({ confirming, canStopAll, scope, onAsk, onYes, onNo }: Foote
         {confirming
           ? <span role="alert" className="emphasis-strong text-err-ink">{scope}</span>
           : (
-            <Button variant="ghost" size="inline" className="gap-(--layout-compact)" disabled={!canStopAll} onClick={onAsk}>
+            <Button variant="danger" size="inline" className="gap-(--layout-compact)" disabled={!canStopAll} onClick={onAsk}>
               <span className={canStopAll ? 'emphasis-strong text-err-ink underline underline-offset-2' : 'emphasis-strong text-dialog-hint'}>stop all</span>
               <span className="hidden emphasis-regular text-dialog-hint mouse:inline">({stopAllChord})</span>
             </Button>
@@ -313,11 +313,11 @@ function ListFooter({ confirming, canStopAll, scope, onAsk, onYes, onNo }: Foote
       </div>
       {confirming && (
         <div className="flex items-center justify-center gap-(--layout-lg) border-t border-edge-strong px-(--layout-gutter) py-(--layout-sm) face-app type-trace-caption">
-          <Button variant="ghost" size="inline" className="gap-(--layout-compact) emphasis-regular" disabled={!canStopAll} onClick={onYes}>
+          <Button variant="danger" size="inline" className="gap-(--layout-compact) emphasis-regular" disabled={!canStopAll} onClick={onYes}>
             <Kbd keyName="Enter" pointerOnly size="text" /><span className="text-err-ink underline underline-offset-2">yes</span>
           </Button>
           <span aria-hidden="true" className="hidden text-dialog-hint mouse:inline">·</span>
-          <Button variant="ghost" size="inline" className="gap-(--layout-compact) emphasis-regular" onClick={onNo}>
+          <Button variant="cancel" size="inline" className="gap-(--layout-compact) emphasis-regular" onClick={onNo}>
             <Kbd keyName="Escape" pointerOnly size="text" /><span className="underline underline-offset-2">no</span>
           </Button>
         </div>
@@ -401,10 +401,10 @@ function TaskOutput({ client, sid, task, ended, onOpenView }: OutputProps) {
         <div className="text-code-duration">{outputHint(lines, failed, ended, repl)}</div>
       </div>
       <div className="flex shrink-0 items-center justify-end gap-(--layout-gap) px-(--layout-gutter) py-(--layout-sm) type-trace-caption text-dialog-hint">
-        {onOpenView && <Button variant="ghost" size="sm" onClick={onOpenView}>Open view</Button>}
+        {onOpenView && <Button variant="outline" size="sm" onClick={onOpenView}>Open view</Button>}
         <Button label="Copy output" copy={text} disabled={!text} size="sm" />
         {!expanded && (
-          <Button variant="ghost" size="icon" aria-label="Expand output" title="Expand output" onClick={() => setExpanded(true)}>
+          <Button variant="plain" size="icon" aria-label="Expand output" title="Expand output" onClick={() => setExpanded(true)}>
             <FullScreenIcon className="size-(--icon-action)" />
           </Button>
         )}

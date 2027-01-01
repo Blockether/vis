@@ -125,12 +125,12 @@ export function BrowserTools({ inspect, onClose }: Props) {
     panelClassName="flex min-h-0 flex-1 flex-col"
     bar={{ compact: true, tabClassName: 'picker-height touch-pan-x', className: 'flex shrink-0 items-stretch border-b border-edge bg-panel-2',
       actions: <div className="flex shrink-0 items-center icon-row pl-(--layout-icon-gap) edge-end">
-      <Button variant="ghost" size="icon" aria-label="Refresh page diagnostics" title="Refresh" disabled={pending}
+      <Button variant="plain" size="icon" aria-label="Refresh page diagnostics" title="Refresh" disabled={pending}
         onClick={() => reload(value => value + 1)}><RefreshIcon isBusy={pending} /></Button>
       <Button variant="close" aria-label="Close page diagnostics" onClick={onClose} />
     </div> }}>
     {panel === 'trace.analyze' && <div className="flex shrink-0 items-center border-b border-edge">
-      <Button variant="ghost" disabled={pending} onClick={toggleTrace}>{recording ? 'Stop recording' : 'Record trace'}</Button>
+      <Button variant="outline" disabled={pending} onClick={toggleTrace}>{recording ? 'Stop recording' : 'Record trace'}</Button>
     </div>}
     <pre aria-busy={pending} className="min-h-0 flex-1 overflow-auto whitespace-pre-wrap break-words edge-start edge-end py-(--layout-sm) face-code type-ui">{output}</pre>
   </Tabs>;

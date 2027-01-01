@@ -269,7 +269,7 @@ export function QueuedTurnsTray({
             </CollapsibleTrigger>
             {paused && !isReadOnly && (
               <Button
-                variant="ghost" size="icon"
+                variant="plain" size="icon"
                 aria-label="Continue queue"
                 title="Continue queue"
                 disabled={resuming}

@@ -363,7 +363,7 @@ function FooterStats({ meta, note, actions }: { meta: string; note: string | nul
       {shown.text && <span className="truncate">{shown.text}</span>}
       {details && (
         <TranscriptDetails label="Usage details" trigger={
-          <Button variant="ghost" size="icon" className={`${messageAction} dots-flush-end`}>
+          <Button variant="plain" size="icon" className={`${messageAction} dots-flush-end`}>
             <MoreIcon className="rotate-90" />
           </Button>
         }>
@@ -3056,7 +3056,7 @@ export function SpeechBlock({ text }: { text: string }) {
           <Button
             size="icon"
             aria-label={speaking ? 'Pause' : 'Play'}
-            variant="ghost"
+            variant="plain"
             onClick={() => (speaking ? stop() : play())}
           >
             {speaking ? <PauseIcon /> : <PlayIcon />}
@@ -4198,7 +4198,7 @@ function MessageActions({ text, base, onFork, isForking = false }: {
       {text && base && <ShareToCouncil text={text} base={base} className={messageAction} />}
       {onFork && (
         <Button
-          variant="ghost"
+          variant="plain"
           size="icon"
           onClick={onFork}
           disabled={isForking}

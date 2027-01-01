@@ -39,9 +39,9 @@ export default function AttachmentFileActionsExample() {
         <li className={row}>
           {isListed
             ? <AttachmentFileActions name="own.zip" mediaType="application/zip" read={readNotes}>
-              <Button variant="ghost" onClick={() => setListed(false)}>Withdraw</Button>
+              <Button variant="cancel" onClick={() => setListed(false)}>Withdraw</Button>
             </AttachmentFileActions>
-            : <Button variant="ghost" onClick={() => setListed(true)}>Bring own.zip back</Button>}
+            : <Button variant="outline" onClick={() => setListed(true)}>Bring own.zip back</Button>}
         </li>
       </ul>
     </Example>

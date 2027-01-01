@@ -1406,7 +1406,9 @@ function DiffCommand({ node, commands }: { node: LiveNode; commands?: DiffComman
       type="button"
       nativeClick
       // A command with a label can shrink and truncate in the diff toolbar.
-      {...(Icon ? { variant: 'ghost', size: 'icon' } : { variant: 'plain', className: 'diff-command app-focus-ring' })}
+      variant="plain"
+      size={Icon ? 'icon' : undefined}
+      className={Icon ? undefined : 'diff-command app-focus-ring'}
       data-node-id={node.id}
       data-variant={node.variant}
       aria-label={Icon ? node.label : undefined}
@@ -1478,7 +1480,7 @@ function FoldAll({ allFolded, onFold }: Pick<DiffDisplayProps, 'allFolded' | 'on
   return (
     <Button
       type="button"
-      variant="ghost" size="icon"
+      variant="plain" size="icon"
       aria-label={label}
       title={label}
       onClick={onFold}
@@ -1611,19 +1613,19 @@ function DiffToolbar({
         <ToggleGroup type="single" variant="plain" className="diff-layout shrink-0 icon-row" aria-label="Diff layout"
           value={split ? 'split' : 'unified'} onValueChange={(value) => onSplit(value === 'split')}>
           <ToggleGroupItem value="unified" asChild>
-            <Button variant="ghost" size="icon" aria-label="Unified" title="Stacked">
+            <Button variant="plain" size="icon" aria-label="Unified" title="Stacked">
               <UnifiedDiffIcon className="size-(--icon-action)" />
             </Button>
           </ToggleGroupItem>
           <ToggleGroupItem value="split" asChild>
-            <Button variant="ghost" size="icon" aria-label="Split" title="Split">
+            <Button variant="plain" size="icon" aria-label="Split" title="Split">
               <SideBySideIcon className="size-(--icon-action)" />
             </Button>
           </ToggleGroupItem>
         </ToggleGroup>
         <Button
           type="button"
-          variant="ghost" size="icon"
+          variant="plain" size="icon"
           aria-label="Wrap"
           title="Wrap lines"
           aria-pressed={wrap}
@@ -1633,7 +1635,7 @@ function DiffToolbar({
         </Button>
         <Button
           type="button"
-          variant="ghost" size="icon"
+          variant="plain" size="icon"
           aria-label="Hide whitespace changes"
           title={hideWhitespace ? 'Show whitespace changes' : 'Hide whitespace changes'}
           aria-pressed={hideWhitespace}
@@ -1643,7 +1645,7 @@ function DiffToolbar({
         </Button>
         <Button
           type="button"
-          variant="ghost" size="icon"
+          variant="plain" size="icon"
           aria-label="Hide test files"
           title={hideTests ? 'Show test files' : 'Hide test files'}
           aria-pressed={hideTests}
@@ -1653,7 +1655,7 @@ function DiffToolbar({
         </Button>
         <Button
           type="button"
-          variant="ghost" size="icon"
+          variant="plain" size="icon"
           aria-label="Files"
           title="File tree"
           aria-pressed={tree}

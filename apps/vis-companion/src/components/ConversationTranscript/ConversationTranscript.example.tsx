@@ -29,7 +29,7 @@ export default function ConversationTranscriptExample() {
           <ConversationTranscript kind="feed" label="Turns of the example" column={null} busy={false} empty={false}
             before={shown < turns.length && (
               <div className="flex justify-center py-(--layout-sm)">
-                <Button variant="ghost" onClick={() => setShown(turns.length)}>Show earlier turns</Button>
+                <Button variant="outline" onClick={() => setShown(turns.length)}>Show earlier turns</Button>
               </div>
             )}>
             {turns.slice(-shown).map((turn) => <article key={turn.id} aria-label={turn.request}>{turnText(turn)}</article>)}

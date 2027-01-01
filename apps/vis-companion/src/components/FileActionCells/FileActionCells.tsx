@@ -49,7 +49,7 @@ export function FileActionCells(props: FileActions | ShareFile) {
       );
     }
     return (
-      <Button key={verb} variant="ghost" size="icon"
+      <Button key={verb} variant="plain" size="icon"
         disabled={isBusy}
         aria-busy={isPressed && isBusy}
         title={text}
@@ -127,7 +127,7 @@ function FileShare({
           clip's own controls above the caption. */}
       <Button
         size="icon"
-        variant="ghost"
+        variant="plain"
         aria-label={`${verb} ${name}`}
         title={`${verb} ${name}`}
         disabled={busy}

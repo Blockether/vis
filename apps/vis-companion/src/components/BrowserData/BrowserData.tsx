@@ -95,7 +95,7 @@ function PasswordImport({ call, mac, pending, busy }: {
     {summary && <p role="status">{summary}</p>}
     {error && <p role="alert">{error}</p>}
     <div className="flex flex-wrap justify-center gap-(--layout-sm)">
-      {mac && source === 'safari' && <Button variant="ghost" disabled={pending}
+      {mac && source === 'safari' && <Button variant="outline" disabled={pending}
         onClick={() => void call({ kind: 'passwords' }).catch(reason => fail(browserError(reason)))}>Open Passwords</Button>}
       <Button disabled={pending} onClick={() => void start()}>{pending ? progress : importLabels[source]}</Button>
     </div>
@@ -124,10 +124,10 @@ function Downloads({ call, revision }: { call: Profile; revision: number }) {
   }, [call, tick, revision]);
   return <>
     <div className="flex items-center justify-between gap-(--layout-sm)">
-      <Button variant="ghost" onClick={() => void call({ kind: 'openDownloads' }).catch(reason => fail(browserError(reason)))}>
+      <Button variant="outline" onClick={() => void call({ kind: 'openDownloads' }).catch(reason => fail(browserError(reason)))}>
         Open downloads folder
       </Button>
-      <Button variant="ghost" size="icon" aria-label="Refresh downloads" title="Refresh downloads"
+      <Button variant="plain" size="icon" aria-label="Refresh downloads" title="Refresh downloads"
         onClick={() => refresh(value => value + 1)}><RefreshIcon /></Button>
     </div>
     {error && <p role="alert">{error}</p>}
@@ -137,7 +137,7 @@ function Downloads({ call, revision }: { call: Profile; revision: number }) {
         <p className="truncate" title={file.name}>{file.name}</p>
         <p className="type-control-caption text-dialog-hint">{file.bytes.toLocaleString()} B · {new Date(file.modifiedAt).toLocaleString()}</p>
       </div>
-      <Button size="icon" variant="ghost" aria-label={'Show ' + file.name + ' in Finder'} title="Show in Finder"
+      <Button size="icon" variant="plain" aria-label={'Show ' + file.name + ' in Finder'} title="Show in Finder"
         onClick={() => void call({ kind: 'revealDownload', id: file.id }).catch(reason => fail(browserError(reason)))}>
         <ArrowOutIcon />
       </Button>

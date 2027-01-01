@@ -100,7 +100,7 @@ function InstalledPlugins({ client, session, onClose }: Pick<Props, 'session' | 
   return <>
     <PluginInstaller catalog={catalog} />
     <SettingsPanel title="Installed plugins" meta={entries.size ? enabled + ' of ' + entries.size + ' enabled' : undefined}
-      action={<Button variant="ghost" size="icon" className="edge-end-action" aria-label="Reload plugins" title="Reload plugins"
+      action={<Button variant="plain" size="icon" className="edge-end-action" aria-label="Reload plugins" title="Reload plugins"
         disabled={busy || reloading} onClick={() => {
           fail('');
           reload(true);
@@ -139,11 +139,11 @@ function InstalledPlugins({ client, session, onClose }: Pick<Props, 'session' | 
             <div className="icon-row flex items-center @max-md:order-last @max-md:w-full @max-md:justify-end">
               {!item.disabled && <Button variant="outline" aria-label={'Open ' + item.title}
                 disabled={busy || !item.digest} onClick={() => open(item)}>Open</Button>}
-              <Button variant="ghost" size="icon" title="About and permissions" aria-label={'About ' + item.title}
+              <Button variant="plain" size="icon" title="About and permissions" aria-label={'About ' + item.title}
                 onClick={() => show({ kind: 'about', manifest: item })}><InfoIcon /></Button>
-              <Button variant="ghost" size="icon" title="Update from file" aria-label={'Update ' + item.title + ' from file'}
+              <Button variant="plain" size="icon" title="Update from file" aria-label={'Update ' + item.title + ' from file'}
                 disabled={busy || !item.digest} onClick={() => catalog.choose(item)}><UploadIcon /></Button>
-              <Button variant="ghost" size="icon" title="Uninstall" aria-label={'Uninstall ' + item.title}
+              <Button variant="plain" size="icon" title="Uninstall" aria-label={'Uninstall ' + item.title}
                 disabled={busy || !item.digest} onClick={() => show({ kind: 'remove', manifest: item })}><TrashIcon /></Button>
             </div>
             <Switch label={item.title} checked={!item.disabled} disabled={busy || !item.digest} isBusy={saving === item.id}

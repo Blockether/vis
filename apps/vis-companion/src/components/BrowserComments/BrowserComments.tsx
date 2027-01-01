@@ -60,7 +60,7 @@ export function BrowserComments({ notes, edit, onEdit, onChange, floating, ancho
             </span>
           </div>
           {!area && edit.parent && onParent &&
-            <Button nativeClick size="icon" variant="ghost" aria-label="Select parent element" title="Select parent element"
+            <Button nativeClick size="icon" variant="plain" aria-label="Select parent element" title="Select parent element"
               onPointerEnter={event => {
                 if (event.pointerType === 'touch') return;
                 preview.current = true;
@@ -76,7 +76,7 @@ export function BrowserComments({ notes, edit, onEdit, onChange, floating, ancho
               }}><MoveUpIcon className="size-(--icon-row)" /></Button>}
           <span className="flex-1" />
           {index >= 0 &&
-            <Button size="icon" variant="ghost" aria-label="Delete comment" onClick={() => {
+            <Button size="icon" variant="plain" aria-label="Delete comment" onClick={() => {
               onChange(notes.filter(note => note.id !== edit.id));
               cancel();
             }}><TrashIcon /></Button>}
@@ -87,7 +87,7 @@ export function BrowserComments({ notes, edit, onEdit, onChange, floating, ancho
             value={edit.comment} maxLength={2000} onChange={event => change(event.target.value)} />
           <DraftSubmit field={field} onChange={change} onBusy={setBusy} disabled={disabled}
             submitLabel={index < 0 ? 'Add comment' : 'Save comment'} submitIcon={edit.comment.trim() ? <CheckIcon /> : null} />
-          <Button type="button" size="icon" variant="ghost" aria-label="Cancel comment" title="Cancel comment" onClick={cancel}>
+          <Button type="button" size="icon" variant="plain" aria-label="Cancel comment" title="Cancel comment" onClick={cancel}>
             <CloseIcon className="size-(--icon-row)" />
           </Button>
         </div>

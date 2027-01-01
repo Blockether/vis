@@ -537,7 +537,7 @@ function SettingsNavigation({ model, showPage }: { model: SettingsDialogModel; s
             onClick={() => setRemoving(undefined)}>
             <CloseIcon className="size-(--icon-action)" />
           </Button>
-          <Button size="icon" variant="ghost" aria-label="Confirm removal" title="Remove from this device"
+          <Button size="icon" variant="plain" aria-label="Confirm removal" title="Remove from this device"
             className="text-err" disabled={busy} onClick={async () => {
               setBusy(true);
               try {
@@ -659,7 +659,7 @@ function SettingsNavigation({ model, showPage }: { model: SettingsDialogModel; s
           <div role="group" aria-label="Machines" className="pb-(--layout-xs)">
             <div className="flex project-row-height items-center justify-between px-(--layout-gutter) pointer-coarse:my-(--layout-input-reach)">
               <h3 className="type-navigation-section emphasis-heading">Machines</h3>
-              <Button size="icon" className="edge-end-action" variant={isAdding ? 'cancel' : 'ghost'} aria-label={addLabel} title={addLabel} aria-expanded={isAdding}
+              <Button size="icon" className="edge-end-action" variant={isAdding ? 'cancel' : 'plain'} aria-label={addLabel} title={addLabel} aria-expanded={isAdding}
                 onClick={() => {
                   setIsAdding((open) => !open);
                   clearSearchText();
@@ -834,7 +834,7 @@ function SettingsBreadcrumb({ model, title, showPage }: { model: SettingsDialogM
   return (
     <span className="flex min-w-0 items-center gap-(--layout-gap)">
       {showPage && !needle && (
-        <Button size="icon" variant="ghost" className="sm:hidden" aria-label="All settings" onClick={() => {
+        <Button size="icon" variant="plain" className="sm:hidden" aria-label="All settings" onClick={() => {
           model.setIsAdding(false);
           setIsPageShown(false);
         }}>

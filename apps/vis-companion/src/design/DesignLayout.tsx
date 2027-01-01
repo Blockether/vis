@@ -125,7 +125,7 @@ function useNavigation({ section, theme, entries, current, close, sections, sdkE
           {label}
         </a>
         {group !== filtered[index + 1]?.group && (counts.get(group) ?? 0) > 4 && !expandedGroups.includes(group) &&
-          <Button variant="ghost" size="sm" onClick={() => setExpandedGroups([...expandedGroups, group])}>
+          <Button variant="link" size="sm" className="min-h-(--height-sm) w-full px-(--layout-lg) type-compact-control" onClick={() => setExpandedGroups([...expandedGroups, group])}>
             Show all {counts.get(group)} in {group}
           </Button>}
       </div>)}
@@ -267,7 +267,7 @@ export function DesignLayout({ page, initial }: { page: ReferencePage; initial: 
     onKeyDown={event => { if (event.key === 'Escape' && !event.nativeEvent.isComposing) dismiss(); }}>
     <header className="grid shrink-0 grid-cols-[minmax(0,1fr)_auto] items-center gap-x-(--layout-xs) border-b border-edge edge-start edge-end md:grid-cols-[1fr_min(52vw,44rem)_1fr] md:gap-x-(--layout-md)">
       <div className="flex min-w-0 items-center gap-(--layout-sm)">
-        <Button variant="ghost" size="icon" aria-label={navigation} aria-expanded={expanded}
+        <Button variant="plain" size="icon" aria-label={navigation} aria-expanded={expanded}
           className="mr-(--layout-xs) md:hidden" onClick={toggleNavigation}><SidebarIcon className={iconSize.action} /></Button>
         <img className="size-(--layout-xl) shrink-0"
           src={page.logo ?? (import.meta.env.DEV ? '/vis-logo.png' : '/vis-cut-48.png')} alt="Vis" />

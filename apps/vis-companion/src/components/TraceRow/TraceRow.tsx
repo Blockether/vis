@@ -41,7 +41,7 @@ function TraceJump({ action, onJump, className = '' }: { action: string; onJump:
   return (
     <span className={`inline-flex items-center gap-(--layout-sm) self-center justify-self-end row-reach ${className}`}>
       <Separator />
-      <Button variant="ghost" size="icon" aria-label={action} title={action}
+      <Button variant="plain" size="icon" aria-label={action} title={action}
         className="text-dialog-hint" onClick={onJump}>
         <ArrowUpRight className="size-(--icon-row)" />
       </Button>

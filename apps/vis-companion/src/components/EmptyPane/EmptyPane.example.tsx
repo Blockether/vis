@@ -12,7 +12,7 @@ export default function EmptyPaneExample() {
   const [isListOpen, setListOpen] = useState(true);
   const toggle = (
     <div className="edge-start flex shrink-0 items-center">
-      <Button size="icon" variant="ghost" aria-label={isListOpen ? 'Hide sessions' : 'Show sessions'} aria-pressed={isListOpen}
+      <Button size="icon" variant="plain" aria-label={isListOpen ? 'Hide sessions' : 'Show sessions'} aria-pressed={isListOpen}
         onClick={() => setListOpen(!isListOpen)}>
         <SidebarIcon className="size-(--icon-action)" />
       </Button>

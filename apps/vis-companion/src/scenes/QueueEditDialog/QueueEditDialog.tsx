@@ -241,14 +241,14 @@ export function QueueEditDialog({ client, edit, limits, onSaved, onClose }: {
         )}
         {!paste && <div className="flex max-h-[25dvh] flex-col overflow-y-auto">
           {files.filter((file) => !file.reference).map((file) => (
-            <Button key={file.id} variant="ghost" onClick={() => removeFile(file.id)}>{file.filename} ×</Button>
+            <Button key={file.id} variant="remove" onClick={() => removeFile(file.id)}>{file.filename} ×</Button>
           ))}
         </div>}
         {error && <div role="alert" className="max-h-20 overflow-y-auto px-(--layout-md) type-composer-caption text-warn">{error}</div>}
         <footer className="flex min-h-[calc(var(--layout-touch-target)+var(--layout-pixel))] shrink-0 items-center icon-row border-t border-edge-strong bg-panel-2 px-(--layout-gutter) py-(--layout-sm) text-dialog-hint type-composer-caption">
           {!paste && <QueueEditTools client={client} sid={sid} onFiles={addFiles} onText={insert} onError={setError} onBusy={setVoice} />}
           <div className="flex-1" />
-          <Button variant="ghost" size="icon" className="text-accent-ink" aria-label={paste ? 'Apply' : 'Save'}
+          <Button variant="plain" size="icon" className="text-accent-ink" aria-label={paste ? 'Apply' : 'Save'}
             disabled={!paste && blocked} onClick={apply}><SendIcon className="size-(--icon-action)" /></Button>
         </footer>
       </dialog>

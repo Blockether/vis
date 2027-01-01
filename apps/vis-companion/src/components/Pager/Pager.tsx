@@ -34,7 +34,7 @@ export function Pager({
   if (pageCount <= 1) return null;
   const step = (target: number, isBack: boolean) => (
     <Button
-      variant="ghost"
+      variant="plain"
       size="icon-band"
       aria-label={isBack ? 'Previous page' : 'Next page'}
       onClick={() => onPage(target)}

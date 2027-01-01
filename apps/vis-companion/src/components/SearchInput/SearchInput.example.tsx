@@ -17,7 +17,7 @@ export default function SearchInputExample() {
       <Field label="path and action">
         <SearchInput {...field} aria-label="Search files" placeholder="Search files"
           breadcrumbs={<span className="shrink-0">src /</span>}
-          actions={<Button variant="ghost" size="icon" aria-label="Add" title="Add" onClick={() => setQuery('new')}><PlusIcon /></Button>} />
+          actions={<Button variant="plain" size="icon" aria-label="Add" title="Add" onClick={() => setQuery('new')}><PlusIcon /></Button>} />
       </Field>
       <Field label="settings">
         <div className="settings-view grid min-w-0">

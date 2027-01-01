@@ -34,7 +34,7 @@ export function ConversationSidebarToggle({ isOpen, onToggle, disabled }: {
   disabled?: boolean;
 }) {
   return (
-    <Button size="icon" variant="ghost" nativeClick aria-label="Right sidebar" title="Right sidebar"
+    <Button size="icon" variant="plain" nativeClick aria-label="Right sidebar" title="Right sidebar"
       aria-expanded={isOpen} disabled={disabled} onClick={event => onToggle(event.currentTarget)}>
       <LivePanelIcon className={iconSize.action} />
     </Button>

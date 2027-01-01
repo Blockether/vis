@@ -7,7 +7,7 @@ import { readdirSync } from 'node:fs';
 import { parseArgs } from 'node:util';
 import { chromium } from 'playwright';
 import { checkManual } from './check-manual.mjs';
-import { checkIconPickers } from './check-button-icons.mjs';
+import { buttonLabels, checkIconPickers } from './check-button-icons.mjs';
 import { checkContrast } from './check-contrast.mjs';
 import { checkTouchAreas } from './check-touch.mjs';
 
@@ -68,7 +68,7 @@ async function checkCopySize(page) {
 
 async function checkButtonIcons(page) {
   const rows = page.locator('#button [data-button-example]');
-  assert.equal(await rows.count(), 6);
+  assert.equal(await rows.count(), buttonLabels.length);
   for (const row of await rows.all()) {
     const switches = row.getByRole('checkbox');
     const sample = row.locator('[data-sample]');
@@ -209,7 +209,7 @@ async function check(page) {
   assert.deepEqual(await page.locator('#tabs [role="tab"]').evaluateAll(nodes => [...new Set(nodes.map(n => n.offsetHeight))]),
     [fine ? 28 : 32]);
   assert.deepEqual(await page.locator('#button [data-sample] > *').evaluateAll(nodes => nodes.map(n => n.offsetHeight)),
-    Array(6).fill(fine ? 28 : 32));
+    buttonLabels.map(() => fine ? 28 : 32));
   await page.locator('#button').getByRole('button', { name: 'Image', exact: true }).click();
   await page.locator('#button').getByRole('button', { name: 'Remove image' }).click();
   await page.locator('#button').getByRole('button', { name: 'Restore' }).click();
@@ -360,7 +360,7 @@ async function check(page) {
   assert.equal(await shared.getAttribute('aria-checked'), 'true');
   const labels = await page.locator('#button [data-variant-label]').evaluateAll(nodes =>
     nodes.map(node => ({ text: node.textContent, x: node.getBoundingClientRect().left, weight: Number(getComputedStyle(node).fontWeight) })));
-  assert.deepEqual(labels.map(label => label.text), ['default', 'outline', 'cancel', 'ghost', 'danger', 'info']);
+  assert.deepEqual(labels.map(label => label.text), buttonLabels);
   assert.equal(await actions.count(), labels.length + 1);
   await checkIconPickers(page);
   const input = page.locator('#input [data-preview]');

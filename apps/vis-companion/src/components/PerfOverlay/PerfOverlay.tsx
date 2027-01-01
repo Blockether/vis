@@ -280,9 +280,8 @@ function MemoryHeading({
       {/* Keep the same button mounted so one tap cannot collapse and reopen it. */}
       <Button
         type="button"
-        variant="ghost"
-        size="sm"
-        className={`inline-flex max-w-full items-center justify-center mouse:order-last ${
+        variant="plain"
+        className={`app-focus-ring inline-flex min-h-(--height-sm) type-compact-control max-w-full items-center justify-center mouse:order-last ${
           // A closed dot still needs a 44px touch target; a pointer keeps the small face.
           open ? '' : 'min-w-11 mouse:min-w-0'
         }`}
@@ -303,12 +302,12 @@ function MemoryHeading({
       </Button>
       {open ? (
         <div className="flex w-full flex-wrap gap-(--layout-md) mouse:w-auto mouse:gap-(--layout-gap)">
-          <Button type="button" variant="ghost" size="sm" onClick={() => setMetric(metric === 'bytes' ? 'entries' : 'bytes')}>
+          <Button type="button" variant="outline" size="sm" onClick={() => setMetric(metric === 'bytes' ? 'entries' : 'bytes')}>
             {metric === 'bytes' ? 'Show items' : 'Show bytes'}
           </Button>
           <Button
             type="button"
-            variant="ghost"
+            variant="outline"
             size="sm"
             onClick={() =>
               setBaseline({
@@ -323,7 +322,7 @@ function MemoryHeading({
           </Button>
           <Button
             type="button"
-            variant="ghost"
+            variant="outline"
             size="sm"
             onClick={() => {
               void navigator.clipboard?.writeText(JSON.stringify(read(), null, 2)).then(() => setCopied(true));
@@ -332,7 +331,7 @@ function MemoryHeading({
             {copied ? 'Copied' : 'Copy report'}
           </Button>
           {turnOff ? (
-            <Button type="button" variant="ghost" size="sm" onClick={() => setTurnOffFailed(!turnOff())}>
+            <Button type="button" variant="outline" size="sm" onClick={() => setTurnOffFailed(!turnOff())}>
               Turn off
             </Button>
           ) : null}

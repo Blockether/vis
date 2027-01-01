@@ -39,7 +39,7 @@ export function ProjectsHeader({
         {add && (
           <Button
             size="icon"
-            variant="ghost"
+            variant="plain"
             aria-label={`New project on ${add.machine}`}
             title={`New project on ${add.machine} — choose its folder`}
             onClick={event => add.open(event.currentTarget)}

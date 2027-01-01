@@ -171,7 +171,7 @@ it('gives the icon controls of every bar one size and one gap', () => {
   for (const variant of ['close', 'composer', 'composer-send', 'sidebar', 'external-link'] as const) {
     expect(buttonVariants({ variant }), variant).toContain('size-(--icon-action)');
   }
-  expect(buttonVariants({ variant: 'ghost', size: 'icon' })).toContain('[&_svg]:size-(--icon-action)');
+  expect(buttonVariants({ variant: 'plain', size: 'icon' })).toContain('[&_svg]:size-(--icon-action)');
   const css = appStyles;
   expect(css).toContain('--layout-icon-gap: var(--action-gap);');
   // User report: the left icons of the preview bar stood further apart than the right ones.

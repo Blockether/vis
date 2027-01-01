@@ -176,13 +176,13 @@ export function SessionReview({ client, sid, lastSettledTurnId, target, onPrompt
   };
 
   const git = snapshot?.git;
-  const reload = <Button variant="ghost" size="icon" aria-label="Refresh" title="Refresh (R)" aria-keyshortcuts={shortcuts.refresh}
+  const reload = <Button variant="plain" size="icon" aria-label="Refresh" title="Refresh (R)" aria-keyshortcuts={shortcuts.refresh}
     disabled={busy} onClick={() => activate('refresh')}><RefreshIcon isBusy={busy} className={iconSize.action} /></Button>;
   return (
     <section aria-label="Review changes" onKeyDown={keyDown} className="app-header-container flex min-h-0 min-w-0 flex-1 flex-col bg-panel text-fg">
       <div role={showDiff ? 'toolbar' : 'group'} aria-label="Diff display"
         className="pane-header flex min-w-0 shrink-0 items-center icon-row border-b border-edge px-(--layout-sm) face-app type-document-detail">
-        {filePath && <Button variant="ghost" size="icon" aria-label="Back to changes" title="Back to changes" onClick={() => setFilePath('')}>
+        {filePath && <Button variant="plain" size="icon" aria-label="Back to changes" title="Back to changes" onClick={() => setFilePath('')}>
           <KeyArrowIcon direction="left" className={iconSize.action} />
         </Button>}
         <span data-diff-band className="min-w-0 -ml-(--layout-compact)">
@@ -201,7 +201,7 @@ export function SessionReview({ client, sid, lastSettledTurnId, target, onPrompt
           {git.ahead > 0 && ` ↑${git.ahead}`}{git.behind > 0 && ` ↓${git.behind}`}
         </span>}
         <span className="flex-1" />
-        {drafts.length > 0 && <Button variant="ghost" size="icon" aria-label="Add to prompt" title="Add to prompt" onClick={() => {
+        {drafts.length > 0 && <Button variant="plain" size="icon" aria-label="Add to prompt" title="Add to prompt" onClick={() => {
           onPrompt(reviewPrompt(scope, comments));
           setDrafts([]);
         }}>

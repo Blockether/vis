@@ -382,11 +382,11 @@ function sessionNavigation(
   const isRailUp = canSplit && isSidebarUp;
   const arrows = isScreenUp && (
     <>
-      <Button size="icon" variant="ghost" aria-label="Previous session" title="Previous session"
+      <Button size="icon" variant="plain" aria-label="Previous session" title="Previous session"
         className="disabled:[&_svg]:opacity-(--disabled-muted-opacity)" disabled={!previousSession} onClick={previousSession?.open}>
         <KeyArrowIcon direction="left" className={iconSize.action} />
       </Button>
-      <Button size="icon" variant="ghost" aria-label="Next session" title="Next session"
+      <Button size="icon" variant="plain" aria-label="Next session" title="Next session"
         className="disabled:[&_svg]:opacity-(--disabled-muted-opacity)" disabled={!nextSession} onClick={nextSession?.open}>
         <KeyArrowIcon direction="right" className={iconSize.action} />
       </Button>
@@ -404,13 +404,13 @@ function sessionNavigation(
       {canSplit ? (
         sidebarToggle
       ) : (
-        <Button size="icon" variant="ghost" aria-label="Back to sessions" onClick={leaveSession}>
+        <Button size="icon" variant="plain" aria-label="Back to sessions" onClick={leaveSession}>
           <SidebarIcon className={iconSize.action} aria-hidden />
         </Button>
       )}
       {arrows}
       {canSplit && !spaceOpen && (
-        <Button size="icon" variant="ghost" aria-label="New session" aria-busy={newHere.isBusy || undefined}
+        <Button size="icon" variant="plain" aria-label="New session" aria-busy={newHere.isBusy || undefined}
           title={newHere.error ?? 'New session in this project'}
           className="disabled:[&_svg]:opacity-(--disabled-muted-opacity)" disabled={!isScreenUp || newHere.isBusy} onClick={() => void startNewHere()}>
           {newHere.isBusy ? (
@@ -430,7 +430,7 @@ function sessionNavigation(
         <AppName onSettings={openSettings} onMachines={() => setSettingsDestination({ machines: true })} />
         <Button
           size="icon"
-          variant="ghost"
+          variant="plain"
           type="button"
           className="ml-auto"
           aria-label="Search sessions"
@@ -871,7 +871,7 @@ function SessionActions({ onAppSettings }: { onAppSettings: () => void }) {
     <>
       <Button
         size="icon"
-        variant="ghost"
+        variant="plain"
         type="button"
         aria-label="Open preferences"
         title="Preferences"
@@ -983,7 +983,7 @@ export function Header({ onSearch, globalApps }: HeaderProps) {
               type="button"
               aria-label={`Open ${view.title}`}
               title={view.title}
-              variant={globalApps.openId === view.id ? 'default' : 'ghost'}
+              variant={globalApps.openId === view.id ? 'default' : 'plain'}
               aria-haspopup="dialog"
               aria-expanded={globalApps.openId === view.id}
               disabled={!canOpenApp(view)}

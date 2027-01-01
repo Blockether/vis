@@ -18,7 +18,7 @@ export function ThemePicker({ theme, onTheme, saving, iconOnly = false }: ThemeP
         menuContent: <span className="type-appearance">{item.label}</span>,
       }))}
       value={theme} disabled={saving} onValueChange={onTheme}>
-      {iconOnly && <Button nativeClick variant="ghost" size="icon"><PaletteIcon className={iconSize.action} /></Button>}
+      {iconOnly && <Button nativeClick variant="plain" size="icon"><PaletteIcon className={iconSize.action} /></Button>}
     </Select>
   );
 }
@@ -31,7 +31,7 @@ export function AppearancePickers({ theme, onTheme, prerendered }: ThemeProps & 
   const Icon = modeIcons[mode];
   const next = modes[(modes.findIndex(item => item.mode === mode) + 1) % modes.length];
   return <>
-    {modes.length > 1 && <Button variant="ghost" size="icon"
+    {modes.length > 1 && <Button variant="plain" size="icon"
       aria-label={`Mode: ${mode}`} title={`Switch to ${next.mode}`} onClick={() => onTheme(next.pref)}>
       {prerendered ? Object.entries(modeIcons).map(([name, Glyph]) =>
         <span key={name} data-initial-icon={name}><Glyph className={iconSize.action} /></span>,

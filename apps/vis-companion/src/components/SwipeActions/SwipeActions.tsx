@@ -226,7 +226,7 @@ function RowActionMenu({
         ref={triggerRef}
         className={compact === true ? CONTEXT_TRIGGER : undefined}
         aria-label={label ? `Actions for ${label}` : 'Row actions'}
-        variant="ghost"
+        variant="plain"
         aria-haspopup="dialog"
         aria-expanded={at !== null}
         onClick={(event) => openFrom(event.currentTarget.getBoundingClientRect())}

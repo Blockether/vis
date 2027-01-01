@@ -381,7 +381,7 @@ export function CanvasThreads({
         <AppIcon name="chat" className="size-(--icon-row) shrink-0 text-dialog-hint" />
         <h3 className="min-w-0 flex-1 truncate face-app type-media-detail emphasis-strong text-dialog-foreground">{title}</h3>
         {item && node.threads.length > (byItem.get(item.id)?.length ?? 0) && (
-          <Button variant="ghost" size="sm" onClick={() => onOpen(null)}>
+          <Button variant="outline" size="sm" onClick={() => onOpen(null)}>
             All
           </Button>
         )}
@@ -402,7 +402,7 @@ export function CanvasThreads({
         ) : (
           talked.map((card) => (
             <div key={card.id} className="min-w-0 space-y-(--layout-compact)">
-              <Button variant="ghost" size="sm" className="max-w-full" onClick={() => onOpen(card.id)}>
+              <Button variant="outline" size="sm" className="max-w-full" onClick={() => onOpen(card.id)}>
                 <span className="truncate">{card.title}</span>
               </Button>
               {(byItem.get(card.id) ?? []).map((thread) => (

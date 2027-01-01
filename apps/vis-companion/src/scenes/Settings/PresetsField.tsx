@@ -199,7 +199,7 @@ function PresetPicker({ model }: { model: PresetEditorModel }) {
         <Button
           size="icon"
           type="button"
-          variant="ghost"
+          variant="plain"
           aria-label="New preset"
           title="New preset"
           disabled={locked || isFull || draft !== null || isDeleteAsked}

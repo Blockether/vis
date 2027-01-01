@@ -58,11 +58,11 @@ export function ModelPriorityEditor({ label, value, presets, available, labels, 
                   <Text variant="option" className="break-all">{entry.model}</Text>
                   <Text variant="meta">{[labels[entry.provider] ?? entry.provider, accountOf(entry)].filter(Boolean).join(' · ')}</Text>
                 </span>
-                <Button size="icon" variant="ghost" aria-label={`Move ${nameOf(entry)} up`}
+                <Button size="icon" variant="plain" aria-label={`Move ${nameOf(entry)} up`}
                   disabled={index === 0} onClick={() => swap(entry, models[index - 1])}>
                   <MoveUpIcon className="size-(--icon-action)" />
                 </Button>
-                <Button size="icon" variant="ghost" aria-label={`Move ${nameOf(entry)} down`}
+                <Button size="icon" variant="plain" aria-label={`Move ${nameOf(entry)} down`}
                   disabled={index === models.length - 1} onClick={() => swap(entry, models[index + 1])}>
                   <MoveDownIcon className="size-(--icon-action)" />
                 </Button>

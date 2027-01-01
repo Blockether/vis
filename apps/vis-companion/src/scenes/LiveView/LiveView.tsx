@@ -1811,7 +1811,7 @@ function ActionButton({
   };
   if (isIconOnly && Icon) {
     return (
-      <Button {...control} variant={node.is_selected === undefined ? BUTTON_RANK[node.variant] : 'ghost'}
+      <Button {...control} variant={node.is_selected === undefined ? BUTTON_RANK[node.variant] : 'plain'}
         size="icon" aria-pressed={node.is_selected} className="aria-pressed:text-accent-ink">
         <Icon className="size-(--icon-row)" />
         <NodeKey shortcut={shortcut} />

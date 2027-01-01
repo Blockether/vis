@@ -710,7 +710,7 @@ function PairingProgress({
             · up to {secondsLeft}s left
           </Text>
         </span>
-        <Button variant="ghost" size="icon" aria-label="Stop" title="Stop" onClick={onStop}>
+        <Button variant="plain" size="icon" aria-label="Stop" title="Stop" onClick={onStop}>
           <StopIcon className="size-(--icon-action)" />
         </Button>
       </header>
@@ -1050,7 +1050,7 @@ function ConnectionForm({ onAdd, initialAddress = '', tokenNote, onInvite, revie
           inputClassName="border border-field-edge focus:border-accent-edge"
           action={(
             <Button
-              variant="ghost"
+              variant="plain"
               size="icon"
               type="button"
               aria-label="How to get a pairing link"

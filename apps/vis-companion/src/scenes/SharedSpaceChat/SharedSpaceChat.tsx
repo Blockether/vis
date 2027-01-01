@@ -283,7 +283,7 @@ export function SpaceConversation({ space, through, shortcuts, checking = false,
     return <>
     {unconfirmed && <div role="alert">
       Could not confirm withdrawal. The file may still be shared.
-      <Button variant="ghost" onClick={() => setUnconfirmed(false)}>Dismiss</Button>
+      <Button variant="cancel" onClick={() => setUnconfirmed(false)}>Dismiss</Button>
     </div>}
     {stale && history && <p role="status">Could not refresh chat.</p>}
     <ConversationTranscript kind="list" {...viewport} busy={loading}
@@ -592,8 +592,8 @@ function MessageComposer({ insert, layout, space, members, sessions, sessionUnav
       {!!suggestions.length && <div id={pickerId} role="listbox" aria-label="Mention a person or session"
         className="absolute inset-x-0 bottom-full z-10 flex max-h-[30dvh] flex-col overflow-y-auto border border-edge bg-ink">
         {suggestions.map((person, at) => <Button key={'session' in person ? `session:${person.session}` : `person:${person.id}`} id={`${pickerId}-${at}`} type="button"
-          role="option" aria-label={'session' in person ? `${person.name} · Session` : person.name} tabIndex={-1} aria-selected={at === index} variant="ghost"
-          className="min-h-(--layout-touch-target) shrink-0 justify-start aria-selected:bg-hover mouse:min-h-(--layout-control-height)" onMouseDown={event => event.preventDefault()}
+          role="option" aria-label={'session' in person ? `${person.name} · Session` : person.name} tabIndex={-1} aria-selected={at === index} variant="plain"
+          className="flex min-h-(--layout-touch-target) shrink-0 items-center justify-start px-(--layout-gutter) type-ui hover:bg-hover aria-selected:bg-hover mouse:min-h-(--layout-control-height)" onMouseDown={event => event.preventDefault()}
           onClick={() => choose(person)}><bdi className="truncate">{person.name}</bdi>{'session' in person && <span className="type-navigation-section ml-auto text-dialog-hint">Session</span>}</Button>)}
       </div>}
       <ComposerEditor editorRef={editor} aria-label="Message" placeholder="Write a message · @ to mention"
@@ -638,7 +638,7 @@ function MessageComposer({ insert, layout, space, members, sessions, sessionUnav
           editor.current.complete(text, text.length);
           setCaret(undefined);
         }} />
-      {pending && <Button type="button" variant="ghost" disabled={sending} onClick={clearDraft}>Discard retry</Button>}
+      {pending && <Button type="button" variant="cancel" disabled={sending} onClick={clearDraft}>Discard retry</Button>}
       <div className="min-w-0 flex-1" />
       <ConversationComposerSend type="submit" disabled={!canSend} label={label} title={label} />
     </ConversationComposerActions>
@@ -669,7 +669,7 @@ function MessageComposer({ insert, layout, space, members, sessions, sessionUnav
         {target && sessionUnavailable && <p role="alert">Could not confirm session access.</p>}
         {mentions.length > MENTION_LIMIT && <p role="alert">Up to {MENTION_LIMIT} mentions per message.</p>}
         {uploads.files.length > 0 && <div className="flex max-h-[20dvh] flex-wrap gap-(--layout-xs) overflow-auto">
-          {uploads.files.map(file => <Button key={file.filename} type="button" variant="ghost" disabled={locked || uploads.busy}
+          {uploads.files.map(file => <Button key={file.filename} type="button" variant="remove" disabled={locked || uploads.busy}
             aria-label={`Remove ${file.filename}`} onClick={() => uploads.remove(file)}>
             <bdi className="truncate">{file.filename}</bdi> ×
           </Button>)}
@@ -754,7 +754,7 @@ function ChatFile({ space, id, index, file, mine, group, onWithdraw, onRefusal }
 
   return <>
     <AttachmentFileActions name={file.name} mediaType={file.media_type} size={file.size} read={read}>
-      {mine && !withdrawal && <Button variant="ghost" onClick={() => setWithdrawal('confirm')}>Withdraw…</Button>}
+      {mine && !withdrawal && <Button variant="cancel" onClick={() => setWithdrawal('confirm')}>Withdraw…</Button>}
     </AttachmentFileActions>
     <p>{file.size.toLocaleString()} bytes · <bdi>{file.media_type}</bdi></p>
     {mine && withdrawal && <div className="py-(--layout-sm)">

@@ -152,7 +152,7 @@ function ListHeader({
         <Text variant="label" className="truncate">{children}</Text>
         <SettingInfo label={label} hint={hint} />
       </span>
-      <Button size="icon" variant="ghost" aria-label={label} title={label} onClick={(event) => onAdd(event.currentTarget)}>
+      <Button size="icon" variant="plain" aria-label={label} title={label} onClick={(event) => onAdd(event.currentTarget)}>
         <PlusIcon className="size-(--icon-action)" />
       </Button>
     </legend>

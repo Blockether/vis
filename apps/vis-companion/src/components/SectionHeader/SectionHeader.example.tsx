@@ -17,7 +17,7 @@ export default function SectionHeaderExample() {
           <SectionHeader key={name} isSelected={selected === name}>
             <Button variant="plain" className="min-w-0 flex-1 px-(--layout-gutter) text-left type-ui" onClick={() => setSelected(name)}>{name}</Button>
             <HeaderActions align="center">
-              <Button size="icon" variant="ghost" aria-label={`New session in ${name}`}><NewSessionIcon className="size-(--icon-action)" /></Button>
+              <Button size="icon" variant="plain" aria-label={`New session in ${name}`}><NewSessionIcon className="size-(--icon-action)" /></Button>
             </HeaderActions>
           </SectionHeader>
         ))}

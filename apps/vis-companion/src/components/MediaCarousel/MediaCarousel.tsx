@@ -62,10 +62,10 @@ export function MediaCarousel({ summary, children }: { summary: string; children
         <p className="min-w-0 flex-1 truncate face-app type-media-badge text-footer-muted">{summary}</p>
         {/* The arrows keep their place when all pictures fit, so the row keeps its height. */}
         <div className={cn('flex shrink-0 icon-row', !room.back && !room.forward && 'invisible')}>
-          <Button variant="ghost" size="icon" aria-label="Previous images" title="Previous images" disabled={!room.back} onClick={() => move(-1)}>
+          <Button variant="plain" size="icon" aria-label="Previous images" title="Previous images" disabled={!room.back} onClick={() => move(-1)}>
             <ChevronIcon back />
           </Button>
-          <Button variant="ghost" size="icon" aria-label="Next images" title="Next images" disabled={!room.forward} onClick={() => move(1)}>
+          <Button variant="plain" size="icon" aria-label="Next images" title="Next images" disabled={!room.forward} onClick={() => move(1)}>
             <ChevronIcon />
           </Button>
         </div>

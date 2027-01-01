@@ -569,7 +569,7 @@ function VoiceImport({ model }: { model: VoiceLibraryModel }) {
                       Record your voice
                     </span>
                   </Button>
-                  <Button variant="ghost" size="panel" onClick={() => fileRef.current?.click()}>
+                  <Button variant="outline" size="panel" onClick={() => fileRef.current?.click()}>
                     Import voice
                   </Button>
                 </div>

@@ -463,11 +463,11 @@ function ProfilePage({ slot, active, session, scope, focused = true, profiles }:
           field.current?.blur();
           go(destination, 0, true);
         }}>
-        <Button size="icon" variant="ghost" aria-label="Back" title="Back" disabled={history.index <= 0}
+        <Button size="icon" variant="plain" aria-label="Back" title="Back" disabled={history.index <= 0}
           onClick={() => go(history.pages[history.index - 1], -1)}><KeyArrowIcon direction="left" /></Button>
-        <Button size="icon" variant="ghost" aria-label="Forward" title="Forward" disabled={history.index + 1 >= history.pages.length}
+        <Button size="icon" variant="plain" aria-label="Forward" title="Forward" disabled={history.index + 1 >= history.pages.length}
           onClick={() => go(history.pages[history.index + 1], 1)}><KeyArrowIcon direction="right" /></Button>
-        <Button size="icon" variant="ghost" aria-label="Reload" title="Reload" disabled={!url}
+        <Button size="icon" variant="plain" aria-label="Reload" title="Reload" disabled={!url}
           onClick={() => go(url)}><RefreshIcon isBusy={loading} /></Button>
         <Input ref={field} className="flex-1" htmlSize={1} aria-label="Address" placeholder="URL or query"
           inputClassName="browser-field border border-field-edge focus:border-accent-edge"
@@ -492,11 +492,11 @@ function ProfilePage({ slot, active, session, scope, focused = true, profiles }:
               field.current?.blur();
             }
           }} />
-        <Button size="icon" variant="ghost" aria-label="Annotate" title="Annotate an element or area"
+        <Button size="icon" variant="plain" aria-label="Annotate" title="Annotate an element or area"
           aria-pressed={picking} className="@max-sm:hidden aria-pressed:text-accent-ink" disabled={!url || privatePage} onClick={() => menu('annotate')}>
           <SelectIcon />
         </Button>
-        <Button size="icon" variant="ghost" aria-label="Toggle device toolbar" title="Toggle device toolbar"
+        <Button size="icon" variant="plain" aria-label="Toggle device toolbar" title="Toggle device toolbar"
           disabled={!hasPage} aria-pressed={hasPage && devices} className="@max-sm:hidden aria-pressed:text-accent-ink" onClick={() => {
             if (devices) chooseDevice(null);
             showDevices(!devices);
@@ -525,7 +525,7 @@ function ProfilePage({ slot, active, session, scope, focused = true, profiles }:
         }} close={() => setSheet(null)} />}
       <div hidden={clearing} className="contents hidden:hidden">
       {notice && <div role="status" className="flex items-center justify-between edge-start edge-end type-ui text-fg">
-        <Button variant="ghost" onClick={() => { notify(''); setSheet('downloads'); }}>{notice}</Button>
+        <Button variant="outline" onClick={() => { notify(''); setSheet('downloads'); }}>{notice}</Button>
         <Button variant="close" aria-label="Dismiss download" onClick={() => notify('')} />
       </div>}
       {privatePage && <div role="status" className="edge-start edge-end type-ui text-fg">
@@ -533,10 +533,10 @@ function ProfilePage({ slot, active, session, scope, focused = true, profiles }:
       </div>}
       {control?.enabled && focused && !privatePage && <div className="flex flex-wrap items-center justify-between edge-start edge-end type-ui text-fg">
         <span role="status">{control.status}</span>
-        {url && !loading && !error && !showHistory && <Button variant="ghost" aria-pressed={javascript}
+        {url && !loading && !error && !showHistory && <Button variant="outline" aria-pressed={javascript}
           title="Let the agent run JavaScript that can read and change data on this page until you leave or reload it."
           onClick={() => allowJavascript(!javascript)}>{javascript ? 'Stop JS' : 'Allow JS'}</Button>}
-        <Button variant="ghost" onClick={control.toggle}>Stop agent control</Button>
+        <Button variant="cancel" onClick={control.toggle}>Stop agent control</Button>
       </div>}
       {inspectorError && <div role="alert" className="edge-start edge-end type-ui text-fg">{inspectorError}</div>}
       {control?.error && focused && <div role="alert" className="edge-start edge-end type-ui text-fg">{control.error}</div>}

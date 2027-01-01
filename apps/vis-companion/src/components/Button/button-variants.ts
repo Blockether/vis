@@ -2,8 +2,9 @@ import { cva, type VariantProps } from 'class-variance-authority';
 
 import { BAND_EDGE_CLASS, iconControlClass, textControlWidth } from '@/lib/ui/classes';
 
-export const textFaces = ['default', 'outline', 'cancel', 'ghost', 'info', 'danger', 'remove', 'overlay'] as const;
+export const textFaces = ['default', 'outline', 'cancel', 'info', 'danger', 'remove', 'overlay'] as const;
 export const textSizes = ['default', 'sm', 'panel', 'inline'] as const;
+const iconFaces = [...textFaces, 'plain'] as const;
 export const iconSizes = ['icon', 'icon-roomy', 'icon-band'] as const;
 const composerVariants = ['composer', 'composer-starting', 'composer-recording', 'composer-send', 'composer-stop'] as const;
 
@@ -43,7 +44,6 @@ export const buttonVariants = cva('', {
       default: '',
       outline: '',
       cancel: '',
-      ghost: '',
       danger: '',
       remove: '',
       overlay: '',
@@ -116,15 +116,9 @@ export const buttonVariants = cva('', {
     },
     { variant: [...textFaces], size: [...textSizes], class: 'enabled:active:opacity-(--hover-opacity)' },
     { variant: 'info', size: [...textSizes], class: ['border-transparent bg-accent-surface text-accent-ink enabled:hover:underline', dimmed] },
-    // Keep the rest ink when a pointer stops on a button after a click. Ghost
-    // brightens, and remove turns red. Danger keeps a wash behind the ink.
     { variant: 'default', size: [...textSizes], class: ['border-accent bg-accent text-accent-foreground', dimmed] },
     { variant: 'cancel', size: [...textSizes], class: ['border-cancel/50 bg-cancel/10 text-cancel enabled:hover:bg-cancel/20', dimmed] },
     { variant: 'outline', size: [...textSizes], class: ['border-field-edge bg-transparent text-white enabled:hover:bg-white/5', dimmed] },
-    {
-      variant: 'ghost', size: [...textSizes],
-      class: 'border-transparent bg-transparent text-dialog-hint enabled:hover:text-white disabled:border-transparent disabled:bg-transparent disabled:text-muted',
-    },
     { variant: 'danger', size: [...textSizes], class: ['border-err/40 bg-err/10 text-err enabled:hover:text-err-ink', dimmed] },
     // A remove action shares the close action's ink. Keep it legible at rest.
     {
@@ -137,19 +131,19 @@ export const buttonVariants = cva('', {
       class: 'border-transparent bg-dialog-title text-dialog-title-foreground disabled:border-transparent disabled:bg-panel-2 disabled:text-muted',
     },
     {
-      variant: [...textFaces], size: [...iconSizes],
+      variant: [...iconFaces], size: [...iconSizes],
       class: [iconControlClass, iconBox, colorTransition, 'items-center type-ui emphasis-strong disabled:text-muted disabled:opacity-(--disabled-muted-opacity)'],
     },
     // Align a header glyph with row chevrons. Keep its extra reach inside the edge.
     {
-      variant: [...textFaces], size: [...iconSizes], align: 'trailing',
+      variant: [...iconFaces], size: [...iconSizes], align: 'trailing',
       class: 'translate-x-2.5 mouse:translate-x-2 after:-left-3 after:-right-0.5',
     },
-    { variant: [...textFaces], size: ['icon', 'icon-band'], class: 'type-icon-button' },
+    { variant: [...iconFaces], size: ['icon', 'icon-band'], class: 'type-icon-button' },
     { variant: 'default', size: [...iconSizes], class: 'bg-transparent text-accent-ink enabled:hover:text-white' },
     { variant: 'cancel', size: [...iconSizes], class: 'bg-transparent text-cancel enabled:hover:text-white' },
     { variant: 'outline', size: [...iconSizes], class: 'bg-transparent text-white enabled:hover:text-accent-ink' },
-    { variant: 'ghost', size: [...iconSizes], class: 'bg-transparent text-dialog-hint enabled:hover:text-white' },
+    { variant: 'plain', size: [...iconSizes], class: 'bg-transparent text-dialog-hint enabled:hover:text-white' },
     { variant: 'danger', size: [...iconSizes], class: 'bg-transparent text-err-ink' },
     { variant: 'remove', size: [...iconSizes], class: 'bg-transparent text-white enabled:hover:text-err-ink' },
     { variant: 'overlay', size: [...iconSizes], class: 'text-white enabled:hover:text-accent-ink' },

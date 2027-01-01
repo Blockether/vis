@@ -35,7 +35,7 @@ function PersonRights({ person, title, pending, permissions, initialRight = 'sen
     </div>
     <Select aria-label={`Right for ${person} to ${title}`} value={right} options={rightOptions} disabled={pending}
       onValueChange={value => { const selected = rights.find(choice => choice === value); if (selected) setRight(selected); }} />
-    <Button variant={permission ? 'ghost' : 'outline'} disabled={pending} aria-label={`${verb} for ${person} to ${title}`}
+    <Button variant={permission?.state === 'granted' ? 'danger' : permission ? 'cancel' : 'outline'} disabled={pending} aria-label={`${verb} for ${person} to ${title}`}
       onClick={() => update(permission?.state === 'granted' ? 'revoke' : permission?.state === 'invited' ? 'cancel' : 'invite', right)}>{verb}</Button>
   </div>;
 }
@@ -79,7 +79,7 @@ export function SpaceShortcuts({ docked, tab, onTab, onClose, mention, source, s
         {tab === 'people' && !paused && <ul className="min-h-0 flex-1 overflow-y-auto overscroll-contain">
           {members.people.map(person => <li key={person.id} className="flex items-center gap-(--layout-sm) border-b border-edge px-(--layout-md) py-(--layout-sm)">
             <span className="min-w-0 flex-1 wrap-anywhere"><bdi>{person.name}</bdi>{person.mine && ' · You'}</span>
-            {!person.mine && mention && <Button variant="ghost" aria-label={`Mention ${person.name}`}
+            {!person.mine && mention && <Button variant="outline" aria-label={`Mention ${person.name}`}
               onClick={() => mention(person.id)}>Mention</Button>}
           </li>)}
         </ul>}
@@ -160,7 +160,7 @@ function SessionSharing({ source, space, members, paused, sessions, failed, onCh
   const me = members.people.find(person => person.mine)?.id;
   const others = members.people.filter(person => !person.mine);
   function action(item: SharedSession, name: SessionShareAction, label: string, text: string, right?: SpaceRight) {
-    return <Button variant={name === 'attach' || name === 'invite' || name === 'accept' ? 'outline' : 'ghost'}
+    return <Button variant={name === 'attach' || name === 'invite' || name === 'accept' ? 'outline' : 'cancel'}
       disabled={pending} aria-label={label} onClick={() => void change(item, name, right)}>{text}</Button>;
   }
 
@@ -231,7 +231,7 @@ function SessionSharing({ source, space, members, paused, sessions, failed, onCh
         const label = title || `Untitled · ${id.slice(0, 8)}`;
         return <div key={id} className="flex flex-wrap items-center gap-(--layout-sm)">
           <bdi className="min-w-0 grow truncate" title={label}>{label}</bdi>
-          <Button variant="ghost" aria-label={`Open ${label}`} onClick={() => source.open(id)}>Open</Button>
+          <Button variant="outline" aria-label={`Open ${label}`} onClick={() => source.open(id)}>Open</Button>
         </div>;
       })}
     </div>}

@@ -118,7 +118,7 @@ export function ShareToCouncil({ text, base, className }: { text: string; base: 
   const [open, setOpen] = useState(false);
   if (normalizeBase(base) !== location.origin || !pinnedGateway() || !fitsShare(text)) return null;
   return <>
-    <Button variant="ghost" size="icon" className={className} aria-label="Share to Council" title="Share to Council"
+    <Button variant="plain" size="icon" className={className} aria-label="Share to Council" title="Share to Council"
       onClick={() => setOpen(true)}>
       <ShareIcon />
     </Button>

@@ -27,7 +27,7 @@ export default function MarkChipExample() {
         return (
           <Row key={label} label={label}>
             {removed.includes(label)
-              ? <Button variant="ghost" onClick={() => setRemoved(removed.filter((name) => name !== label))}>Put back</Button>
+              ? <Button variant="outline" onClick={() => setRemoved(removed.filter((name) => name !== label))}>Put back</Button>
               : <MarkChip mark={mark} commands={commands} onView={() => setNote(`Opened: ${mark.name}`)} />}
           </Row>
         );

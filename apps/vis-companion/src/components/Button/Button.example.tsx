@@ -9,7 +9,6 @@ const buttonSamples = [
   { variant: 'default', label: 'Save', left: 'SaveIcon', right: 'CheckIcon' },
   { variant: 'outline', label: 'Copy ID', left: 'CopyIcon', right: 'CheckIcon' },
   { variant: 'cancel', label: 'Cancel', left: 'UndoIcon', right: 'CloseIcon' },
-  { variant: 'ghost', label: 'Skip', left: 'ArrowOutIcon', right: 'ChevronIcon' },
   { variant: 'danger', label: 'Delete', left: 'TrashIcon', right: 'TrashIcon' },
   { variant: 'info', label: 'Image', left: 'ImageIcon', right: 'CloseIcon' },
 ] as const;

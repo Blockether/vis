@@ -15,7 +15,7 @@ export default function DialogExample() {
     <Example component="Dialog" summary="A modal task. Its size follows the content.">
       {dialogs.map((name) => <Button key={name} aria-haspopup="dialog" onClick={() => setVariant(name)}>{name}</Button>)}
       <DialogPaneHeader className="w-full border border-edge" title="Pane header" subtitle="Beside the chat"
-        actions={<Button variant="ghost" size="icon" aria-label="Copy"><CopyIcon className="size-(--icon-action)" /></Button>} />
+        actions={<Button variant="plain" size="icon" aria-label="Copy"><CopyIcon className="size-(--icon-action)" /></Button>} />
       {variant && (
         <Dialog variant={variant} onOpenChange={close}>
           <DialogContent title={`Dialog: ${variant}`} subtitle="Example" manageFocus onClose={close} footer="Escape closes this dialog.">

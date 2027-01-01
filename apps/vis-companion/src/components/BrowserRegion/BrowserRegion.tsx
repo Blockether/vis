@@ -51,7 +51,7 @@ export function BrowserRegion({ select, scale, pins = [], review }: Props) {
       }}>
       {box && <div className="pointer-events-none absolute border border-accent-edge bg-accent/20" style={box} />}
       {pins.map(({ index, path, rect }) => rect && (
-        <Button key={index + path} size="inline" variant="ghost" aria-label={'Edit comment ' + index}
+        <Button key={index + path} size="inline" variant="default" aria-label={'Edit comment ' + index}
           disabled={review} className="absolute size-(--height-sm) bg-accent text-accent-foreground type-ui emphasis-heading"
           style={{ left: anchor(rect.x), top: anchor(rect.y) }}
           onPointerDown={event => event.stopPropagation()}

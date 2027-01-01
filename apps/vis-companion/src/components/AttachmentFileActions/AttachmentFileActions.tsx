@@ -57,11 +57,11 @@ export function AttachmentFileActions({ name, mediaType, size, read, preview, ch
         <bdi className="min-w-32 flex-1 wrap-anywhere text-fg">{name}</bdi>
         <span className="ml-auto flex shrink-0 items-center gap-(--layout-sm)">
           {canPreview && (
-            <Button variant="ghost" aria-label={`${open ? 'Hide preview of' : 'Preview'} ${name}`} aria-expanded={open} onClick={preview?.toggle ?? (() => setOpen(!open))}>
+            <Button variant="outline" aria-label={`${open ? 'Hide preview of' : 'Preview'} ${name}`} aria-expanded={open} onClick={preview?.toggle ?? (() => setOpen(!open))}>
               {open ? 'Hide preview' : 'Preview'}
             </Button>
           )}
-          <Button variant="ghost" aria-label={`Download ${name}`} disabled={status === 'loading'} onClick={() => void download()}>
+          <Button variant="outline" aria-label={`Download ${name}`} disabled={status === 'loading'} onClick={() => void download()}>
             {status === 'loading' ? 'Downloading…' : 'Download'}
           </Button>
           {children}

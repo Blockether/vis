@@ -63,12 +63,12 @@ function SelectionActions({ prepare, picking, picks, togglePicking }: SelectionP
     <div className="selection-actions">
       {prepare && (
         <>
-          <Button variant="ghost" size="icon"
+          <Button variant="plain" size="icon"
             aria-label="Add to prompt" title="Add to prompt" onClick={prepare} disabled={picking && !picks.length}>
             <PreviewBarIcon name="comment" />
           </Button>
           <div className="counted-icon">
-            <Button variant="ghost" size="icon" className="aria-pressed:text-accent-ink"
+            <Button variant="plain" size="icon" className="aria-pressed:text-accent-ink"
               aria-label="Select elements" title="Select elements" aria-pressed={picking} onClick={togglePicking}>
               <PreviewBarIcon name="select" />
             </Button>
@@ -99,7 +99,7 @@ function VariantPicker({ view, edit }: { view: VisualControls; edit: (edit: Visu
   const move = (offset: number) => choose(((asked.current ?? view.active) + offset + count) % count);
   return (
     <nav aria-label="Variant" className="col-start-2 row-start-1 flex min-w-0 items-center justify-center icon-row">
-      <Button variant="ghost" size="icon" aria-label="Previous variant" onClick={() => move(-1)}>
+      <Button variant="plain" size="icon" aria-label="Previous variant" onClick={() => move(-1)}>
         <PreviewBarIcon name="previous" />
       </Button>
       <DropdownMenu
@@ -115,7 +115,7 @@ function VariantPicker({ view, edit }: { view: VisualControls; edit: (edit: Visu
         items={view.variants.map((label, index) => ({ id: String(index), label, checked: index === view.active }))}
         onSelect={id => choose(Number(id))}
       />
-      <Button variant="ghost" size="icon" aria-label="Next variant" onClick={() => move(1)}>
+      <Button variant="plain" size="icon" aria-label="Next variant" onClick={() => move(1)}>
         <PreviewBarIcon name="next" />
       </Button>
     </nav>
@@ -123,7 +123,7 @@ function VariantPicker({ view, edit }: { view: VisualControls; edit: (edit: Visu
 }
 
 function resetAction(reset: () => void) {
-  return { variant: 'ghost', size: 'icon', 'aria-label': 'Reset', title: 'Reset', onClick: reset, children: <PreviewBarIcon name="reset" /> } as const;
+  return { variant: 'plain', size: 'icon', 'aria-label': 'Reset', title: 'Reset', onClick: reset, children: <PreviewBarIcon name="reset" /> } as const;
 }
 
 function ViewActions({ view, edit, expand, collapse, open, toggle }: {
@@ -142,18 +142,18 @@ function ViewActions({ view, edit, expand, collapse, open, toggle }: {
       {open && (single ? <Button {...resetAction(() => edit({ group: single.id, reset: true }))} /> : count > 1 && <IconPlace />)}
       {!view.groups.length && count > 1 && <IconPlace />}
       {view.groups.length > 0 && (
-        <Button variant="ghost" size="icon" className="aria-expanded:text-accent-ink"
+        <Button variant="plain" size="icon" className="aria-expanded:text-accent-ink"
           onClick={toggle} aria-label="Design settings" aria-expanded={open} title="Design settings">
           <PreviewBarIcon name="settings" />
         </Button>
       )}
       {expand && (
-        <Button variant="ghost" size="icon" aria-label="Expand visualization" title="Expand visualization" onClick={expand}>
+        <Button variant="plain" size="icon" aria-label="Expand visualization" title="Expand visualization" onClick={expand}>
           <PreviewBarIcon name="expand" />
         </Button>
       )}
       {collapse && (
-        <Button variant="ghost" size="icon" aria-label="Exit full screen" title="Exit full screen" onClick={collapse}>
+        <Button variant="plain" size="icon" aria-label="Exit full screen" title="Exit full screen" onClick={collapse}>
           <PreviewBarIcon name="collapse" />
         </Button>
       )}

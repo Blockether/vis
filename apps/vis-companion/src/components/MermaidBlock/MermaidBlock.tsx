@@ -175,7 +175,7 @@ export const MermaidBlock = memo(function MermaidBlock({
         <div className="flex items-center gap-(--layout-lg) mx-(--layout-sm) mt-(--layout-sm)">
           {copies}
           <Button
-            variant="ghost"
+            variant="plain"
             size="icon-roomy"
             className="ml-auto"
             title="Open diagram full screen"

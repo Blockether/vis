@@ -347,7 +347,7 @@ function ClipboardAction({
       asChild={asChild}
       ref={ref}
       type={asChild ? undefined : 'button'}
-      variant={variant ?? (iconOnly || compact ? 'ghost' : 'outline')}
+      variant={variant ?? (iconOnly ? 'plain' : 'outline')}
       size={iconOnly ? (compact ? 'icon' : size === 'default' ? 'icon-roomy' : size) : compact ? 'default' : size}
       nativeClick={!iconOnly}
       leadingIcon={iconOnly || asChild || leadingIcon === null ? undefined : idleIcon}

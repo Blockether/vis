@@ -19,7 +19,7 @@ export function QueueEditTools({ onFiles, ...voice }: QueueEditToolsProps) {
     <>
       <FileInput ref={picker} multiple aria-label="Choose files to attach" onFiles={onFiles} />
       <Button
-        variant="ghost"
+        variant="plain"
         size="icon"
         onMouseDown={keepKeyboard}
         disabled={waiting}

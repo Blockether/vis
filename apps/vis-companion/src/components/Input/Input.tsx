@@ -59,7 +59,7 @@ function SingleLineInput(field: Extract<FieldProps, { multiline?: false }>) {
     <Button
       type="button"
       size="icon"
-      variant="ghost"
+      variant="plain"
       aria-label={toggleLabel}
       title={toggleLabel}
       disabled={props.disabled}

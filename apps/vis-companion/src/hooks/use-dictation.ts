@@ -155,7 +155,7 @@ export function microphoneProps(active: boolean, disabled: boolean) {
     'data-dictate': '',
     nativeClick: true,
     type: 'button',
-    variant: 'ghost',
+    variant: 'plain',
     size: 'icon',
     onMouseDown: keepKeyboard,
     disabled,

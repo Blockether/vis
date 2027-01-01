@@ -13,7 +13,7 @@ import { DropdownMenu } from '@/components/DropdownMenu';
 function Zoom({ zoom, change, ready }: { zoom: number; change: (value: number) => void; ready: boolean }) {
   function step(label: string, value: number, icon: ReactNode) {
     const disabled = !ready || value === zoom;
-    return <Button data-slot="dropdown-menu-item" role="menuitem" size="icon" variant="ghost" tabIndex={-1}
+    return <Button data-slot="dropdown-menu-item" role="menuitem" size="icon" variant="plain" tabIndex={-1}
       aria-label={label} title={label} aria-disabled={disabled} className="[&_svg]:size-(--icon-row) aria-disabled:opacity-(--disabled-item-opacity)"
       onClick={() => { if (!disabled) change(value); }}>{icon}</Button>;
   }

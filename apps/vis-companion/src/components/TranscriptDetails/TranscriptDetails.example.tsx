@@ -12,7 +12,7 @@ export default function TranscriptDetailsExample() {
       <Row label="Usage">
         <span className="face-app type-trace-caption text-footer-muted">openai/gpt-5, ~$0.02, 2s</span>
         <TranscriptDetails label="Usage details" trigger={
-          <Button variant="ghost" size="icon"><MoreIcon className="rotate-90" /></Button>
+          <Button variant="plain" size="icon"><MoreIcon className="rotate-90" /></Button>
         }>
           100→20 ↺ 70, 42.6 tok/s
         </TranscriptDetails>

@@ -87,7 +87,7 @@ function AttachmentRow({ client, sid, file, preview, onShare }: {
   return (
     <li className="py-(--layout-sm)">
       <AttachmentFileActions name={name} mediaType={file.media_type} size={file.size} read={read} preview={preview}>
-        {onShare && <Button variant="ghost" onClick={onShare} aria-label={`Share ${name} to Space`}>Share to Space</Button>}
+        {onShare && <Button variant="outline" onClick={onShare} aria-label={`Share ${name} to Space`}>Share to Space</Button>}
       </AttachmentFileActions>
     </li>
   );

@@ -164,7 +164,7 @@ function ProviderEndpoint({auth, chosen, onBack, onClose}: {
           </Text>
         </div>
         <div className="flex flex-wrap items-center justify-end gap-(--layout-gap)">
-          <Button variant="ghost" size="sm" disabled={busy} onClick={onBack}>
+          <Button variant="outline" size="sm" disabled={busy} onClick={onBack}>
             Back
           </Button>
           <Button

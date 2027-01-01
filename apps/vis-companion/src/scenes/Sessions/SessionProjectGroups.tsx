@@ -517,7 +517,7 @@ export const MachineSpaces = memo(function MachineSpaces({ projects, shared, ...
             size="icon"
             className={CONTEXT_TRIGGER}
             aria-label="Actions for Spaces"
-            variant="ghost"
+            variant="plain"
             aria-haspopup="dialog"
             aria-expanded={menu?.step.kind === 'root'}
             onClick={(event) => openMenu(event.currentTarget, { kind: 'root' })}

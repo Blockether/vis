@@ -160,14 +160,14 @@ function TreeButton({ browse, visible, onVisible, collapse, searching, empty, on
 }) {
   if (browse) {
     return (
-      <Button variant="ghost" size="icon" aria-label="Browse files" aria-expanded={visible} className={toggleClass}
+      <Button variant="plain" size="icon" aria-label="Browse files" aria-expanded={visible} className={toggleClass}
         onClick={onVisible}>
         <FileTreeIcon />
       </Button>
     );
   }
   return (
-    <Button variant="ghost" size="icon" aria-label={collapse ? 'Collapse all folders' : 'Expand visible folders'}
+    <Button variant="plain" size="icon" aria-label={collapse ? 'Collapse all folders' : 'Expand visible folders'}
       aria-expanded={!searching && collapse} className={toggleClass}
       disabled={searching || empty} onClick={onFold}>
       {collapse ? <CollapseAllIcon /> : <ExpandAllIcon />}
@@ -274,12 +274,12 @@ export function FileFinder({ client, sid, onOpen, hasFiles, instance }: Props) {
           onChange={(event) => search(event.target.value)}
           actions={(
             <>
-              <Button variant="ghost" size="icon" aria-label="Refresh files" onClick={() => {
+              <Button variant="plain" size="icon" aria-label="Refresh files" onClick={() => {
                 setVisible(true); setRevision((n) => n + 1);
               }}>
                 <RefreshIcon isBusy={show && !!result && result.revision !== revision} />
               </Button>
-              <Button variant="ghost" size="icon" aria-label="Show hidden files" aria-pressed={hidden}
+              <Button variant="plain" size="icon" aria-label="Show hidden files" aria-pressed={hidden}
                 aria-keyshortcuts="Meta+Shift+. Control+Shift+." title="Show hidden files (⌘⇧. / Ctrl+Shift+.)"
                 className="aria-pressed:text-accent-ink aria-pressed:enabled:hover:text-white"
                 onClick={toggleHidden}>

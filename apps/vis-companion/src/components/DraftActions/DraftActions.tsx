@@ -79,13 +79,13 @@ export function DraftActions(props: DraftActionsProps & {
       />
       <div data-slot="draft-actions" className="shrink-0 border-t border-edge bg-panel">
         <div className="flex min-h-(--layout-touch-target) items-center justify-between text-muted mouse:min-h-(--layout-touch-target)">
-          <Button nativeClick type="button" variant="ghost" size="icon" className="size-(--layout-touch-target) mouse:size-(--layout-touch-target)"
+          <Button nativeClick type="button" variant="plain" size="icon" className="size-(--layout-touch-target) mouse:size-(--layout-touch-target)"
             aria-label={cancelLabel} title={cancelLabel} onClick={onCancel}>
             <CloseIcon className="size-(--icon-action)" />
           </Button>
           <div className="flex items-center icon-row">
             {mic}
-            <Button nativeClick type="button" variant="ghost" size="icon"
+            <Button nativeClick type="button" variant="plain" size="icon"
               className="size-(--layout-touch-target) text-accent-ink" disabled={saving || disabled}
               aria-label={submitLabel} title={submitLabel} onMouseDown={keepKeyboard} onClick={onSave}>
               <CheckIcon className="size-(--icon-action)" />

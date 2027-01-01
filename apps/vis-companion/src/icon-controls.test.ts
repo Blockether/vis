@@ -17,7 +17,7 @@ function boxes(classes: string) {
 
 it('keeps icon faces bare in every button state and size', () => {
   const cases: Parameters<typeof buttonVariants>[0][] = [];
-  for (const variant of ['default', 'outline', 'ghost', 'remove', 'danger', 'overlay'] as const) {
+  for (const variant of ['default', 'outline', 'plain', 'remove', 'danger', 'overlay'] as const) {
     for (const size of ['icon', 'icon-band', 'icon-roomy'] as const) cases.push({ variant, size });
   }
   for (const size of ['icon', 'sm', 'band', 'band-leading'] as const) cases.push({ variant: 'close', size });
@@ -64,7 +64,7 @@ function localBoxes(file: string, source: string) {
         const style = text(attribute(node, 'style')) ?? '';
         const bad = [attribute(node, 'className'), glyph && attribute(glyph, 'className')]
           .flatMap((classes) => classes ? styles(classes) : []);
-        if (single && name === 'Button' && (!variant || /^["'](?:default|outline|ghost|remove|danger|overlay|link|meta-picker)["']$/.test(variant))
+        if (single && name === 'Button' && (!variant || /^["'](?:default|outline|remove|danger|overlay|link|meta-picker)["']$/.test(variant))
           && !size?.includes('icon')) bad.push('icon uses a text face');
         if (/\b(?:padding\w*|background\w*|borderRadius)\s*:/.test(style)) bad.push(style);
         if (bad.length) errors.push(`${file}:${source.slice(0, node.start).split('\n').length} ${bad.join(' ')}`);

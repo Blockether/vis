@@ -188,7 +188,7 @@ function EnabledPlugin({ client, sid, manifest, active, onUninstalled, returnToP
     {sid && !ownsSidebar && <header className="flex shrink-0 flex-wrap items-center justify-end icon-row gap-y-(--layout-icon-gap) border-b border-edge edge-start edge-end py-(--layout-sm)">
       <span className="mr-auto truncate type-control-caption text-dialog-hint">{manifest.title} · {manifest.version}</span>
       {active && state && web && manifest.actions.length > 0 && <PluginAgent client={client} sid={sid} manifest={manifest} onState={accept} />}
-      {manifest.surfaces.includes('fullscreen') && <Button variant="ghost" size="icon"
+      {manifest.surfaces.includes('fullscreen') && <Button variant="plain" size="icon"
         aria-label={label} title={label} onClick={() => expand(!screen)}>{screen ? <CloseIcon /> : <FullScreenIcon />}</Button>}
       <DropdownMenu label="Plugin options" icon={<MoreIcon />} align="end" disabled={busy}
         items={[

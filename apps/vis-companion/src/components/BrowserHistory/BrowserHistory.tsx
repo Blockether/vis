@@ -74,8 +74,8 @@ export function BrowserHistory({ recent, open, close }: {
       <header className="flex min-h-[calc(var(--layout-touch-target)+var(--layout-pixel))] shrink-0 items-center icon-row border-b border-edge edge-start edge-end">
         {selected.length ? <>
           <span className="min-w-0 flex-1 emphasis-heading" role="status">{confirm ? 'Delete ' + selected.length + ' from history?' : selected.length + ' selected'}</span>
-          <Button size="inline" variant="ghost" onClick={cancel}>Cancel</Button>
-          <Button size="inline" variant="ghost" onClick={() => {
+          <Button size="inline" variant="cancel" onClick={cancel}>Cancel</Button>
+          <Button size="inline" variant="danger" onClick={() => {
             if (!confirm) return setConfirm(true);
             recent.remove(selected);
             cancel();
@@ -89,7 +89,7 @@ export function BrowserHistory({ recent, open, close }: {
             icon={<span className="flex items-center gap-(--layout-xs)">{view}<DropdownChevronIcon className={iconSize.mark} /></span>}
             items={views.map(label => ({ id: label, label, checked: label === view, indicator: 'radio' }))}
             onSelect={id => setView(id === 'By site' ? 'By site' : 'By date')} />
-          <Button variant="ghost" size="icon" aria-label="Search history" title="Search history" onClick={() => setSearch('')}><SearchIcon /></Button>
+          <Button variant="plain" size="icon" aria-label="Search history" title="Search history" onClick={() => setSearch('')}><SearchIcon /></Button>
           <DropdownMenu label="History menu" icon={<MoreIcon />} align="end" items={[
             { id: 'clear', label: 'Clear history', disabled: !recent.pages.length },
           ]} onSelect={() => { select(recent.pages); setConfirm(true); }} />

@@ -102,7 +102,7 @@ export function OpenInMenu({
     <div className={compact ? "flex items-center gap-(--layout-xs) text-dialog-hint" :
       "flex h-6 shrink-0 items-stretch self-center text-current mouse:h-5"}>
       <Button
-        variant={compact ? "ghost" : "plain"}
+        variant="plain"
         size={compact ? "icon" : undefined}
         title={`Open in ${chosen.label}`}
         aria-label={`Open in ${chosen.label}`}

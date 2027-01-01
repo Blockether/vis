@@ -18,7 +18,7 @@ const frame = 'w-full min-w-0 sm:border-b sm:border-field-edge';
 
 function FailedLine() {
   const [state, setState] = useState<'failed' | 'running' | 'hidden'>('failed');
-  if (state === 'hidden') return <Button variant="ghost" onClick={() => setState('failed')}>Show again</Button>;
+  if (state === 'hidden') return <Button variant="outline" onClick={() => setState('failed')}>Show again</Button>;
   const hide = () => setState('hidden');
   return <div className={frame}><StatusLines lines={[state === 'running'
     ? { id: 'voice', text: 'Downloading again', state, progress: 0.1, onDismiss: hide }
