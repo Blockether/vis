@@ -1,4 +1,5 @@
 import { useEffect, useState, useSyncExternalStore } from 'react';
+import { IdentityLogout } from '@/scenes/IdentityHome/IdentityLogout';
 import { MemberHome } from '@/scenes/MemberHome/MemberHome';
 import { OwnerHome } from '@/scenes/OwnerHome/OwnerHome';
 import { Button } from '@/components/Button/Button';
@@ -59,6 +60,7 @@ export function PeopleSettings({ role, onClose }: Props) {
         setAccess(undefined);
         setRound(value => value + 1);
       }}>Try again</Button>
+      <IdentityLogout />
     </div> : access ? <div className="grid gap-(--layout-lg)">
       {access.kind === 'member' ? <>
         <Profile identity={access.identity} />
@@ -98,6 +100,7 @@ function Profile({ identity }: { identity: Identity | 'failed' | undefined }) {
     <h2 className="type-navigation-title">My profile</h2>
     {!identity ? <output>Loading profile…</output> : identity === 'failed' ? <output>Could not load your profile.</output> :
       <p>{identity.role} · <bdi>{identity.id}</bdi></p>}
+    <IdentityLogout />
   </section>;
 }
 

@@ -1,4 +1,6 @@
 import { type FormEvent, useEffect, useRef, useState } from 'react';
+import { IdentityLogout } from '@/scenes/IdentityHome/IdentityLogout';
+import { LOGIN_BOUNDARY, loginBoundary, signedOut } from '@/lib/identity-transport';
 import { openPeopleSettings } from '@/lib/identity-attach';
 import { isPersonInvitation, type EnrollmentPrompt } from '@/lib/enrollment';
 import { addDevice, type Call, claimGateway, joinGateway, pinnedGateway, Refused, saveRole, signIn } from '@/lib/identity-client';
@@ -11,7 +13,7 @@ import { Input } from '@/components/Input/Input';
 
 type Signer = () => Promise<WebAssembly.Module>;
 type View =
-  | { phase: 'busy' | 'link' | 'refused' | 'failed' | 'elsewhere' }
+  | { phase: 'busy' | 'signed-out' | 'link' | 'refused' | 'failed' | 'elsewhere' }
   | { phase: 'add'; secret: string }
   | { phase: 'waiting'; number: string }
   | { phase: 'invited'; prompt: EnrollmentPrompt }
@@ -43,7 +45,7 @@ async function follow(link: string, signer: Signer, signal: AbortSignal): Promis
     return prompt ? { phase: 'invited', prompt } : { phase: 'failed' };
   }
   await claimGateway(await signer(), link, signal);
-  return enter(signer, signal);
+  return enter(signer, signal, true);
 }
 
 function OwnerHandoff() {
@@ -69,16 +71,30 @@ function OwnerHandoff() {
 export function IdentityHome({ signer, invite = null }: { signer: Signer; invite?: string | null }) {
   const secret = invite && deviceSecret(invite);
   // A page must not join a device to a gateway before the person says so.
-  const [view, setView] = useState<View>(secret ? { phase: 'add', secret } : { phase: 'busy' });
+  const [view, setView] = useState<View>(() => signedOut() && !invite ? { phase: 'signed-out' }
+    : invite && !secret && !isPersonInvitation(invite) ? { phase: 'link' }
+    : secret ? { phase: 'add', secret } : { phase: 'busy' });
   const [round, setRound] = useState(0);
   // An owner link works once, so it waits in the field for the person.
   const [link, setLink] = useState(invite && !secret && !isPersonInvitation(invite) ? invite : '');
   const lease = useRef<AbortController | null>(null);
   const signInRequested = useRef(false);
   useEffect(() => {
+    const epoch = loginBoundary();
+    if (!epoch.startsWith('closing:')) return;
+    // The initiating tab may have gone away. Allow the lock and request
+    // deadlines to pass, then recover locally without claiming revocation.
+    const timer = setTimeout(() => {
+      if (loginBoundary() !== epoch) return;
+      localStorage.setItem(LOGIN_BOUNDARY, `unknown:${crypto.randomUUID()}`);
+      location.reload();
+    }, 45_000);
+    return () => clearTimeout(timer);
+  }, []);
+  useEffect(() => {
     const controller = new AbortController();
     lease.current = controller;
-    if (round === 0 && secret) return () => controller.abort();
+    if (round === 0 && (secret || (signedOut() && (!invite || !isPersonInvitation(invite))))) return () => controller.abort();
     const invited = round === 0 && invite && isPersonInvitation(invite) ? invite : null;
     const interactive = signInRequested.current;
     signInRequested.current = false;
@@ -89,7 +105,7 @@ export function IdentityHome({ signer, invite = null }: { signer: Signer; invite
   }, [signer, round, invite, secret]);
 
   function retry() {
-    signInRequested.current = view.phase === 'refused';
+    signInRequested.current = view.phase === 'refused' || view.phase === 'signed-out';
     setView({ phase: 'busy' });
     setRound(round + 1);
   }
@@ -122,8 +138,11 @@ export function IdentityHome({ signer, invite = null }: { signer: Signer; invite
   }
 
   if (view.phase === 'owner') return <OwnerHandoff />;
-  if ('call' in view) return <MemberHome key={view.phase} call={view.call} guest={view.phase === 'guest'} />;
-  if ('prompt' in view) return <Enrollment prompt={view.prompt} onClose={retry} />;
+  if ('call' in view) return <div className="grid gap-(--layout-md)">
+    <IdentityLogout />
+    <MemberHome key={view.phase} call={view.call} guest={view.phase === 'guest'} />
+  </div>;
+  if ('prompt' in view) return <Enrollment prompt={view.prompt} onClose={() => signedOut() ? setView({ phase: 'signed-out' }) : retry()} />;
   if ('secret' in view) {
     return <main className="mx-auto flex min-w-0 max-w-2xl flex-col gap-(--layout-md) [overflow-wrap:anywhere]">
       <h1 className="type-navigation-title"><bdi>{location.host}</bdi></h1>
@@ -140,6 +159,14 @@ export function IdentityHome({ signer, invite = null }: { signer: Signer; invite
       <output>Waiting for approval (up to one minute)…</output>
     </main>;
   }
+  if (view.phase === 'signed-out' && loginBoundary().startsWith('closing:')) return <output>Signing out…</output>;
+  if (view.phase === 'signed-out') return <main className="mx-auto grid max-w-2xl gap-(--layout-md)">
+    <h1 className="type-navigation-title"><bdi>{location.host}</bdi></h1>
+    <output>{loginBoundary().startsWith('unknown:')
+      ? 'Signed out locally. The gateway did not confirm sign-out.'
+      : 'Signed out on this browser.'}</output>
+    <Button nativeClick className="justify-self-start" onClick={retry}>Sign in</Button>
+  </main>;
   if (view.phase === 'busy') return <output>Connecting…</output>;
   return <main className="mx-auto flex min-w-0 max-w-2xl flex-col gap-(--layout-md) [overflow-wrap:anywhere]">
     <h1 className="type-navigation-title"><bdi>{location.host}</bdi></h1>

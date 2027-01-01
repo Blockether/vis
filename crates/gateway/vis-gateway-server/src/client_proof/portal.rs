@@ -375,7 +375,7 @@ impl<I: Installation> Site<I> {
                 }
                 empty(body)?;
                 let before = busy_refusals();
-                let (state, _, credential) = match self.resume(&client, &ticket) {
+                let (state, _, credential) = match self.resume_ticket(&client, &ticket) {
                     Ok(login) => login,
                     Err(_) if busy_refusals() != before => return Ok(Reply::LogoutBusy),
                     Err(error) => return Err(error),

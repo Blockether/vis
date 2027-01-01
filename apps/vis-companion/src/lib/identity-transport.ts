@@ -6,6 +6,15 @@ const REFUSED_MS = 5_000;
 /** A signer that does not arrive must not hold every request. */
 const SIGNER_MS = 20_000;
 
+// Only a non-secret logout boundary survives a reload. Never store a ticket.
+export const LOGIN_BOUNDARY = 'vis.identity.boundary';
+export function loginBoundary(): string {
+  return typeof localStorage === 'undefined' ? '' : localStorage.getItem(LOGIN_BOUNDARY) ?? '';
+}
+export function signedOut(): boolean {
+  return loginBoundary().startsWith('closing:') || loginBoundary().startsWith('out:') || loginBoundary().startsWith('unknown:');
+}
+
 let refusedAt = -Infinity;
 let signer: Promise<WebAssembly.Module> | null = null;
 
@@ -74,36 +83,51 @@ export async function signedFetch(
   url: string, init: RequestInit, access: 'ordinary' | 'private' = 'ordinary', onRefusal?: () => void,
   replayRead = /^(GET|HEAD)$/i.test(init.method ?? 'GET'),
 ): Promise<Response> {
-  const send = (login: string) => {
+  const epoch = loginBoundary();
+  function checkSession() {
+    if (loginBoundary() !== epoch || signedOut()) throw new DOMException('Session changed', 'AbortError');
+  }
+  const send = async (login: string) => {
+    checkSession();
     init.signal?.throwIfAborted();
     const headers = new Headers(init.headers);
     headers.set('Authorization', login);
     // The cache of the browser does not know who asks.
-    return fetch(url, { ...init, headers, cache: 'no-store', redirect: 'error' });
+    const reply = await fetch(url, { ...init, headers, cache: 'no-store', redirect: 'error' });
+    checkSession();
+    return reply;
   };
+  checkSession();
   const login = await within(identityLogin(), init.signal);
+  checkSession();
   if (!login?.startsWith('Vis-Identity ')) {
     onRefusal?.();
     return new Response(null, { status: 401 });
   }
   const response = await send(login);
+  checkSession();
   // A later probe or renewal may fail offline. Do not lose the original refusal.
   if (response.status === 401 || response.status === 403) onRefusal?.();
   const privateRefusal = access === 'private' && response.status === 403;
   if (response.status !== 401 && !privateRefusal) return response;
   async function recover(bearer: string) {
+    checkSession();
     if (privateRefusal) {
       const { isIdentityLoginLive } = await import('./identity-client');
+      checkSession();
       if (await isIdentityLoginLive(bearer, init.signal ?? undefined)) return bearer;
+      checkSession();
     }
     return within(identityLogin(bearer, privateRefusal), init.signal);
   }
   if (!replayRead) {
     // Repair the login for the next operation, never resend this write.
     await recover(login).catch(() => {});
+    checkSession();
     return response;
   }
   const next = await recover(login);
+  checkSession();
   if (next === login || (!next && !privateRefusal)) return response;
   response.body?.cancel().catch(() => {});
   return next ? send(next) : new Response(null, { status: 401 });

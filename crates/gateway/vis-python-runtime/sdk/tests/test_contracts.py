@@ -363,6 +363,45 @@ def _public_route_methods():
     return methods
 
 
+@pytest.mark.parametrize(
+    "operation, shape, valid, invalid",
+    [
+        (
+            "session",
+            "identity_session",
+            {"human": [255] * 32, "role": "Member"},
+            [
+                {"human": [0] * 31, "role": "Owner"},
+                {"human": [256] * 32, "role": "Admin"},
+                {"human": [0] * 32, "role": "guest"},
+            ],
+        ),
+        ("logout", "identity_logout", {"closed": True}, [{"closed": False}, {}]),
+    ],
+)
+def test_identity_portal_routes_are_typed_but_not_sdk_methods(
+    operation, shape, valid, invalid
+):
+    path = f"/v1/identity/{operation}"
+    route = next(
+        route
+        for route in _contracts.schema("gateway")["x-vis-routes"]
+        if route["path"] == path
+    )
+    assert route["audience"] == "host"
+    post = route["operations"]["post"]
+    assert post["security"] == "identity"
+    assert post["protocol_exempt"] is True
+    assert post["request_schema"] == "empty_object"
+    assert post["statuses"]["403"]["transport"] == "empty"
+    assert post["response_schema"] == shape
+    assert _generated_response_types()[f"POST {path}"] == _camel(shape)
+    assert f"POST {path}" not in _public_route_methods()
+    assert _contracts.problems("gateway", shape, valid) == []
+    for value in invalid:
+        assert _contracts.problems("gateway", shape, value)
+
+
 def test_sdk_route_answers_follow_the_wire_contract():
     operations = {
         f"{method.upper()} {route['path']}": operation

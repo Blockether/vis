@@ -3444,6 +3444,21 @@ export interface IdentityLoginResult {
   ticket: IdentityLoginTicket;
 }
 
+/** The human and role for the current device session. */
+export interface IdentitySession {
+  /** The 32 bytes of the authenticated human identifier. */
+  human: number[];
+  role: IdentityRole;
+}
+
+/** The authenticated human's current role. */
+export type IdentityRole = 'Owner' | 'Admin' | 'Member' | 'Guest';
+
+/** Confirmation that the current device session was closed. */
+export interface IdentityLogout {
+  closed: true;
+}
+
 /** An empty acknowledgement. */
 export type EmptyObject = Record<PropertyKey, never>;
 

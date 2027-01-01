@@ -149,6 +149,33 @@ it('adds this device only after a click and shows the number until the approval'
   expect(await screen.findByText('Opening People settings…')).toBeVisible();
 });
 
+it('keeps pairing explicit after logout', async () => {
+  localStorage.setItem('vis.identity.boundary', 'out:test');
+  try {
+    render(<IdentityHome signer={signer} invite={deviceLink} />);
+    expect(await screen.findByRole('button', { name: 'Add this device' })).toBeVisible();
+    expect(client.addDevice).not.toHaveBeenCalled();
+    expect(client.signIn).not.toHaveBeenCalled();
+  } finally {
+    localStorage.removeItem('vis.identity.boundary');
+  }
+});
+
+it('returns to signed out when declining an invitation', async () => {
+  localStorage.setItem('vis.identity.boundary', 'out:test');
+  try {
+    client.joinGateway.mockResolvedValue({ mode: 'person', existingIdentity: true, machine: 'Test', inviter: 'Ada',
+      expiresAt: Date.now() + 60_000, dismiss: vi.fn() });
+    const invite = `vis://invite/person/${'ab'.repeat(32)}#${'cd'.repeat(32)}`;
+    render(<IdentityHome signer={signer} invite={invite} />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Not now' }));
+    expect(await screen.findByRole('button', { name: 'Sign in' })).toBeVisible();
+    expect(client.signIn).not.toHaveBeenCalled();
+  } finally {
+    localStorage.removeItem('vis.identity.boundary');
+  }
+});
+
 it('opens nothing when the owner does not approve the device', async () => {
   client.pinnedGateway.mockReturnValue(null);
   client.addDevice.mockResolvedValue({ number: '042137', endsAt: 0, approved: async () => { throw new client.Refused(); } });

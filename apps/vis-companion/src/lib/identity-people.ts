@@ -1,5 +1,6 @@
 // People, project shares and Personal over one signed-in connection. The
 // gateway checks every call again. These checks only refuse malformed replies.
+import type { IdentitySession } from './wire.generated';
 import { toHex, type Call } from './identity-client';
 import { gatewayWindow, type GatewayTime } from './identity-client-clock';
 import { downloadedBlob } from './shared-download';
@@ -22,9 +23,7 @@ export async function workspaceRole(call: Call) {
   throw new Error('Invalid role');
 }
 
-type IdentityRole = 'Owner' | 'Admin' | 'Member' | 'Guest';
-
-export async function ownIdentity(call: Call): Promise<{ id: string; role: IdentityRole }> {
+export async function ownIdentity(call: Call): Promise<{ id: string; role: IdentitySession['role'] }> {
   const { human, role } = record(await call('session', {}));
   if (role !== 'Owner' && role !== 'Admin' && role !== 'Member' && role !== 'Guest') throw new Error('Invalid role');
   if (!Array.isArray(human) || human.length !== 32 || !human.every(byte => Number.isInteger(byte) && byte >= 0 && byte <= 255)) {

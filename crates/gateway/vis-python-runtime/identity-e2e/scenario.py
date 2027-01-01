@@ -728,6 +728,20 @@ def scenario(
             owner.see(MEMBER)
             withdraw_access(owner, member)
             owner.no_http_failures()
+        with stage("Sign out across owner tabs without unpairing or ending CLI access"):
+            owner.see("Sign out of Vis")
+            owner.run("tab", "new", IDENTITY)
+            owner.see("Sign out of Vis")
+            owner.button("Sign out of Vis")
+            owner.see("Signed out on this browser.")
+            owner.run("tab", "0")
+            owner.see("Signed out on this browser.")
+            owner.run("reload")
+            owner.see("Signed out on this browser.")
+            require(installation.status(), "browser logout ended CLI access")
+            owner.button("Sign in")
+            owner.see("Sign out of Vis")
+            owner.see(MEMBER)
 
 
 def run(args: argparse.Namespace) -> None:

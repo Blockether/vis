@@ -3,7 +3,8 @@
 pub use crate::routes_gen::{
     V1_IDENTITY_LOGIN_BEGIN_PATH as LOGIN_BEGIN_PATH,
     V1_IDENTITY_LOGIN_FINISH_PATH as LOGIN_FINISH_PATH,
-    V1_IDENTITY_LOGIN_RENEW_PATH as LOGIN_RENEW_PATH,
+    V1_IDENTITY_LOGIN_RENEW_PATH as LOGIN_RENEW_PATH, V1_IDENTITY_LOGOUT_PATH as LOGOUT_PATH,
+    V1_IDENTITY_SESSION_PATH as SESSION_PATH,
 };
 
 /// The bytes of a device identifier or a login attempt identifier.
@@ -51,7 +52,13 @@ mod tests {
 
     #[test]
     fn identity_login_paths_do_not_enter_core_admission() {
-        for path in [LOGIN_BEGIN_PATH, LOGIN_FINISH_PATH, LOGIN_RENEW_PATH] {
+        for path in [
+            LOGIN_BEGIN_PATH,
+            LOGIN_FINISH_PATH,
+            LOGIN_RENEW_PATH,
+            SESSION_PATH,
+            LOGOUT_PATH,
+        ] {
             assert!(crate::routes::find(path).is_none());
         }
     }

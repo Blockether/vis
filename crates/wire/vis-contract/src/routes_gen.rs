@@ -294,6 +294,10 @@ pub const V1_IDENTITY_LOGIN_FINISH_PATH: &str = "/v1/identity/login/finish";
 
 pub const V1_IDENTITY_LOGIN_RENEW_PATH: &str = "/v1/identity/login/renew";
 
+pub const V1_IDENTITY_SESSION_PATH: &str = "/v1/identity/session";
+
+pub const V1_IDENTITY_LOGOUT_PATH: &str = "/v1/identity/logout";
+
 /// A parameter of a route path.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Param {

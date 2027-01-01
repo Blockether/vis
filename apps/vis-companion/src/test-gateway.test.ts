@@ -5,9 +5,9 @@ import { mockGateway, reply, ROUTES } from './test-gateway';
 it('names contract routes and keeps private identity routes out of the public contract', () => {
   const served = new Set(gatewaySchema['x-vis-routes'].flatMap(({ path, operations }) =>
     Object.keys(operations).map((method) => `${method.toUpperCase()} ${path}`)));
-  const { identityChat, identityCouncil, identityInvite, identityInviteDecide, identityInviteScan, identityPeople, identityPersonal, identityProjects, identityProjectSessions, identitySession, identitySigner, ...published } = ROUTES;
+  const { identityChat, identityCouncil, identityInvite, identityInviteDecide, identityInviteScan, identityPeople, identityPersonal, identityProjects, identityProjectSessions, identitySigner, ...published } = ROUTES;
   expect(Object.values(published).filter((route) => !served.has(route))).toEqual([]);
-  for (const route of [identityCouncil, identityInvite, identityInviteDecide, identityInviteScan, identityPeople, identityPersonal, identityProjects, identityProjectSessions, identitySession, identitySigner]) {
+  for (const route of [identityCouncil, identityInvite, identityInviteDecide, identityInviteScan, identityPeople, identityPersonal, identityProjects, identityProjectSessions, identitySigner]) {
     expect(served.has(route)).toBe(false);
   }
   expect([...served].some(route => route.startsWith(identityChat.replace(':action', '')))).toBe(false);

@@ -9282,6 +9282,62 @@
           }
         }
       }
+    },
+    {
+      "audience": "host",
+      "path": "/v1/identity/session",
+      "operations": {
+        "post": {
+          "request": "json",
+          "request_schema": "empty_object",
+          "body_required": true,
+          "response": "json",
+          "response_schema": "identity_session",
+          "security": "identity",
+          "protocol_exempt": true,
+          "tag": "observation",
+          "summary": "Read the current device session",
+          "description": "Send the current Vis-Identity credential and the exact empty JSON object {}. The portal returns the human identifier and role for this device session. This call does not renew the ticket. Responses use Cache-Control: no-store.",
+          "section": "Identity",
+          "statuses": {
+            "200": {
+              "description": "The authenticated human and their current role."
+            },
+            "403": {
+              "transport": "empty",
+              "description": "The credential or request was refused."
+            }
+          }
+        }
+      }
+    },
+    {
+      "audience": "host",
+      "path": "/v1/identity/logout",
+      "operations": {
+        "post": {
+          "request": "json",
+          "request_schema": "empty_object",
+          "body_required": true,
+          "response": "json",
+          "response_schema": "identity_logout",
+          "security": "identity",
+          "protocol_exempt": true,
+          "tag": "mutation",
+          "summary": "End the current device session",
+          "description": "Send the current Vis-Identity credential and the exact empty JSON object {}. The portal closes this device session, including any pending renewal. This does not unenroll the device or sign out other devices. Responses use Cache-Control: no-store.",
+          "section": "Identity",
+          "statuses": {
+            "200": {
+              "description": "The portal closed the device session."
+            },
+            "403": {
+              "transport": "empty",
+              "description": "The credential or request was refused."
+            }
+          }
+        }
+      }
     }
   ],
   "x-vis-route-sections": [
@@ -9419,7 +9475,7 @@
     },
     {
       "name": "Identity",
-      "description": "Device login challenges and session renewal served by the identity portal."
+      "description": "Device login, session checks, renewal and logout served by the identity portal."
     },
     {
       "name": "Docs",
@@ -21200,6 +21256,55 @@
         }
       },
       "required": ["ticket"]
+    },
+    "identity_session": {
+      "description": "The human and role for the current device session.",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "human": {
+          "description": "The 32 bytes of the authenticated human identifier.",
+          "type": "array",
+          "minItems": 32,
+          "maxItems": 32,
+          "items": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 255
+          }
+        },
+        "role": {
+          "$ref": "#/$defs/identity_role"
+        }
+      },
+      "required": [
+        "human",
+        "role"
+      ]
+    },
+    "identity_role": {
+      "description": "The authenticated human's current role.",
+      "type": "string",
+      "enum": [
+        "Owner",
+        "Admin",
+        "Member",
+        "Guest"
+      ]
+    },
+    "identity_logout": {
+      "description": "Confirmation that the current device session was closed.",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "closed": {
+          "type": "boolean",
+          "const": true
+        }
+      },
+      "required": [
+        "closed"
+      ]
     },
     "empty_object": {
       "type": "object",

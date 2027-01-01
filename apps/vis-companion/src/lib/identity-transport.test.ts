@@ -67,6 +67,17 @@ beforeEach(() => {
 });
 afterEach(() => { vi.unstubAllGlobals(); vi.useRealTimers(); vi.clearAllMocks(); localStorage.clear(); });
 
+it('discards an ordinary response arriving after logout began', async () => {
+  await openTab();
+  const { identityLogin, signedFetch, LOGIN_BOUNDARY } = await import('./identity-transport');
+  await identityLogin();
+  gateway.mockImplementationOnce(async () => {
+    localStorage.setItem(LOGIN_BOUNDARY, 'closing:');
+    return new Response('stale');
+  });
+  await expect(signedFetch('/v1/settings', {})).rejects.toThrow('Session changed');
+});
+
 it('signs the requests of the ordinary client with one login', async () => {
   const client = (await openTab())();
   await Promise.all([client.decisionModels(), client.generationModels()]);

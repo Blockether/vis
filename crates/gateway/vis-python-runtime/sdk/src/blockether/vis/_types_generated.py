@@ -7244,6 +7244,22 @@ class IdentityLoginResult(TypedDict):
     ticket: IdentityLoginTicket
 
 
+IdentityRole: TypeAlias = Literal["Owner", "Admin", "Member", "Guest"]
+
+
+class IdentitySession(TypedDict):
+    """The human and role for the current device session."""
+
+    human: list[int]
+    role: IdentityRole
+
+
+class IdentityLogout(TypedDict):
+    """Confirmation that the current device session was closed."""
+
+    closed: Literal[True]
+
+
 class AppEnvelopeHooks(TypedDict):
     """The callbacks of a plugin that Vis calls without an event."""
 
@@ -10859,6 +10875,8 @@ RESPONSE_TYPES: dict[str, str] = {
     "POST /v1/identity/login/begin": "IdentityLoginChallenge",
     "POST /v1/identity/login/finish": "IdentityLoginResult",
     "POST /v1/identity/login/renew": "IdentityLoginChallenge",
+    "POST /v1/identity/logout": "IdentityLogout",
+    "POST /v1/identity/session": "IdentitySession",
     "POST /v1/machines/order": "MachineOrder",
     "POST /v1/mcp/servers": "McpServer",
     "POST /v1/mcp/servers/:name/actions/enable": "McpServer",

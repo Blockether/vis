@@ -3131,7 +3131,8 @@ async fn a_member_sends_one_file_that_only_the_owner_links_and_opens() {
     serve(&host, projects.clone());
 
     let authority = SERVED.lock().as_ref().unwrap().upgrade().unwrap();
-    for uses in 0..4 {
+    // Target approval, ticket validation, then the logout mutation.
+    for uses in 0..3 {
         let ticket = login(&phone).await.unwrap();
         let headers = [("authorization", ticket.as_str())];
         authority.test_busy_at(uses);

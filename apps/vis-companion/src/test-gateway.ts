@@ -57,6 +57,7 @@ export const ROUTES = {
   identityProjects: 'POST /v1/identity/projects',
   identityProjectSessions: 'POST /v1/identity/projects/sessions',
   identitySession: 'POST /v1/identity/session',
+  identityLogout: 'POST /v1/identity/logout',
   identitySigner: 'GET /v1/identity/signer',
   listProjectCatalog: 'GET /v1/projects',
   listSessions: 'GET /v1/sessions',

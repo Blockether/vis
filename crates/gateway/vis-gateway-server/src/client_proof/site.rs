@@ -242,7 +242,7 @@ impl<I: Installation> Site<I> {
         self.login_challenge(client, None)
     }
 
-    /// Only renewal accepts a ticket past its access deadline. No resource grant.
+    /// Renewal accepts a ticket past its access deadline without granting access.
     pub(crate) fn login_challenge(
         &mut self,
         client: &[u8; 32],
@@ -294,15 +294,24 @@ impl<I: Installation> Site<I> {
         client: &[u8; 32],
         ticket: &[u8; 64],
     ) -> Result<(&State, Target, Credential), Invalid> {
+        let (state, target, credential) = self.resume_ticket(client, ticket)?;
+        state
+            .authority
+            .interactive(&credential, target, &state.people.parties(target)?, |_| ())?;
+        Ok((state, target, credential))
+    }
+
+    /// Check the current ticket through its renewal deadline, without granting access.
+    pub(super) fn resume_ticket(
+        &self,
+        client: &[u8; 32],
+        ticket: &[u8; 64],
+    ) -> Result<(&State, Target, Credential), Invalid> {
         let state = self.state.as_ref().ok_or(Invalid)?;
         let target = state.target(client)?;
         let credential = state
             .authority
             .resume(target, &state.people.parties(target)?, ticket)?;
-        // The ticket itself lives longer than its access.
-        state
-            .authority
-            .interactive(&credential, target, &state.people.parties(target)?, |_| ())?;
         Ok((state, target, credential))
     }
 

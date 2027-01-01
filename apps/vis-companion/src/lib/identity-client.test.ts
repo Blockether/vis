@@ -106,6 +106,91 @@ it('logs in only to the pinned gateway and keeps the ticket out of storage', asy
   await expect(call('projects', {})).rejects.toThrow('Request refused');
 });
 
+it.each([true, false])('blocks automatic login in all tabs after logout (confirmed: %s)', async confirmed => {
+  pinGateway(new Uint8Array(32).fill(0xab), 'owner');
+  const first = await import('./identity-client');
+  const previous = await first.signIn(module, signal());
+  const bearer = first.currentAgentLogin();
+  vi.resetModules();
+  const other = await import('./identity-client');
+  await other.signIn(module, signal());
+  request.mockClear();
+  if (confirmed) replies.logout = { closed: true };
+  else request.mockRejectedValueOnce(new TypeError('Offline'));
+  expect(await first.logoutIdentity()).toBe(confirmed);
+  expect(first.currentAgentLogin()).toBeNull();
+  expect(other.currentAgentLogin()).toBeNull();
+  await expect(previous('people', {})).rejects.toThrow();
+  await expect(other.sharedLogin(module, bearer, true)).rejects.toThrow();
+  vi.resetModules();
+  const fresh = await import('./identity-client');
+  await expect(fresh.sharedLogin(module)).rejects.toThrow();
+  expect(request).toHaveBeenCalledTimes(1);
+  expect(request.mock.calls[0][0]).toBe('/v1/identity/logout');
+  expect(new Headers(request.mock.calls[0][1].headers).get('authorization')).toBe(bearer);
+  expect(body(0)).toEqual({});
+  expect(JSON.stringify({ ...localStorage })).not.toContain('efef');
+  expect(fresh.pinnedGateway()).not.toBeNull();
+  replies['login/finish'] = { ticket: '19'.repeat(64) };
+  await fresh.signIn(module, signal(), undefined, 'interactive');
+  expect(fresh.currentAgentLogin()).not.toBeNull();
+  expect(other.currentAgentLogin()).toBeNull();
+  await expect(previous('people', {})).rejects.toThrow();
+});
+
+it('waits for a delayed newer generation and blocks sign-in without Web Locks during logout', async () => {
+  vi.stubGlobal('navigator', {});
+  const client = await import('./identity-client');
+  pinGateway(new Uint8Array(32).fill(0xab), 'owner');
+  await signIn(module, signal());
+  const newer = client.currentAgentLogin()!.replace('ef'.repeat(64), 'ab'.repeat(64));
+  expect(newer).not.toBe(client.currentAgentLogin());
+  vi.stubGlobal('BroadcastChannel', class {
+    onmessage?: (message: { data: object }) => void;
+    postMessage() {
+      setTimeout(() => this.onmessage?.({ data: { bearer: newer, generation: 1, since: Date.now() } }), 15);
+    }
+    close() {}
+  });
+  replies.logout = { closed: true };
+  request.mockClear();
+  const closing = client.logoutIdentity();
+  await expect(client.sharedLogin(module, null, false, 'interactive')).rejects.toThrow();
+  expect(await closing).toBe(true);
+  expect(request).toHaveBeenCalledOnce();
+  expect(new Headers(request.mock.calls[0][1].headers).get('authorization')).toBe(newer);
+});
+
+it('refuses interactive sign-in from a tab opened during logout', async () => {
+  localStorage.setItem('vis.identity.boundary', 'closing:');
+  pinGateway(new Uint8Array(32).fill(0xab), 'owner');
+  await expect(signIn(module, signal(), undefined, 'interactive')).rejects.toThrow();
+  expect(request).not.toHaveBeenCalled();
+});
+
+it.each(['device', 'proof'])('stops a delayed %s lookup when another tab confirms logout', async stage => {
+  vi.stubGlobal('navigator', {});
+  pinGateway(new Uint8Array(32).fill(0xab), 'owner');
+  const first = await import('./identity-client');
+  await first.signIn(module, signal());
+  vi.resetModules();
+  const second = await import('./identity-client');
+  let release!: () => void;
+  const pause = new Promise<void>(resolve => { release = resolve; });
+  let started!: () => void;
+  const waiting = new Promise<void>(resolve => { started = resolve; });
+  if (stage === 'device') join.localClientId.mockImplementationOnce(async () => { started(); await pause; return id; });
+  else join.browserLogin.mockImplementationOnce(async () => { started(); await pause; return { proof: bytes('proof'), generation: 1 }; });
+  const login = second.signIn(module, signal());
+  await waiting;
+  replies.logout = { closed: true };
+  expect(await first.logoutIdentity()).toBe(true);
+  request.mockClear();
+  release();
+  await expect(login).rejects.toThrow('Session changed');
+  expect(request).not.toHaveBeenCalled();
+});
+
 it('stops every call when the login ends', async () => {
   pinGateway(new Uint8Array(32).fill(0xab), 'owner');
   const session = new AbortController();

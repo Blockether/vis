@@ -13,7 +13,7 @@ use vis_gateway_core::Header;
 
 use vis_contract::identity::{
     LOGIN_BEGIN_PATH as BEGIN, LOGIN_FINISH_PATH as FINISH, LOGIN_RENEW_PATH as RENEW,
-    LoginResult as Login,
+    LOGOUT_PATH as LOGOUT, LoginResult as Login, SESSION_PATH as SESSION,
 };
 pub use vis_contract::identity::{
     LoginBegin as Begin, LoginChallenge as Challenge, LoginFinish as Finish,
@@ -310,7 +310,6 @@ pub async fn post(
     body
 }
 
-const SESSION: &str = "/v1/identity/session";
 const PEOPLE: &str = "/v1/identity/people";
 
 fn begin(id: IdentityId) -> Vec<u8> {
@@ -414,13 +413,7 @@ async fn access(http: &Http<'_, '_>, ticket: &str, owner: IdentityId) {
 }
 
 async fn denied(http: &Http<'_, '_>, headers: &[(Header, &str)]) {
-    for path in [
-        SESSION,
-        RENEW,
-        PEOPLE,
-        "/v1/identity/projects",
-        "/v1/identity/logout",
-    ] {
+    for path in [SESSION, RENEW, PEOPLE, "/v1/identity/projects", LOGOUT] {
         post(http, path, headers, b"{}", StatusCode::FORBIDDEN).await;
     }
 }
@@ -485,7 +478,7 @@ pub fn lifecycle(
         access(http, &rotated, owner).await;
         let pending = renewal(http, &rotated).await;
         let headers = [(Header::Authorization, rotated.as_str())];
-        post(http, "/v1/identity/logout", &headers, b"{}", StatusCode::OK).await;
+        post(http, LOGOUT, &headers, b"{}", StatusCode::OK).await;
         post(
             http,
             FINISH,
@@ -496,7 +489,25 @@ pub fn lifecycle(
         .await;
         denied(http, &headers).await;
     });
+    let expired = fixture.expire(&phone, Period::Access);
+    let headers = [(Header::Authorization, expired.as_str())];
+    fixture.visit(async |http| {
+        post(http, SESSION, &headers, b"{}", StatusCode::FORBIDDEN).await;
+        let pending = renewal(http, &expired).await;
+        let closed = post(http, LOGOUT, &headers, b"{}", StatusCode::OK).await;
+        assert_eq!(closed.as_ref(), br#"{"closed":true}"#);
+        post(http, RENEW, &headers, b"{}", StatusCode::FORBIDDEN).await;
+        post(
+            http,
+            FINISH,
+            &[],
+            &proof(&pending, &phone),
+            StatusCode::FORBIDDEN,
+        )
+        .await;
+    });
     let current = fixture.visit(async |http| {
+        post(http, RENEW, &headers, b"{}", StatusCode::FORBIDDEN).await;
         denied(http, &[(Header::Authorization, &rotated)]).await;
         login(http, &phone).await
     });

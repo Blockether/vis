@@ -11,8 +11,8 @@ use serde::Deserialize;
 use std::time::SystemTime;
 use vis_cli::{Arguments, GatewayClient, GatewayCommand, Globals, Name, Output};
 use vis_contract::identity::{
-    LOGIN_BEGIN_PATH, LOGIN_FINISH_PATH, LOGIN_RENEW_PATH, LoginBegin, LoginChallenge, LoginFinish,
-    LoginResult,
+    LOGIN_BEGIN_PATH, LOGIN_FINISH_PATH, LOGIN_RENEW_PATH, LOGOUT_PATH, LoginBegin, LoginChallenge,
+    LoginFinish, LoginResult, SESSION_PATH,
 };
 use vis_crypto::jws::SigningPair;
 use zeroize::Zeroizing;
@@ -190,9 +190,7 @@ impl<'a, T: Pinned> NativeClient<'a, T> {
             closed: bool,
         }
         let old = self.access.take().ok_or(Invalid)?;
-        let bytes = self
-            .channel
-            .post("/v1/identity/logout", Some(&old.header), b"{}")?;
+        let bytes = self.channel.post(LOGOUT_PATH, Some(&old.header), b"{}")?;
         let Closed { closed } = serde_json::from_slice(&bytes).map_err(|_| Invalid)?;
         closed.then_some(()).ok_or(Invalid)
     }
@@ -203,9 +201,7 @@ impl<'a, T: Pinned> NativeClient<'a, T> {
             human: [u8; 32],
         }
         let header = &self.access.as_ref().ok_or(Invalid)?.header;
-        let bytes = self
-            .channel
-            .post("/v1/identity/session", Some(header), b"{}")?;
+        let bytes = self.channel.post(SESSION_PATH, Some(header), b"{}")?;
         let Session { human } = serde_json::from_slice(&bytes).map_err(|_| Invalid)?;
         if &human != self.target.human.as_bytes() {
             return Err(Invalid);

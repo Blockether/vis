@@ -49,6 +49,23 @@ The host determines access and refresh expiry. Nothing is retried or renewed
 automatically. `logout()`, `close()` and context exit revoke the current Native
 session. Disposing an older client does not revoke its replacement.
 
+### Identity HTTP routes
+
+The gateway OpenAPI document describes two host routes. Both take `POST`, the exact
+JSON body `{}`, and `Authorization: Vis-Identity <client>.<ticket>` with the current
+credential. Neither route needs a Vis protocol header. Both return `Cache-Control:
+no-store` and refuse invalid requests or credentials with an empty `403` response.
+
+- `/v1/identity/session` returns `200` with `human` (32 byte values) and `role`
+  (`Owner`, `Admin`, `Member`, or `Guest`). It does not renew the session.
+- `/v1/identity/logout` returns `200` with `{"closed": true}`. It ends the current
+  device session and its pending renewal without unenrolling the device or ending
+  sessions on other devices. The closed credential cannot be reused.
+
+These host routes are not SDK `client.routes` methods. Use `Client.native(...)`
+(or `AsyncClient.native(...)`) to establish a checked session and `client.logout()`
+(`await client.logout()` in async code) to revoke it through the trusted host.
+
 ### Private SDK-to-host transport
 
 These messages are for the existing `Host.dispatch` port, not HTTP wire types.

@@ -12,7 +12,7 @@ import { watchThemePref } from './lib/storage';
 import { followSystemTheme, paintStoredTheme, paintThemePref } from './lib/theme';
 import { loadSigner } from './lib/identity-attach';
 import { IDENTITY_HASH, takeIdentityLink } from './lib/identity-link';
-import { READER, ROLE } from './lib/identity-transport';
+import { LOGIN_BOUNDARY, loginBoundary, READER, ROLE, signedOut } from './lib/identity-transport';
 import { takeWebLaunch } from './lib/web-launch';
 import './index.css';
 
@@ -52,9 +52,19 @@ const launch = typeof window === 'undefined' ? null : takeWebLaunch();
 // An owner link or an invitation leaves the address bar the same way.
 const invite = typeof window === 'undefined' ? null : takeIdentityLink();
 if (typeof window !== 'undefined') {
+  const initialBoundary = loginBoundary();
+  window.addEventListener('pageshow', event => {
+    if (event.persisted && initialBoundary !== loginBoundary()) location.reload();
+  });
   // Another tab changed the person of this browser or the role of that person. This tab must not go on as the old one.
-  window.addEventListener('storage', ({ key }) => {
-    if (key === READER || key === ROLE) location.reload();
+  window.addEventListener('storage', ({ key, newValue }) => {
+    // Give the old channel time to answer the logout request. A crashed tab
+    // must not leave the old view open indefinitely.
+    if (key === LOGIN_BOUNDARY && newValue?.startsWith('closing:')) {
+      setTimeout(() => { if (loginBoundary() === newValue) location.reload(); }, 1000);
+      return;
+    }
+    if (key === READER || key === ROLE || key === LOGIN_BOUNDARY) location.reload();
   });
   // A link opened in this tab changes only the fragment. Load again, before the router reads it.
   window.addEventListener('hashchange', (event) => {
@@ -64,7 +74,7 @@ if (typeof window !== 'undefined') {
   });
 }
 // Chosen once per page load. The two roots never replace each other.
-const signedIn = typeof window !== 'undefined' && location.hash === IDENTITY_HASH;
+const signedIn = typeof window !== 'undefined' && (location.hash === IDENTITY_HASH || signedOut());
 const identity = { signer: loadSigner, invite };
 
 const root = createRoot(document.getElementById('root')!);
