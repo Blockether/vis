@@ -76,10 +76,17 @@
     el.textContent = String(pin.index);
     const node = lookup(pin.path);
     if (node) targets.set(pin.path, new WeakRef(node));
-    return { el, outline, node, pin, area: pin.path.startsWith('viewport(') };
+    const area = pin.path.startsWith('viewport(');
+    const origin = area && / page\((-?\d+),(-?\d+)\)$/.exec(pin.path);
+    const anchor = origin && { x: Number(origin[1]), y: Number(origin[2]) };
+    return { el, outline, node, pin, area, anchor };
   });
   function measure(marker) {
-    if (marker.area) return marker.pin.rect;
+    if (marker.area) {
+      const { anchor, pin: { rect } } = marker;
+      if (!rect || !anchor) return rect;
+      return { ...rect, x: anchor.x - Math.round(scrollX), y: anchor.y - Math.round(scrollY) };
+    }
     if (marker.node?.isConnected) return marker.node.getBoundingClientRect();
   }
   function place() {
@@ -93,7 +100,7 @@
       if (!visible) continue;
       position(outline, box);
       const width = Math.max(24, el.offsetWidth);
-      let left = Math.max(1, Math.min(innerWidth - width - 1, box.x + box.width - width / 2));
+      let left = Math.max(1, Math.min(innerWidth - width - 1, box.x + (marker.area ? 0 : box.width) - width / 2));
       const top = Math.max(1, Math.min(innerHeight - 25, box.y - 12));
       while (left >= width + 3 && placed.some(p => left < p.left + p.width + 2 && left + width + 2 > p.left &&
         Math.abs(p.top - top) < 26)) left -= width + 2;
@@ -136,8 +143,9 @@
     window.location.href = 'vis-pick://selection/?' + query;
   }
   function select(node, box, pin) {
-    const [label, path] = node ? describe(node) : [`Area ${box.width} × ${box.height}`,
-      `viewport(x=${box.left}, y=${box.top}, width=${box.width}, height=${box.height}) of ${innerWidth} × ${innerHeight}`];
+    const [label, path] = node ? describe(node) : ['Area', pin?.path ?? (
+      `viewport(x=${box.left}, y=${box.top}, width=${box.width}, height=${box.height}) of ${innerWidth} × ${innerHeight}` +
+      ` page(${box.left + Math.round(scrollX)},${box.top + Math.round(scrollY)})`)];
     const rect = { x: Math.round(box.left), y: Math.round(box.top), width: Math.round(box.width), height: Math.round(box.height) };
     const data = { kind: 'selection', label: label.slice(0, 80), path: path.slice(-320), rect };
     if (node) targets.set(data.path, new WeakRef(node));
@@ -193,7 +201,7 @@
     const marker = press.marker;
     const node = marker ? marker.node : target(press);
     press = null;
-    const rect = marker?.pin.rect;
+    const rect = marker?.box;
     if (node) select(node, node.getBoundingClientRect(), marker?.pin);
     else if (rect) select(null, { ...rect, left: rect.x, top: rect.y }, marker.pin);
   }
@@ -220,7 +228,7 @@
       const box = start && area(start, at);
       const marker = start?.marker ?? markers.find(({el}) => el === event.target);
       const node = marker?.node ?? target(start || at);
-      if (box) paint(box, `${box.width} × ${box.height}`);
+      if (box) paint(box);
       else if (node) {
         const [name] = describe(node);
         paint(node.getBoundingClientRect(), `<${node.localName}>` + (name === node.localName ? '' : ' ' + name.slice(0, 80)));
@@ -234,7 +242,8 @@
         // Wait for the click that can follow a drag, so that it does not reach the page.
         const node = target(start);
         const bounds = node?.getBoundingClientRect();
-        const inside = bounds && node === target(at) && box.left >= bounds.left && box.top >= bounds.top &&
+        const inside = bounds && node.matches('button,[role="button"],input,select,textarea') &&
+          node === target(at) && box.left >= bounds.left && box.top >= bounds.top &&
           box.left + box.width <= bounds.right && box.top + box.height <= bounds.bottom;
         timer = setTimeout(() => inside ? select(node, bounds) : select(null, box));
       } else {

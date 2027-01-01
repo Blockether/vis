@@ -28,6 +28,10 @@ type Props = {
   onToggleMarkers: () => void;
 };
 
+function isArea(note: BrowserComment) {
+  return note.path.startsWith('viewport(');
+}
+
 export function BrowserComments({ notes, edit, onEdit, onChange, onClose, expanded, floating, scale, onReview, markersHidden, onToggleMarkers }: Props) {
   const prepare = useContext(VisualizationPrompt);
   const field = useRef<HTMLTextAreaElement>(null);
@@ -40,6 +44,8 @@ export function BrowserComments({ notes, edit, onEdit, onChange, onClose, expand
     onChange(saveNote(notes, edit));
     cancel();
   }
+  const index = notes.findIndex(note => note.id === edit?.id);
+  const number = (index < 0 ? notes.length : index) + 1;
   const tag = edit && /^[a-z][a-z0-9-]*(?=[:#.]|$)/i.exec(edit.path.split(' > ').at(-1) ?? '')?.[0];
   const visibility = markersHidden ? 'Show markers' : 'Hide markers';
   const pending = edit && !disabled ? saveNote(notes, edit) : notes;
@@ -58,11 +64,12 @@ export function BrowserComments({ notes, edit, onEdit, onChange, onClose, expand
           }
         }}>
         <div className="flex min-h-(--layout-touch-target) items-center gap-(--layout-xs) icon-row">
-          <span className={inlineChip()} title={edit.path}>{tag ? '<' + tag + '>' : edit.label}</span>
-          <span className="min-w-0 flex-1 truncate text-dialog-hint" title={edit.path}>
-            {edit.path.startsWith('viewport(') ? 'HTML unavailable' : edit.label === tag ? edit.path : edit.label}
+          {isArea(edit) ? <span className={inlineChip()}>{number}</span> :
+            <span className={inlineChip()} title={edit.path}>{tag ? '<' + tag + '>' : edit.label}</span>}
+          <span className="min-w-0 flex-1 truncate text-dialog-hint" title={isArea(edit) ? undefined : edit.path}>
+            {!isArea(edit) && (edit.label === tag ? edit.path : edit.label)}
           </span>
-          {notes.some(note => note.id === edit.id) &&
+          {index >= 0 &&
             <Button size="icon" variant="ghost" aria-label="Delete comment" onClick={() => {
               onChange(notes.filter(note => note.id !== edit.id));
               cancel();
@@ -85,7 +92,7 @@ export function BrowserComments({ notes, edit, onEdit, onChange, onClose, expand
           {notes.map((note, index) => (
             <Button key={note.id} size="inline" variant="ghost" className="min-h-(--layout-touch-target) shrink-0 px-0 type-ui"
               onClick={() => onEdit(note)}>
-              <span className="w-full truncate text-left">{index + 1}. {note.label} · {note.comment}</span>
+              <span className="w-full truncate text-left">{index + 1}. {!isArea(note) && note.label + ' · '}{note.comment}</span>
             </Button>
           ))}
         </div>
@@ -103,7 +110,7 @@ export function BrowserComments({ notes, edit, onEdit, onChange, onClose, expand
           <Button size="icon" variant="ghost" aria-label="Accept" title="Accept"
             className="enabled:text-accent-ink" disabled={busy || !pending.length} onClick={() => {
               if (pending !== notes) onChange(pending);
-              for (const note of pending) prepare(describe(note), note.label, 'Browser');
+              pending.forEach((note, i) => prepare(describe(note), isArea(note) ? String(i + 1) : note.label, 'Browser'));
               onClose();
             }}><CheckIcon /></Button>
           <Separator decorative className="mx-(--layout-xs)" />

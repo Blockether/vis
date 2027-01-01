@@ -44,7 +44,7 @@ export function BrowserRegion({ select, scale, pins = [], review }: Props) {
         const picked = area(start, point(event));
         const x = px(picked.left), y = px(picked.top), width = px(picked.width), height = px(picked.height);
         select({
-          label: width || height ? `Area ${width} × ${height}` : 'Selected area',
+          label: 'Area',
           path: `viewport(x=${x}, y=${y}, width=${width}, height=${height}) of ${px(clientWidth)} × ${px(clientHeight)}`,
           rect: { x, y, width, height },
         });

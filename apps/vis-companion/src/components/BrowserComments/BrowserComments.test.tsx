@@ -66,10 +66,10 @@ it('never saves empty targets and updates existing annotations in place', () => 
   expect(button('Save comment')).toBeDisabled();
 });
 
-it('explains the area fallback without showing raw viewport coordinates', () => {
-  setup({ ...selected, label: 'Selected area', path: 'viewport(x=10, y=12, width=0, height=0)' });
-  expect(screen.queryByText(/viewport\(/)).toBeNull();
-  expect(screen.getByText('HTML unavailable')).toBeVisible();
+it.each([['new', '3'], ['next', '2']])('shows just the marker number for area %s', (id, number) => {
+  setup({ ...selected, id, label: 'Area 203 × 94', path: 'viewport(x=10, y=12, width=203, height=94)' });
+  expect(screen.queryByText(/viewport\(|HTML unavailable|Area 203/)).toBeNull();
+  expect(screen.getByRole('textbox').closest('form')).toHaveTextContent(number);
 });
 
 it('keeps the annotation bar while editing and adds the current text when accepted', () => {

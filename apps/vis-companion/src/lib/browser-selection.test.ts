@@ -141,8 +141,8 @@ it('reports a dragged area in viewport coordinates, in any direction', () => {
   expect(overlay()).not.toBeNull();
   vi.runAllTimers();
   expect(sent()).toEqual({
-    to: 'vis-pick://selection/', label: 'Area 100 × 70',
-    path: `viewport(x=10, y=20, width=100, height=70) of ${innerWidth} × ${innerHeight}`,
+    to: 'vis-pick://selection/', label: 'Area',
+    path: `viewport(x=10, y=20, width=100, height=70) of ${innerWidth} × ${innerHeight} page(10,20)`,
   });
   expectClean(before);
 });
@@ -408,4 +408,24 @@ it('does not attach a restored marker to the first of several matching articles'
   document.querySelector('h2')!.getBoundingClientRect = () => new DOMRect(14, 122, 100, 30);
   new Function('window', `(${script})({pins:[{index:1,path:"h2:nth-child(1)"}]})`)(host);
   expect(overlay()!.querySelector<HTMLElement>('vis-pick-pin')!.style.display).toBe('none');
+});
+
+it('keeps a drawn rectangle inside a photo and scrolls its left marker with the page', () => {
+  document.body.innerHTML = '<img alt="Cover">';
+  under = document.querySelector('img')!;
+  under.getBoundingClientRect = () => new DOMRect(0, 0, 500, 300);
+  vi.stubGlobal('scrollY', 40);
+  run();
+  press([100, 110], [303, 204]);
+  vi.runAllTimers();
+  const path = sent().path;
+  expect(path).toContain('viewport(x=100, y=110, width=203, height=94)');
+  const pins = [{ index: 4, path, rect: { x: 100, y: 110, width: 203, height: 94 } }];
+  new Function('window', 'pins', `(${script})({pins})`)(host, pins);
+  const marker = overlay()!.querySelector<HTMLElement>('vis-pick-pin')!;
+  expect(marker.style.left).toBe('88px');
+  vi.stubGlobal('scrollY', 90);
+  send('scroll');
+  expect(marker.style.top).toBe('48px');
+  expect(overlay()!.querySelector<HTMLElement>('vis-pick-outline')!.style.top).toBe('60px');
 });
