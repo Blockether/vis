@@ -232,6 +232,7 @@ run(gradlew, [
   cwd: androidDir,
   env: { ...process.env, JAVA_HOME: javaHome },
 });
+run('node', ['scripts/android-shrink.mjs']);
 
 const outDir = join(androidDir, 'app', 'build', 'outputs', 'bundle', 'release');
 const aabName = existsSync(outDir)

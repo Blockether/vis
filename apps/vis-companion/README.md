@@ -273,6 +273,11 @@ npm run release:android:store -- --track beta --draft
 
 `scripts/android-prepare.mjs` writes the versions, signing configuration,
 `sdk.dir` and the barcode plugin's minimum SDK to the generated project.
+
+R8 removes unused code from the release app. The Firebase APK is a debug build and keeps it all.
+JavaScript calls plugins by name, which R8 does not see: `scripts/android-shrink.mjs` stops CI and
+the release if a plugin class or method is gone. If a library finds its own classes by name, add a
+rule to `native/android/release-rules.pro`.
 Keep both credentials in the macOS login keychain and out of the repo.
 
 ```sh

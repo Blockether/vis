@@ -53,6 +53,7 @@ import { prepareAndroidLiveVoice } from '../native/android/prepare.mjs';
 import { brandLaunchTheme, prepareAndroidSplash } from './android-splash.mjs';
 import { secret } from './keychain.mjs';
 import { pinAcceptedVersions } from './android-accepted-versions.mjs';
+import { shrinkRelease } from './android-shrink.mjs';
 import { excludeUnusedLibraries } from './android-unused-libraries.mjs';
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const repoRoot = resolve(root, '..', '..');
@@ -345,7 +346,7 @@ if (!gradle.includes('androidx.webkit:webkit')) {
   );
 }
 
-gradle = pinAcceptedVersions(excludeUnusedLibraries(gradle));
+gradle = shrinkRelease(pinAcceptedVersions(excludeUnusedLibraries(gradle)));
 
 if (gradle !== before) writeFileSync(gradlePath, gradle);
 console.log(

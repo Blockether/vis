@@ -92,6 +92,13 @@ jobs:
             -PvisPackageVariant=debug \
             :app:assembleDebug
 
+      # Only the release app is shrunk. Without this step a lost plugin shows first in a release.
+      - name: Shrink the release app and check its plugins
+        working-directory: apps/vis-companion
+        run: |
+          (cd android && ./gradlew --no-daemon :app:minifyReleaseWithR8)
+          node scripts/android-shrink.mjs
+
       - name: Upload APK artifact
         uses: actions/upload-artifact@v7
         with:
