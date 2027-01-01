@@ -4,14 +4,49 @@ from __future__ import annotations
 
 import asyncio
 import json
+import re
 import threading
 import time
 from dataclasses import dataclass
+from ipaddress import IPv6Address, ip_address
 from typing import Literal, Protocol
+from urllib.parse import urlsplit
 
 
 class Denied(Exception):
     pass
+
+
+def _canonical_origin(origin: str) -> bool:
+    try:
+        url = urlsplit(origin)
+        host, port = url.hostname, url.port
+    except ValueError:
+        return False
+    if not host or port == 0 or "%" in host:
+        return False
+    try:
+        ip = ip_address(host)
+    except ValueError:
+        if len(host) > 253 or not re.match(r"[a-z]", host.rsplit(".", 1)[-1]):
+            return False
+        if not all(
+            re.fullmatch(r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?", label)
+            for label in host.split(".")
+        ):
+            return False
+        ip = None
+    if isinstance(ip, IPv6Address):
+        if ip.ipv4_mapped is not None:
+            return False
+        host = f"[{ip}]"
+    if url.scheme == "http" and (ip is None or not ip.is_loopback):
+        return False
+    if url.scheme not in ("http", "https"):
+        return False
+    default = 80 if url.scheme == "http" else 443
+    suffix = f":{port}" if port not in (None, default) else ""
+    return origin == f"{url.scheme}://{host}{suffix}"
 
 
 def _uint(value: object) -> bool:
@@ -32,7 +67,7 @@ class Binding:
         ids = (self.gateway, self.human, self.client)
         if (
             type(self.origin) is not str
-            or not self.origin
+            or not _canonical_origin(self.origin)
             or any(type(i) is not bytes or len(i) != 32 for i in ids)
             or len(set(ids)) != 3
             or type(self.epochs) is not tuple

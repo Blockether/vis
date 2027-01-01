@@ -20,6 +20,22 @@ const CODE_MS = 5 * 60_000;
 const REQUEST_MS = 60_000;
 const POLL_MS = 2_000;
 
+function cliEndpoint(): string | null {
+  const { username, password, protocol, hostname, port, host, origin } = new URL(location.href);
+  if (username || password || port === '0') return null;
+  if (protocol === 'http:') {
+    const loopback = hostname === '[::1]' || /^127(?:\.\d{1,3}){3}$/.test(hostname);
+    return loopback && port ? host : null;
+  }
+  if (protocol !== 'https:') return null;
+  // URL has already normalized IP literals and converted DNS names to ASCII.
+  if (hostname.startsWith('[')) return /^\[::ffff:[\da-f]+:[\da-f]+\]$/.test(hostname) ? null : origin;
+  if (/^\d+(?:\.\d+){3}$/.test(hostname)) return origin;
+  const labels = hostname.split('.');
+  if (hostname.length > 253 || !/^[a-z]/.test(labels.at(-1) ?? '')) return null;
+  return labels.every(label => /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/.test(label)) ? origin : null;
+}
+
 async function newCode(access: Access): Promise<CodePage[]> {
   const pages = await access.offer();
   if (!pages.some(page => page.link) || !pages.every(page => isCodePage(page, 'device'))) throw new Error('Invalid reply');
@@ -99,9 +115,8 @@ function AddDevice({ access, canOfferNative, onAdded }: { access: Access; canOff
 
   async function add(surface: DeviceSurface) {
     lease.current?.abort();
-    const { host, hostname, port } = location;
-    const loopback = hostname === '[::1]' || /^127(?:\.\d{1,3}){3}$/.test(hostname);
-    if (surface === 'native' && (!loopback || !port || port === '0')) {
+    const endpoint = cliEndpoint();
+    if (surface === 'native' && !endpoint) {
       show({ step: 'invalid-native-host' });
       return;
     }
@@ -109,7 +124,7 @@ function AddDevice({ access, canOfferNative, onAdded }: { access: Access; canOff
     show({ step: 'issuing' });
     try {
       const offer: Offer = surface === 'native'
-        ? { surface, pairing: `${host} ${await access.offerNative()}` }
+        ? { surface, pairing: `${endpoint} ${await access.offerNative()}` }
         : { surface, pages: await newCode(access) };
       if (signal.aborted) return;
       show({ step: 'code', offer });
@@ -173,7 +188,7 @@ function AddDevice({ access, canOfferNative, onAdded }: { access: Access; canOff
       return <section aria-label="Add device" className="flex flex-col gap-(--layout-gap)">
         {state.step === 'added' && <output>{state.surface === 'native' ? 'CLI device added' : 'Device added'}</output>}
         {state.step === 'expired' && <output>The time is over. Make a new code.</output>}
-        {state.step === 'invalid-native-host' && <output>Open this gateway using a numeric loopback address and port to pair the CLI.</output>}
+        {state.step === 'invalid-native-host' && <output>To pair the CLI, open this gateway over HTTPS or use a numeric loopback address and port.</output>}
         {state.step === 'failed' && <output>Could not confirm the device. Check the list, then make a new code.</output>}
         <div className="flex flex-wrap gap-(--layout-gap)">
           <Button nativeClick onClick={() => void add('browser')}>Add my device</Button>

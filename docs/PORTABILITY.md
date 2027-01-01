@@ -76,9 +76,8 @@ HTTP listener private on numeric loopback. Vis cannot verify TLS at the proxy
 or identify the proxy by these headers. Trust the host and the proxy. This
 origin replaces the loopback authority; direct loopback clients cannot use it.
 
-For REMOTE CLI, unlock LOCAL on the client. Companion currently issues only
-numeric loopback offers. HTTPS offer generation is pending AUTH-HTTPS-04.
-The agent accepts an HTTPS origin. Check the first field of the
+For REMOTE CLI, unlock LOCAL on the client. Companion copies its HTTPS
+origin or the numeric loopback address and port for HTTP. Check the first field of the
 pairing offer against the expected HTTPS origin before submitting it. The
 agent verifies the certificate and host with system trust before sending the
 offer or credentials. Install a private CA in the client system trust store

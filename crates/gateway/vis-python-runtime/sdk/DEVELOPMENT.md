@@ -69,6 +69,9 @@ These host routes are not SDK `client.routes` methods. Use `Client.native(...)`
 ### Private SDK-to-host transport
 
 These messages are for the existing `Host.dispatch` port, not HTTP wire types.
+The SDK requires a canonical HTTPS origin such as `https://office.example`
+(no path or explicit default port), or numeric HTTP loopback (omit port 80).
+The host must verify TLS and the gateway identity before sending credentials.
 The host owns origin validation, signed exchanges, ticket storage, expiry,
 revocation and authorization of **each** operation and stream read. It must not
 return authentication material, redirect, retry, or use lease credentials. All

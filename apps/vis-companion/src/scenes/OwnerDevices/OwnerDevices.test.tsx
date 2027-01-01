@@ -55,8 +55,15 @@ it('approves the device only after the owner saw its number', async () => {
   expect(value.list).toHaveBeenCalledTimes(2);
 });
 
-it.each(['127.0.0.1:7891', '[::1]:7891'])('copies the exact CLI pairing line for %s and labels its approval', async (host) => {
-  jsdom.reconfigure({ url: `http://${host}` });
+it.each([
+  ['http://127.0.0.1:7891', '127.0.0.1:7891'],
+  ['http://[::1]:7891', '[::1]:7891'],
+  ['https://Office.Example:443/#/identity', 'https://office.example'],
+  ['https://office.example:8443/path?ignored', 'https://office.example:8443'],
+  ['https://[::1]:8443', 'https://[::1]:8443'],
+  ['https://127.0.0.1:7891', 'https://127.0.0.1:7891'],
+])('copies the exact CLI pairing line for %s and labels its approval', async (url, host) => {
+  jsdom.reconfigure({ url });
   const writeText = vi.fn(async () => {});
   vi.stubGlobal('navigator', { ...navigator, clipboard: { writeText } });
   const value = access();
@@ -85,9 +92,11 @@ it.each(['127.0.0.1:7891', '[::1]:7891'])('copies the exact CLI pairing line for
   expect(screen.getByText('CLI device ·')).toBeVisible();
 });
 
-it.each(['localhost:7891', '127.0.0.1', '127.0.0.1:0', '192.0.2.1:7891'])(
-  'does not offer CLI pairing for %s', async (host) => {
-    jsdom.reconfigure({ url: `http://${host}` });
+it.each(['http://localhost:7891', 'http://127.0.0.1', 'http://127.0.0.1:0', 'http://192.0.2.1:7891',
+  'https://office.example:0', 'https://office.example.', 'https://bad_host.example', 'https://[::ffff:7f00:1]',
+  'https://user@office.example', 'ftp://127.0.0.1:7891'])(
+  'does not offer CLI pairing for %s', async (url) => {
+    jsdom.reconfigure({ url });
     const value = access();
     value.list.mockResolvedValue({ devices, canOfferNative: true });
     show(value);

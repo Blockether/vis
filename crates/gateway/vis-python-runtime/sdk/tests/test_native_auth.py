@@ -20,6 +20,53 @@ PIN = Binding(
 )
 
 
+@pytest.mark.parametrize(
+    "origin",
+    [
+        "https://office.example:8443",
+        "https://[::1]",
+        "https://100.64.1.2",
+        "http://127.0.0.1",
+        "http://[::1]",
+        "http://127.0.0.1:7891",
+        "http://[::1]:7891",
+    ],
+)
+def test_native_origin(origin):
+    assert replace(PIN, origin=origin).origin == origin
+
+
+@pytest.mark.parametrize(
+    "origin",
+    [
+        "http://127.0.0.1:80",
+        "http://[::1]:80",
+        "http://office.example",
+        "http://192.168.1.2:7800",
+        "http://localhost:7891",
+        "https://user@office.example",
+        "https://office.example/",
+        "https://office.example?",
+        "https://office.example#",
+        "https://office.example:0",
+        "https://office.example:65536",
+        "https://office.example:443",
+        "https://Office.Example",
+        "https://office.example.",
+        "https://127.1",
+        "https://[::ffff:7f00:1]",
+        "https://[fe80::1%25lo]",
+        "https://bad_name",
+        "https://office.example\n",
+        "https://office.example/path",
+        "file:///tmp",
+    ],
+)
+def test_refuse_noncanonical_native_origin(origin):
+    with pytest.raises(Denied):
+        replace(PIN, origin=origin)
+
+
 def encode(body):
     return json.dumps(body, separators=(",", ":")).encode()
 
