@@ -53,7 +53,7 @@ export function BrowserComments({ notes, edit, onEdit, onChange, floating, ancho
             commit();
           }
         }}>
-        <div className="flex h-6 items-center icon-row">
+        <div className="flex h-(--height-sm) items-center icon-row row-reach">
           <div className="flex min-w-0 max-w-[16ch] items-center">
             <span className={inlineChip({ split: true })}>
               <span className="truncate px-(--layout-xs)" title={area ? undefined : edit.path}>{area ? number : edit.target || tag || edit.label}</span>
