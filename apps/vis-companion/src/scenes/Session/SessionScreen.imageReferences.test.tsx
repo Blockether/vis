@@ -558,9 +558,10 @@ it("draws an owned image marker in the composer as a chip", async () => {
   await pasteImage();
   const marks = editor().querySelector("[data-mark]");
   expect(marks?.textContent).toContain("Image");
-  // The chip looks as it does in a sent message: bordered, in the small chip type.
-  // Its label opens the picture; the × beside it removes it.
-  expect(marks?.querySelector(".border.type-inline-chip button")?.textContent).toBe("Image");
+  const chip = marks?.querySelector('[data-slot="chip"]');
+  expect(chip).toHaveClass("type-inline-chip");
+  expect(chip?.querySelector("button")?.textContent).toBe("Image");
+  expect(chip?.querySelector('[data-slot="chip-remove"] button')).toHaveAccessibleName("Remove photo-1.png");
   fireEvent.input(editor(), { target: { value: "" } });
   await waitFor(() => expect(editor().querySelector("[data-mark]")).toBeNull());
 });

@@ -49,6 +49,27 @@ function mount(text: string, props: Parameters<typeof Composer>[0] = {}) {
 }
 
 describe('ComposerEditor', () => {
+  it.each(chips)('keeps the remove segment separate from opening the $kind chip', (mark) => {
+    const remove = vi.spyOn(commands, mark.kind === 'image' ? 'removeAttachment' : 'removePaste');
+    const open = vi.spyOn(commands, 'openPaste');
+    try {
+      const { getByRole, editor } = mount(mark.token, { marks: chips });
+      const action = getByRole('button', { name: 'Remove ' + mark.name });
+      const chip = editor.querySelector('[data-slot="chip"]');
+      expect(chip).toContainElement(action);
+      expect(chip?.querySelectorAll('button')).toHaveLength(2);
+      expect(action.parentElement).toHaveAttribute('data-slot', 'chip-remove');
+      expect(fireEvent.mouseDown(action)).toBe(false);
+      fireEvent.click(action);
+      expect(remove).toHaveBeenCalledOnce();
+      expect(open).not.toHaveBeenCalled();
+      expect(editor.ownerDocument.querySelector('dialog[open]')).toBeNull();
+    } finally {
+      remove.mockRestore();
+      open.mockRestore();
+    }
+  });
+
   // Regression: a chip button prevents mousedown to keep the keyboard, so a drag from it
   // selected nothing. The drag selects by hand, and its closing click opens nothing.
   it('treats a mouse drag from a chip as a selection, not a press', () => {

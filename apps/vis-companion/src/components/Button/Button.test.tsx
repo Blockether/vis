@@ -112,7 +112,7 @@ it('keeps the trailing action separate with or without a leading icon', () => {
   const open = vi.fn();
   const close = vi.fn();
   const action = { 'aria-label': 'Remove image', onClick: close };
-  const view = render(<Button variant="info" onClick={open} trailingAction={action}>Image</Button>);
+  const view = render(<Button variant="outline" onClick={open} trailingAction={action}>Image</Button>);
   const remove = view.getByRole('button', { name: 'Remove image' });
   expect(remove.previousElementSibling).toBe(view.getByRole('button', { name: 'Image' }));
   expect(remove).toHaveAttribute('type', 'button');

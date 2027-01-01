@@ -373,10 +373,11 @@ describe('native composer input', () => {
     expect(composer.querySelectorAll('[data-mark]')).toHaveLength(2);
     // The label and remove action are adjacent keyboard targets.
     for (const remove of screen.getAllByRole('button', { name: /Remove pasted block/ })) {
-      expect(remove.previousElementSibling?.tagName).toBe('BUTTON');
-      expect(remove).toHaveClass('mouse:w-(--layout-lg)');
+      const segment = remove.closest('[data-slot="chip-remove"]');
+      expect(segment?.previousElementSibling).toHaveAccessibleName(/Edit pasted block/);
+      expect(segment).toHaveClass('mouse:w-(--layout-lg)', 'bg-accent', 'hover:bg-err-surface');
+      expect(remove.tabIndex).toBe(0);
       expect(remove.querySelector('svg')).not.toHaveClass('bg-accent');
-      expect(remove).toHaveClass('enabled:hover:opacity-(--hover-opacity)');
     }
     // User report: on a phone the × was larger than the icon that leads the chip.
     for (const chip of composer.querySelectorAll('[data-mark]'))

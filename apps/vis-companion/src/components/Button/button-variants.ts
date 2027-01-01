@@ -2,7 +2,7 @@ import { cva, type VariantProps } from 'class-variance-authority';
 
 import { BAND_EDGE_CLASS, iconControlClass, textControlWidth } from '@/lib/ui/classes';
 
-export const textFaces = ['default', 'outline', 'cancel', 'info', 'danger', 'remove', 'overlay'] as const;
+export const textFaces = ['default', 'outline', 'cancel', 'danger', 'remove', 'overlay'] as const;
 export const textSizes = ['default', 'sm', 'panel', 'inline'] as const;
 const iconFaces = [...textFaces, 'plain'] as const;
 export const iconSizes = ['icon', 'icon-roomy', 'icon-band'] as const;
@@ -38,7 +38,6 @@ export const buttonVariants = cva('', {
   variants: {
     variant: {
       plain: '',
-      info: '',
       default: '',
       outline: '',
       cancel: '',
@@ -112,7 +111,6 @@ export const buttonVariants = cva('', {
       class: [textBox, 'relative inline-flex h-(--layout-inline-height) min-h-(--layout-inline-height) self-center items-center justify-center px-(--layout-inline-inset) type-control-caption after:absolute after:inset-x-0 after:-top-(--layout-inline-reach) after:-bottom-(--layout-inline-reach) after:content-[""] mouse:h-(--layout-inline-height) mouse:min-h-(--layout-inline-height) mouse:after:content-none'],
     },
     { variant: [...textFaces], size: [...textSizes], class: 'enabled:active:opacity-(--hover-opacity)' },
-    { variant: 'info', size: [...textSizes], class: ['border-transparent bg-accent-surface text-accent-ink enabled:hover:underline', dimmed] },
     { variant: 'default', size: [...textSizes], class: ['border-accent bg-accent text-accent-foreground', dimmed] },
     { variant: 'cancel', size: [...textSizes], class: ['border-cancel/50 bg-cancel/10 text-cancel enabled:hover:bg-cancel/20', dimmed] },
     { variant: 'outline', size: [...textSizes], class: ['border-field-edge bg-transparent text-white enabled:hover:bg-white/5', dimmed] },
@@ -192,7 +190,7 @@ export const buttonVariants = cva('', {
 type ButtonStyle = VariantProps<typeof buttonVariants>;
 
 export function getButtonBehavior(variant: ButtonStyle['variant'], size: ButtonStyle['size']) {
-  if (variant === 'plain' || variant === 'info') return 'tap';
+  if (variant === 'plain') return 'tap';
   if (textFaces.some((face) => face === variant)) {
     // The text face inherits the native submit default. Icon actions use type=button.
     return iconSizes.some((iconSize) => iconSize === size) ? 'tap' : 'form';

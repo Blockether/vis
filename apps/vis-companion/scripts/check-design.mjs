@@ -104,6 +104,27 @@ async function checkCopySize(page) {
   }
 }
 
+async function checkChip(page) {
+  const example = page.locator('#chip [data-preview]');
+  const open = example.getByRole('button', { name: 'Image', exact: true });
+  const remove = example.getByRole('button', { name: 'Remove image' });
+  const chips = page.locator('#chip [data-slot="chip"], #mark-chip [data-slot="chip"]');
+  const sizes = await chips.evaluateAll(nodes => nodes.map(chip => {
+    const end = chip.querySelector('[data-slot="chip-remove"]');
+    const face = getComputedStyle(chip).backgroundColor;
+    const accent = getComputedStyle(end).backgroundColor;
+    return [chip.offsetHeight, end.offsetHeight, accent !== face && accent !== 'rgba(0, 0, 0, 0)'];
+  }));
+  assert.deepEqual(sizes.slice(0, 2), [[28, 28, true], [16, 16, true]]);
+  assert.deepEqual(sizes.slice(2), Array.from({ length: 3 }, () => [16, 16, true]));
+  await open.click();
+  assert(await example.getByText('Image opened').isVisible());
+  await remove.press('Enter');
+  assert.equal(await open.count(), 0);
+  await example.getByRole('button', { name: 'Restore image' }).click();
+  assert(await open.isVisible());
+}
+
 async function checkButtonIcons(page) {
   const rows = page.locator('#button [data-button-example]');
   assert.equal(await rows.count(), buttonLabels.length);
@@ -232,9 +253,10 @@ async function check(page) {
   const actions = page.locator('#button [data-sample] button');
   assert.equal(await actions.locator('button').count(), 0);
   assert.equal(await actions.locator('.lucide-copy').count(), 1);
-  assert.equal(await actions.locator('.lucide-x').count(), 2);
+  assert.equal(await actions.locator('.lucide-x').count(), 1);
   if (await page.evaluate(() => matchMedia('(pointer: coarse)').matches)) {
-    assert(await actions.evaluateAll(buttons => buttons.every(button => {
+    const targets = actions.or(page.locator('#chip [data-slot="chip"]').first().getByRole('button'));
+    assert(await targets.evaluateAll(buttons => buttons.every(button => {
       const r = button.getBoundingClientRect();
       button.scrollIntoView({ block: 'center' });
       const { x, y } = button.getBoundingClientRect();
@@ -247,9 +269,7 @@ async function check(page) {
     [28]);
   assert.deepEqual(await page.locator('#button [data-sample] > *').evaluateAll(nodes => nodes.map(n => n.offsetHeight)),
     buttonLabels.map(() => 28));
-  await page.locator('#button').getByRole('button', { name: 'Image', exact: true }).click();
-  await page.locator('#button').getByRole('button', { name: 'Remove image' }).click();
-  await page.locator('#button').getByRole('button', { name: 'Restore' }).click();
+  await checkChip(page);
   for (const id of ['button', 'input', 'search-input', 'select']) {
     assert((await page.locator('#' + id).getAttribute('data-roles')).split(' ').includes('--height-md'));
   }
@@ -406,7 +426,7 @@ async function check(page) {
   const labels = await page.locator('#button [data-variant-label]').evaluateAll(nodes =>
     nodes.map(node => ({ text: node.textContent, x: node.getBoundingClientRect().left, weight: Number(getComputedStyle(node).fontWeight) })));
   assert.deepEqual(labels.map(label => label.text), buttonLabels);
-  assert.equal(await actions.count(), labels.length + 1);
+  assert.equal(await actions.count(), labels.length);
   await checkIconPickers(page);
   const input = page.locator('#input [data-preview]');
   const note = input.locator('textarea');
@@ -578,6 +598,7 @@ try {
         await checkTouchAreas(page);
       }
       if (only.includes('Button')) await checkIconPickers(page);
+      if (only.includes('Chip')) await checkChip(page);
       assert.deepEqual(errors, []);
       console.log('Checked', device, theme);
       await page.close();

@@ -1,6 +1,6 @@
 import { designLabel } from '@/lib/paste';
 import { FileReferenceChip } from '@/components/FileReferenceChip';
-import { Button } from '@/components/Button';
+import { Chip } from '@/components/Chip';
 import { iconSize } from '@/lib/ui/classes';
 import { keepKeyboard } from '@/lib/keyboard';
 import { ImageIcon, PasteIcon, ViewOptionsIcon } from '@/components/Icons';
@@ -23,7 +23,7 @@ export type ComposerMarkCommands = {
 
 /**
  * A marker drawn in the message box, as it looks in a sent message: the label opens the
- * picture or the paste, × after the divider removes it. It sits in the text, so it is as wide as it looks.
+ * picture or the paste. The cross removes it without taking the keyboard.
  */
 export function MarkChip({
   mark, commands, onView,
@@ -37,8 +37,7 @@ export function MarkChip({
   const Icon = mark.kind === 'image' ? ImageIcon : design ? ViewOptionsIcon : PasteIcon;
   const label = mark.kind === 'image' ? 'Image' : design ?? 'Pasted';
   return (
-    <Button
-      variant="info"
+    <Chip
       size="inline"
       nativeClick
       leadingIcon={<Icon className={iconSize.chip} />}
@@ -46,15 +45,10 @@ export function MarkChip({
       title={mark.kind === 'image' ? 'Open and edit this picture' : design ?? 'Edit this paste'}
       onMouseDown={keepKeyboard}
       onClick={mark.kind === 'image' ? onView : () => commands.openPaste(mark.id)}
-      trailingAction={{
-        nativeClick: true,
-        'aria-label': `Remove ${mark.name}`,
-        title: 'Remove',
-        onMouseDown: keepKeyboard,
-        onClick: () => (mark.kind === 'image' ? commands.removeAttachment(mark.id) : commands.removePaste(mark.id)),
-      }}
+      removeLabel={`Remove ${mark.name}`}
+      onRemove={() => (mark.kind === 'image' ? commands.removeAttachment(mark.id) : commands.removePaste(mark.id))}
     >
-      <span className="max-w-[46vw] truncate">{label}</span>
-    </Button>
+      <span className="block max-w-[46vw] truncate">{label}</span>
+    </Chip>
   );
 }

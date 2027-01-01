@@ -34,7 +34,6 @@ import { Spinner } from '@/components/Spinner';
 import { useCopy, copyStatus, type ClipboardSource, type ClipboardFormat } from './use-copy';
 import { AlertIcon, CheckIcon, CopyIcon, ImageIcon, ChevronIcon, CloseIcon, SidebarIcon } from '@/components/Icons';
 import { buttonControlClass, iconSize } from '@/lib/ui/classes';
-import { inlineChip } from '@/lib/ui/inline-chip-variants';
 import { buttonVariants, getButtonBehavior } from './button-variants';
 
 // Controls with their own gestures use the native event handlers unchanged.
@@ -154,7 +153,6 @@ const ButtonFace = forwardRef<HTMLButtonElement, ButtonProps>(function ButtonFac
 
   const tab = props.role === 'tab';
   const selected = props['aria-selected'] === true;
-  const inline = face === 'info' && size === 'inline';
   const style = buttonVariants({ variant: face, size, align });
   const primary = (
     <ButtonBase
@@ -163,16 +161,14 @@ const ButtonFace = forwardRef<HTMLButtonElement, ButtonProps>(function ButtonFac
       data-slot="button"
       data-action={face === 'close' || face === 'sidebar' ? face : undefined}
       title={face === 'close' ? props['aria-label'] : undefined}
-      data-shaped={!trailingAction && (behavior === 'form' || (face === 'info' && !inline)) || undefined}
+      data-shaped={!trailingAction && behavior === 'form' || undefined}
       type={type ?? defaultType}
       disabled={disabled}
       className={cn(
-        inline ? inlineChip() : style,
+        style,
         hasIcons && 'inline-flex items-center justify-center gap-(--layout-xs)',
-        trailingAction && !tab && !inline && '-my-(--layout-pixel) h-auto min-h-0 self-stretch pr-0 sm:pr-0 mouse:min-h-0',
+        trailingAction && !tab && '-my-(--layout-pixel) h-auto min-h-0 self-stretch pr-0 sm:pr-0 mouse:min-h-0',
         trailingAction && !tab && 'min-w-0 flex-1 border-0 bg-transparent focus-visible:ring-inset',
-        inline && trailingAction && 'pr-(--layout-xs)',
-        inline && 'hover:underline active:opacity-(--hover-opacity)',
         className,
       )}
       {...handlers}
@@ -185,8 +181,8 @@ const ButtonFace = forwardRef<HTMLButtonElement, ButtonProps>(function ButtonFac
 
   // Separate native buttons keep keyboard activation and pointer events independent.
   return (
-    <span data-button-group data-shaped={(!tab && !inline) || undefined} className={cn(
-      tab ? 'flex max-w-48 shrink-0' : inline ? inlineChip({ editing: true, split: true })
+    <span data-button-group data-shaped={!tab || undefined} className={cn(
+      tab ? 'flex max-w-48 shrink-0'
         : [style, 'inline-flex items-stretch p-0 sm:px-0 pointer-coarse:after:content-none'],
       tab && selected && 'bg-accent',
     )}>
@@ -200,11 +196,11 @@ const ButtonFace = forwardRef<HTMLButtonElement, ButtonProps>(function ButtonFac
           'relative inline-flex shrink-0 items-center justify-center enabled:hover:opacity-(--hover-opacity) enabled:active:opacity-(--hover-opacity) app-focus-ring',
           tab && 'pr-(--layout-compact) pointer-coarse:after:absolute pointer-coarse:after:inset-y-0 pointer-coarse:after:right-0 pointer-coarse:after:w-9',
           tab && (selected ? 'text-accent-foreground' : 'text-dialog-hint'),
-          !tab && (inline ? 'h-4 w-6 mouse:w-(--layout-lg)' : '-my-(--layout-pixel) pl-(--layout-xs) pr-(--layout-button-inset) sm:pr-(--layout-button-wide-inset) pointer-coarse:vertical-target'),
+          !tab && '-my-(--layout-pixel) pl-(--layout-xs) pr-(--layout-button-inset) sm:pr-(--layout-button-wide-inset) pointer-coarse:vertical-target',
         )}
       >
         {trailingIcon ? <span className="inline-flex" aria-hidden="true">{trailingIcon}</span>
-          : <CloseIcon className={inline ? iconSize.chip : tab ? iconSize.action : iconSize.mark} />}
+          : <CloseIcon className={tab ? iconSize.action : iconSize.mark} />}
       </Button>
     </span>
   );

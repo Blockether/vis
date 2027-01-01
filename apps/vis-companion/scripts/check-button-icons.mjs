@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 
-export const buttonLabels = ['default', 'outline', 'cancel', 'danger', 'info'];
+export const buttonLabels = ['default', 'outline', 'cancel', 'danger'];
 
 export async function checkIconPickers(page) {
   // Finish scrolling before opening a picker. Scrolling dismisses a popover.
