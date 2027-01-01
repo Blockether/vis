@@ -85,15 +85,18 @@ impl NativeHttp {
         let client = self.client().await.map_err(|_| PortError::Unavailable)?;
         let (mut response, mut wire) = client.public_https(request).await?;
         let mut bytes = Vec::new();
-        if response.status == 200 {
-            while let Some(chunk) =
-                std::future::poll_fn(|cx| wire.poll_body(&mut response.body, cx)).await?
-            {
-                if chunk.len() > limit.saturating_sub(bytes.len()) {
+        while let Some(chunk) =
+            std::future::poll_fn(|cx| wire.poll_body(&mut response.body, cx)).await?
+        {
+            if chunk.len() > limit.saturating_sub(bytes.len()) {
+                if response.status == 200 {
                     return Err(PortError::LimitExceeded);
                 }
-                bytes.extend(chunk);
+                // The status is the answer. Its page is only an extra.
+                bytes.clear();
+                break;
             }
+            bytes.extend(chunk);
         }
         Ok((response.status, response.headers, bytes))
     }
