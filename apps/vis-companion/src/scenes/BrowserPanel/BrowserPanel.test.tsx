@@ -224,6 +224,7 @@ it('offers one device list and changes size without replacing the live frame', (
   enter('https://render.test');
   const first = page();
   click('Toggle device toolbar');
+  expect(screen.getByText('Dimensions:')).toHaveClass('emphasis-heading');
   fireEvent.click(screen.getByRole('combobox', { name: 'Dimensions' }));
   fireEvent.click(screen.getByRole('option', { name: 'iPhone 15 Pro' }));
   expect(first).toHaveStyle({ width: '393px', height: '852px' });
