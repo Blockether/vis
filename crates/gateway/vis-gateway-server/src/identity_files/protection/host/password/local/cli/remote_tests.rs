@@ -1,6 +1,7 @@
 use super::*;
+use crate::endpoint::RemoteEndpoint;
 use crate::identity_files::{bootstrap::ProtectionPins, write_failures};
-use std::{fs, net::SocketAddr, path::PathBuf};
+use std::{fs, path::PathBuf};
 use vis_crypto::IdentityId;
 
 struct Scratch(PathBuf);
@@ -31,7 +32,7 @@ fn remote_vault_retains_the_pending_target_and_independent_device_across_unlocks
     fn require_thread_safe<T: Send + Sync>(_: &T) {}
     let vault = unlock();
     require_thread_safe(&vault);
-    let address: SocketAddr = "127.0.0.1:6789".parse().unwrap();
+    let address: RemoteEndpoint = "127.0.0.1:6789".parse().unwrap();
     assert!(matches!(vault.load("office"), Err(Conflict)));
     for alias in [
         "",
@@ -43,11 +44,11 @@ fn remote_vault_retains_the_pending_target_and_independent_device_across_unlocks
         "127.0.0.1:6789",
     ] {
         assert_eq!(
-            vault.create(alias, address, [1; 32], [2; 32]),
+            vault.create(alias, &address, [1; 32], [2; 32]),
             Err(Conflict)
         );
     }
-    let create = |vault: &RemoteVault, alias| vault.create(alias, address, [1; 32], [2; 32]);
+    let create = |vault: &RemoteVault, alias| vault.create(alias, &address, [1; 32], [2; 32]);
     create(&vault, "office").unwrap();
     create(&vault, "other-2").unwrap();
     let (_, expected, _, evidence) = vault.load("office").unwrap();
@@ -68,12 +69,12 @@ fn remote_vault_retains_the_pending_target_and_independent_device_across_unlocks
     let vault = unlock();
     create(&vault, "office").unwrap();
     assert_eq!(
-        vault.create("office", address, [3; 32], [2; 32]),
+        vault.create("office", &address, [3; 32], [2; 32]),
         Err(Conflict)
     );
     let new_address = "[::1]:6790".parse().unwrap();
     assert_eq!(
-        vault.create("office", new_address, [1; 32], [2; 32]),
+        vault.create("office", &new_address, [1; 32], [2; 32]),
         Err(Conflict)
     );
     let (saved_address, saved_target, _, _) = vault.load("office").unwrap();
@@ -94,11 +95,13 @@ fn remote_vault_retains_the_pending_target_and_independent_device_across_unlocks
 fn remote_vault_competing_creates_only_allow_one_pin() {
     let (_scratch, files, pair) = fixture();
     let vault = RemoteVault::bind(&files, pair, &[31; 32]).unwrap();
-    let address = std::net::SocketAddrV6::new(std::net::Ipv6Addr::LOCALHOST, 6789, 3, 5).into();
+    let address = RemoteEndpoint::Loopback(
+        std::net::SocketAddrV6::new(std::net::Ipv6Addr::LOCALHOST, 6789, 3, 5).into(),
+    );
     let go = std::sync::Barrier::new(2);
     let attempt = |gateway| {
         go.wait();
-        vault.create("office", address, [gateway; 32], [2; 32])
+        vault.create("office", &address, [gateway; 32], [2; 32])
     };
     std::thread::scope(|s| {
         let one = s.spawn(|| attempt(1));
@@ -118,8 +121,8 @@ fn remote_vault_forget_retries_durability_and_only_removes_that_alias() {
     let (scratch, files, pair) = fixture();
     let vault = RemoteVault::bind(&files, pair, &[31; 32]).unwrap();
     let address = "127.0.0.1:6789".parse().unwrap();
-    vault.create("office", address, [1; 32], [2; 32]).unwrap();
-    vault.create("home", address, [3; 32], [4; 32]).unwrap();
+    vault.create("office", &address, [1; 32], [2; 32]).unwrap();
+    vault.create("home", &address, [3; 32], [4; 32]).unwrap();
     let old = vault.load("office").unwrap().1;
     let other = vault.load("home").unwrap().1;
     assert_eq!(vault.forget("../home"), Err(Conflict));
@@ -134,7 +137,7 @@ fn remote_vault_forget_retries_durability_and_only_removes_that_alias() {
     assert!(matches!(vault.load("office"), Err(Conflict)));
     assert_eq!(vault.load("home").unwrap().1, other);
 
-    vault.create("office", address, [1; 32], [2; 32]).unwrap();
+    vault.create("office", &address, [1; 32], [2; 32]).unwrap();
     assert_ne!(vault.load("office").unwrap().1.client, old.client);
 }
 
@@ -145,7 +148,7 @@ fn remote_vault_rechecks_durability_after_ambiguous_publication() {
     let create = || {
         vault.create(
             "office",
-            "127.0.0.1:6789".parse().unwrap(),
+            &"127.0.0.1:6789".parse().unwrap(),
             [1; 32],
             [2; 32],
         )
@@ -156,5 +159,39 @@ fn remote_vault_rechecks_durability_after_ambiguous_publication() {
     assert!(matches!(vault.load("office"), Err(StoreError::Unreadable)));
     let target = vault.load("office").unwrap().1;
     create().unwrap();
+    assert_eq!(vault.load("office").unwrap().1, target);
+}
+
+#[test]
+fn remote_vault_pins_https_origin_and_identity_across_unlock() {
+    let (scratch, files, pair) = fixture();
+    let unlock = || RemoteVault::bind(&files, pair, &[31; 32]).unwrap();
+    let address = "https://Office.Example:443/".parse().unwrap();
+    unlock()
+        .create("office", &address, [1; 32], [2; 32])
+        .unwrap();
+    let vault = unlock();
+    let (saved, target, _, _) = vault.load("office").unwrap();
+    assert_eq!(saved, "https://office.example".parse().unwrap());
+    let bytes = fs::read(scratch.0.join("remote.cli.office")).unwrap();
+    assert!(
+        !bytes
+            .windows(b"office.example".len())
+            .any(|s| s == b"office.example")
+    );
+    for changed in [
+        "https://other.example",
+        "https://office.example:8443",
+        "127.0.0.1:7891",
+    ] {
+        assert_eq!(
+            vault.create("office", &changed.parse().unwrap(), [1; 32], [2; 32]),
+            Err(Conflict)
+        );
+    }
+    assert_eq!(
+        vault.create("office", &saved, [3; 32], [2; 32]),
+        Err(Conflict)
+    );
     assert_eq!(vault.load("office").unwrap().1, target);
 }

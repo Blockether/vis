@@ -5,6 +5,7 @@
 | `core-foundation` | Own Keychain query values and results | Existing locked crate, small macOS wrappers |
 | `security-framework-sys` | Store device-local wrapping keys without prompts | Existing locked bindings to the macOS system framework |
 | `vis-crypto` | Verify local bootstrap identities | Optional; adds both signature backends and JSON proofs on Unix |
+| `vis-transport` | Verify HTTPS for REMOTE CLI enrollment and requests | Optional Unix bootstrap. Reuses the existing Rustls and platform verifier stack |
 | `image` | Scale model input and normalize MCP favicons | Existing locked crate; PNG, JPEG, GIF and WebP plus ICO and its BMP decoder |
 | `argon2` | Derive a wrapping key only on explicit passphrase use | Optional Unix bootstrap. Adds `argon2` and `blake2` (79 KiB compressed source); 64 MiB scratch per derivation, one at a time |
 | `zeroize` | Clear identity wrapping keys and plaintext buffers on drop | Existing locked crate; small buffer wipe routines on Unix |

@@ -3884,6 +3884,7 @@ dependencies = [
  "vis-store-sqlite",
  "vis-testkit",
  "vis-tools",
+ "vis-transport",
  "windows-sys 0.61.2",
  "zeroize",
 ]

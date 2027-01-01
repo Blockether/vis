@@ -1,11 +1,12 @@
 //! The verified LOCAL socket is the only entry. Never accept a destination on
 //! a data request. Each paired name has its own generation and logout state.
-use super::super::{Body, Header, WireBody, ingress};
+use super::super::{Body, Header, WireBody};
 use crate::{
     client_proof::{
         native::{NativeClient, remote::Channel},
         portal::unhex,
     },
+    endpoint::RemoteEndpoint,
     identity_files::protection::host::password::local::cli::RemoteVault,
     local_agent::valid_alias,
 };
@@ -16,10 +17,7 @@ use hyper::{
     header::{self, HeaderValue},
 };
 use std::{collections::BTreeMap, net::SocketAddr, sync::Arc};
-use tokio::{
-    net::TcpStream,
-    sync::{Mutex, mpsc, oneshot, watch},
-};
+use tokio::sync::{Mutex, mpsc, oneshot, watch};
 use zeroize::Zeroizing;
 
 type Payload = UnsyncBoxBody<Bytes, hyper::Error>;
@@ -36,7 +34,7 @@ fn text(value: String) -> Reply {
 }
 
 struct Offer {
-    address: SocketAddr,
+    address: RemoteEndpoint,
     gateway: [u8; 32],
     human: [u8; 32],
     secret: Zeroizing<[u8; 32]>,
@@ -44,12 +42,8 @@ struct Offer {
 impl Offer {
     fn parse(line: &str, local: SocketAddr) -> Option<Self> {
         let (endpoint, code) = line.split_once(" vis-remote:")?;
-        let address: SocketAddr = endpoint.parse().ok()?;
-        if !address.ip().is_loopback()
-            || address.port() == 0
-            || address == local
-            || address.to_string() != endpoint
-        {
+        let address: RemoteEndpoint = endpoint.parse().ok()?;
+        if address == RemoteEndpoint::Loopback(local) {
             return None;
         }
         let mut fields = code.split(':');
@@ -115,7 +109,7 @@ struct Command {
 }
 type Updates = mpsc::UnboundedSender<Option<watch::Receiver<()>>>;
 struct Seat {
-    address: SocketAddr,
+    address: RemoteEndpoint,
     commands: mpsc::Sender<Command>,
     admission: watch::Sender<()>,
 }
@@ -149,7 +143,7 @@ impl Drop for Session<'_> {
 /// drops every sender, so idle workers sign out and release their signing key.
 fn run(
     mut commands: mpsc::Receiver<Command>,
-    address: SocketAddr,
+    address: RemoteEndpoint,
     target: crate::client_proof::enrollment::Target,
     keys: vis_crypto::jws::SigningPair,
 ) {
@@ -184,9 +178,7 @@ fn run(
                 continue;
             }
         } else {
-            let Ok(channel) = Channel::new(address) else {
-                continue;
-            };
+            let channel = Channel::new(address.clone());
             let Ok(client) = NativeClient::login(channel, target, [0; 3], &keys) else {
                 continue;
             };
@@ -268,10 +260,13 @@ impl Pool {
         name: &str,
         operation: Operation,
         updates: &Updates,
-    ) -> Option<(SocketAddr, oneshot::Receiver<ResultKind>)> {
+    ) -> Option<(RemoteEndpoint, oneshot::Receiver<ResultKind>)> {
         let mut seats = self.seats.lock().await;
         if let Some(existing) = seats.get(name) {
-            return Some((existing.address, existing.enqueue(operation, updates)?));
+            return Some((
+                existing.address.clone(),
+                existing.enqueue(operation, updates)?,
+            ));
         }
         if seats.len() >= 16 {
             return None;
@@ -283,9 +278,10 @@ impl Pool {
             .ok()?
             .ok()?;
         let (commands, rx) = mpsc::channel(16);
-        tokio::task::spawn_blocking(move || run(rx, address, target, keys));
+        let worker = address.clone();
+        tokio::task::spawn_blocking(move || run(rx, worker, target, keys));
         let seat = Seat {
-            address,
+            address: address.clone(),
             commands,
             admission: watch::channel(()).0,
         };
@@ -300,7 +296,7 @@ impl Pool {
         let number = tokio::task::spawn_blocking(move || {
             let _guard = guard;
             vault
-                .create(&name, offer.address, offer.gateway, offer.human)
+                .create(&name, &offer.address, offer.gateway, offer.human)
                 .ok()?;
             let (address, target, keys, evidence) = vault.load(&name).ok()?;
             if address != offer.address
@@ -311,7 +307,6 @@ impl Pool {
             }
             drop(table);
             Channel::new(address)
-                .ok()?
                 .enroll(target, &keys, &evidence, *offer.secret)
                 .ok()
         })
@@ -385,15 +380,19 @@ impl Drop for Pump {
     }
 }
 
-async fn forward(mut req: Request<Incoming>, address: SocketAddr, permit: Permit) -> Option<Reply> {
+async fn forward(
+    mut req: Request<Incoming>,
+    address: RemoteEndpoint,
+    permit: Permit,
+) -> Option<Reply> {
     let Permit { header, done } = permit;
     req.headers_mut()
-        .insert(header::HOST, ingress::authority(address).parse().ok()?);
+        .insert(header::HOST, address.authority().parse().ok()?);
     req.headers_mut()
         .insert(Header::Authorization.name(), header);
     req.headers_mut()
         .insert(header::CONNECTION, HeaderValue::from_static("close"));
-    let stream = TcpStream::connect(address).await.ok()?;
+    let stream = address.connect().await.ok()?;
     let (response, driver) =
         crate::client::send_http(stream, req, &hyper::client::conn::http1::Builder::new())
             .await
@@ -438,7 +437,7 @@ mod tests {
         assert!(logout.reply.is_closed() && matches!(logout.operation, Operation::Logout));
     }
     #[test]
-    fn remote_offers_are_confined_to_another_loopback_endpoint() {
+    fn remote_offers_require_https_or_another_loopback_endpoint() {
         let local = "127.0.0.1:7890".parse().unwrap();
         let code = format!(
             "vis-remote:{}:{}:{}",
@@ -448,6 +447,18 @@ mod tests {
         );
         assert!(Offer::parse(&format!("127.0.0.1:7891 {code}"), local).is_some());
         for host in [
+            "https://office.example",
+            "https://[::1]:8443",
+            "https://10.1.2.3",
+        ] {
+            assert!(Offer::parse(&format!("{host} {code}"), local).is_some());
+        }
+        for host in [
+            "http://office.example",
+            "https://office.example/path",
+            "https://user@office.example",
+            "https://office.example?other",
+            "https://office.example#other",
             "127.0.0.1:7890",
             "127.0.0.1:0",
             "localhost:7891",

@@ -1,16 +1,16 @@
-//! One-shot HTTP exchanges with the loopback endpoint selected by the launcher.
+//! Single-origin HTTP exchanges for paired REMOTE devices.
 
 use super::{
     ClientPurpose, Context, Invalid, NativeClient, Pinned, Purpose, SigningPair, Surface, Target,
     Zeroizing, hex, millis,
 };
-use crate::identity_files::bootstrap::verify_genesis;
+use crate::{
+    endpoint::{Endpoint, RemoteEndpoint},
+    identity_files::bootstrap::verify_genesis,
+};
 use http_body_util::Full;
 use hyper::{Request, StatusCode, body::Bytes, client::conn::http1, header::HeaderValue};
-use std::{
-    net::SocketAddr,
-    time::{Duration, SystemTime},
-};
+use std::time::{Duration, SystemTime};
 use tokio::net::TcpStream;
 use vis_contract::identity::{
     LOGIN_BEGIN_PATH, LOGIN_FINISH_PATH, LOGIN_RENEW_PATH, LOGOUT_PATH, LoginChallenge,
@@ -29,18 +29,59 @@ const MAX_REQUEST: usize = 384 * 1024;
 const MAX_BODY: usize = 16 * 1024;
 const MAX_HEAD: usize = 8 * 1024;
 
-/// The launcher must supply a trusted loopback listener or authenticated tunnel.
-/// Loopback HTTP does not authenticate the gateway. The enrollment secret is
-/// sent before the client checks the pins in the unsigned challenge it will sign.
+/// A direct connection to the pinned origin. No redirects, ambient proxy or
+/// cleartext fallback. The application still verifies the gateway identity.
+pub(crate) trait Wire: tokio::io::AsyncRead + tokio::io::AsyncWrite + Send + Unpin {}
+impl<T: tokio::io::AsyncRead + tokio::io::AsyncWrite + Send + Unpin> Wire for T {}
+
+impl RemoteEndpoint {
+    pub(crate) fn authority(&self) -> String {
+        match self {
+            Self::Loopback(address) => crate::server::ingress::authority(*address),
+            Self::Https(origin) => origin.to_string().trim_start_matches("https://").to_owned(),
+        }
+    }
+
+    pub(crate) async fn connect(&self) -> std::io::Result<Box<dyn Wire>> {
+        tokio::time::timeout(TIMEOUT, self.dial()).await?
+    }
+
+    async fn dial(&self) -> std::io::Result<Box<dyn Wire>> {
+        match self {
+            Self::Loopback(address) if address.ip().is_loopback() && address.port() != 0 => {
+                Ok(Box::new(TcpStream::connect(address).await?))
+            }
+            Self::Loopback(_) => Err(std::io::Error::other("Invalid local endpoint")),
+            Self::Https(origin) => {
+                let connector = tokio::task::spawn_blocking(vis_transport::tls::system).await??;
+                let (host, socket) = match origin.endpoint() {
+                    Endpoint::Ip(ip) => (ip.ip().to_string(), TcpStream::connect(ip).await?),
+                    Endpoint::Dns {
+                        absolute_name,
+                        port,
+                    } => {
+                        let name = absolute_name.trim_end_matches('.');
+                        (
+                            name.to_owned(),
+                            TcpStream::connect((absolute_name.as_str(), *port)).await?,
+                        )
+                    }
+                };
+                let tls = vis_transport::tls::Connector::new(connector)
+                    .connect(&host, socket, vis_transport::tls::Protocol::Http1)
+                    .await?;
+                Ok(Box::new(tls))
+            }
+        }
+    }
+}
+
 /// Run blocking calls outside the async executor.
-pub(crate) struct Channel(SocketAddr);
+pub(crate) struct Channel(RemoteEndpoint);
 
 impl Channel {
-    pub(crate) fn new(address: SocketAddr) -> Result<Self, Invalid> {
-        if !address.ip().is_loopback() || address.port() == 0 {
-            return Err(Invalid);
-        }
-        Ok(Self(address))
+    pub(crate) fn new(address: RemoteEndpoint) -> Self {
+        Self(address)
     }
 
     pub(crate) fn enroll(
@@ -75,7 +116,7 @@ impl Pinned for Channel {
         {
             return Err(Invalid);
         }
-        let authority = crate::server::ingress::authority(self.0);
+        let authority = self.0.authority();
         let mut request = Request::post(path)
             .header(Header::Host.name(), authority)
             .header(Header::Connection.name(), "close")
@@ -92,7 +133,7 @@ impl Pinned for Channel {
             .body(Full::new(Bytes::from_owner(Zeroizing::new(body.to_vec()))))
             .map_err(|_| Invalid)?;
         crate::client::exchange_http(TIMEOUT, async {
-            send(self.0, request)
+            send(&self.0, request)
                 .await
                 .map_err(|_| std::io::Error::other("Invalid identity reply"))
         })
@@ -100,9 +141,8 @@ impl Pinned for Channel {
     }
 }
 
-async fn send(address: SocketAddr, request: Request<Full<Bytes>>) -> Result<Vec<u8>, Invalid> {
-    // One direct TCP connection. No DNS, proxy, redirects, retries or pool.
-    let socket = TcpStream::connect(address).await.map_err(|_| Invalid)?;
+async fn send(address: &RemoteEndpoint, request: Request<Full<Bytes>>) -> Result<Vec<u8>, Invalid> {
+    let socket = address.connect().await.map_err(|_| Invalid)?;
     let mut config = http1::Builder::new();
     config.max_buf_size(MAX_HEAD).max_headers(32);
     let (reply, _driver) = crate::client::send_http(socket, request, &config)
@@ -212,15 +252,45 @@ mod tests {
     use vis_crypto::IdentityId;
 
     #[test]
-    fn remote_channel_only_uses_nonzero_loopback() {
+    fn remote_channel_only_allows_plaintext_on_nonzero_loopback() {
         for address in ["0.0.0.0:80", "192.0.2.1:80", "127.0.0.1:0", "[::]:80"] {
-            assert!(Channel::new(address.parse().unwrap()).is_err());
+            assert!(address.parse::<RemoteEndpoint>().is_err());
         }
         for address in ["127.0.0.1:80", "[::1]:80"] {
-            assert!(Channel::new(address.parse().unwrap()).is_ok());
+            assert!(address.parse::<RemoteEndpoint>().is_ok());
         }
     }
 
+    #[tokio::test]
+    async fn remote_channel_never_sends_plaintext_on_tls_failure() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        let endpoint = format!("https://{address}").parse().unwrap();
+        let client = tokio::task::spawn_blocking(move || {
+            Channel::new(endpoint).post(DEVICE_BEGIN, None, b"synthetic-offer")
+        });
+        tokio::time::timeout(TIMEOUT, async {
+            let (mut socket, _) = listener.accept().await.unwrap();
+            let mut header = [0; 5];
+            socket.read_exact(&mut header).await.unwrap();
+            assert_eq!(header[0], 22); // TLS handshake
+            let mut hello = vec![0; usize::from(u16::from_be_bytes([header[3], header[4]]))];
+            socket.read_exact(&mut hello).await.unwrap();
+            socket.write_all(b"HTTP/1.1 200 OK\r\n\r\n").await.unwrap();
+            let mut rest = Vec::new();
+            let _ = socket.read_to_end(&mut rest).await;
+            assert!(!rest.windows(4).any(|s| s == b"POST"));
+        })
+        .await
+        .unwrap();
+        assert_eq!(client.await.unwrap(), Err(Invalid));
+        let listener = listener.into_std().unwrap();
+        assert_eq!(
+            listener.accept().unwrap_err().kind(),
+            std::io::ErrorKind::WouldBlock
+        );
+    }
     fn reply(status: &str, body: &[u8]) -> Result<Vec<u8>, Invalid> {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let address = listener.local_addr().unwrap();
@@ -241,9 +311,11 @@ mod tests {
                 write!(socket, "HTTP/1.1 {status}\r\ncontent-type: application/json\r\ncontent-length: {}\r\nlocation: http://{address}/other\r\nconnection: close\r\n\r\n", body.len()).unwrap();
                 let _ = socket.write_all(body);
             });
-            Channel::new(address)
-                .unwrap()
-                .post(SESSION_PATH, Some("Vis-Identity fixture"), b"{}")
+            Channel::new(RemoteEndpoint::Loopback(address)).post(
+                SESSION_PATH,
+                Some("Vis-Identity fixture"),
+                b"{}",
+            )
         })
     }
 

@@ -5,6 +5,7 @@ use super::{
 };
 use crate::{
     client_proof::enrollment::Target,
+    endpoint::RemoteEndpoint,
     identity_files::{Folder, Prepared, READ, WrappingKey, open_at, protection::Authenticated},
     local_agent::valid_alias,
 };
@@ -24,9 +25,10 @@ pub(crate) struct RemoteVault {
 }
 
 // Keep IPv6 scope and flow info: SocketAddr's serde representation is lossy.
-#[derive(Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase", deny_unknown_fields)]
 enum Address {
+    Https(String),
     V4 {
         ip: Ipv4Addr,
         port: u16,
@@ -39,14 +41,15 @@ enum Address {
     },
 }
 
-impl From<SocketAddr> for Address {
-    fn from(value: SocketAddr) -> Self {
+impl From<&RemoteEndpoint> for Address {
+    fn from(value: &RemoteEndpoint) -> Self {
         match value {
-            SocketAddr::V4(addr) => Self::V4 {
+            RemoteEndpoint::Https(origin) => Self::Https(origin.to_string()),
+            RemoteEndpoint::Loopback(SocketAddr::V4(addr)) => Self::V4 {
                 ip: *addr.ip(),
                 port: addr.port(),
             },
-            SocketAddr::V6(addr) => Self::V6 {
+            RemoteEndpoint::Loopback(SocketAddr::V6(addr)) => Self::V6 {
                 ip: *addr.ip(),
                 port: addr.port(),
                 flowinfo: addr.flowinfo(),
@@ -56,21 +59,50 @@ impl From<SocketAddr> for Address {
     }
 }
 
-impl From<Address> for SocketAddr {
-    fn from(value: Address) -> Self {
-        match value {
-            Address::V4 { ip, port } => SocketAddrV4::new(ip, port).into(),
-            Address::V6 {
+#[test]
+fn remote_vault_preserves_loopback_records() {
+    for (record, expected) in [
+        (r#"{"v4":{"ip":"127.0.0.1","port":7891}}"#, "127.0.0.1:7891"),
+        (
+            r#"{"v6":{"ip":"::1","port":7892,"flowinfo":0,"scope_id":0}}"#,
+            "[::1]:7892",
+        ),
+    ] {
+        let address: Address = serde_json::from_str(record).unwrap();
+        let endpoint = address.endpoint().unwrap();
+        assert_eq!(endpoint, expected.parse().unwrap());
+        assert_eq!(
+            vis_codec::json::to_vec(&Address::from(&endpoint)).unwrap(),
+            record.as_bytes()
+        );
+    }
+}
+
+impl Address {
+    fn endpoint(self) -> Result<RemoteEndpoint, StoreError> {
+        let address: SocketAddr = match self {
+            Self::Https(origin) => {
+                return crate::endpoint::HttpsOrigin::parse(&origin)
+                    .filter(|parsed| parsed.to_string() == origin)
+                    .map(RemoteEndpoint::Https)
+                    .ok_or(Corrupt);
+            }
+            Self::V4 { ip, port } => SocketAddrV4::new(ip, port).into(),
+            Self::V6 {
                 ip,
                 port,
                 flowinfo,
                 scope_id,
             } => SocketAddrV6::new(ip, port, flowinfo, scope_id).into(),
+        };
+        if !address.ip().is_loopback() || address.port() == 0 {
+            return Err(Corrupt);
         }
+        Ok(RemoteEndpoint::Loopback(address))
     }
 }
 
-#[derive(Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Pins {
     address: Address,
@@ -156,7 +188,7 @@ impl RemoteVault {
     pub(crate) fn load(
         &self,
         alias: &str,
-    ) -> Result<(SocketAddr, Target, SigningPair, Vec<u8>), StoreError> {
+    ) -> Result<(RemoteEndpoint, Target, SigningPair, Vec<u8>), StoreError> {
         let (name, slot) = locate(alias)?;
         let wrapping = self.wrapping_key(slot)?;
         let op = wrapping.resolve(slot)?.ok_or(Locked)?;
@@ -174,7 +206,7 @@ impl RemoteVault {
         // A prior publication may have reached rename but failed directory sync.
         // Never release credentials for pairing until the name is durable.
         self.files.sync_dir()?;
-        Ok((pins.address.into(), target, key.keys, key.evidence))
+        Ok((pins.address.endpoint()?, target, key.keys, key.evidence))
     }
 
     /// The caller serializes forgetting with pairing and alias seat use.
@@ -189,7 +221,7 @@ impl RemoteVault {
     pub(crate) fn create(
         &self,
         alias: &str,
-        address: SocketAddr,
+        address: &RemoteEndpoint,
         gateway: [u8; 32],
         human: [u8; 32],
     ) -> Result<(), StoreError> {

@@ -74,13 +74,20 @@ requests. Preserve the exact `Host` (including a non-default port) and any
 `Origin`. Strip forwarding headers. Vis does not trust them. Keep the upstream
 HTTP listener private on numeric loopback. Vis cannot verify TLS at the proxy
 or identify the proxy by these headers. Trust the host and the proxy. This
-origin replaces the loopback authority; direct loopback clients, including the
-current REMOTE CLI, cannot use this configuration.
+origin replaces the loopback authority; direct loopback clients cannot use it.
 
-For REMOTE CLI, unlock LOCAL on the client. Use a separate, trusted loopback
-endpoint for each REMOTE. For another host use an authenticated tunnel.
-The existing pairing protocol sends the offer before any proof from the
-server. Loopback and an unsigned status reply do not authenticate a peer.
+For REMOTE CLI, unlock LOCAL on the client. Companion currently issues only
+numeric loopback offers. HTTPS offer generation is pending AUTH-HTTPS-04.
+The agent accepts an HTTPS origin. Check the first field of the
+pairing offer against the expected HTTPS origin before submitting it. The
+agent verifies the certificate and host with system trust before sending the
+offer or credentials. Install a private CA in the client system trust store
+if needed. The agent connects directly and does not follow redirects or
+fall back to HTTP. The encrypted alias pins the origin and device identities.
+For a numeric loopback offer, use a separate trusted endpoint for each REMOTE
+and an authenticated tunnel to another host. The pairing protocol sends the
+offer before any application-level proof from the server. Loopback and an
+unsigned status reply do not authenticate a peer.
 In the REMOTE owner browser, open My devices and
 choose Add CLI device. Run `vis --gateway office gateway pair` with the LOCAL
 executable. Paste the offer at the hidden prompt, compare the six digits and

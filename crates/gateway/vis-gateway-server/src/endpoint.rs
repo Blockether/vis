@@ -1,7 +1,7 @@
 //! Addresses are routing hints, not proof of gateway identity.
 use std::net::{Ipv4Addr, Ipv6Addr, SocketAddr};
 
-#[cfg_attr(test, derive(Debug, PartialEq, Eq))]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum Endpoint {
     Ip(SocketAddr),
     Dns { absolute_name: String, port: u16 },
@@ -62,9 +62,34 @@ mod https {
     use super::Endpoint;
     use std::fmt;
 
+    #[derive(Clone, Debug, Eq, PartialEq)]
+    pub(crate) enum RemoteEndpoint {
+        Loopback(std::net::SocketAddr),
+        Https(HttpsOrigin),
+    }
+
+    impl std::str::FromStr for RemoteEndpoint {
+        type Err = ();
+
+        fn from_str(input: &str) -> Result<Self, ()> {
+            if let Some(origin) = HttpsOrigin::parse(input) {
+                return Ok(Self::Https(origin));
+            }
+            let socket: std::net::SocketAddr = input.parse().map_err(|_| ())?;
+            if !socket.ip().is_loopback() || socket.port() == 0 || input != socket.to_string() {
+                return Err(());
+            }
+            Ok(Self::Loopback(socket))
+        }
+    }
+
+    #[derive(Clone, Debug, Eq, PartialEq)]
     pub(crate) struct HttpsOrigin(Endpoint);
 
     impl HttpsOrigin {
+        pub(crate) fn endpoint(&self) -> &Endpoint {
+            &self.0
+        }
         pub(crate) fn parse(input: &str) -> Option<Self> {
             let (scheme, address) = input.split_once("://")?;
             if !scheme.eq_ignore_ascii_case("https") {
@@ -117,4 +142,4 @@ mod https {
     }
 }
 #[cfg(any(target_os = "macos", target_os = "linux"))]
-pub(crate) use https::HttpsOrigin;
+pub(crate) use https::{HttpsOrigin, RemoteEndpoint};
