@@ -8,6 +8,10 @@ fn origin(address: &str) -> Option<(String, Uri)> {
     let text = address.contains("://").then_some(address)?;
     let url = advertised_url(text, 0).ok()?;
     let uri: Uri = url.parse().ok()?;
+    if uri.scheme_str() == Some("https") {
+        let origin = crate::endpoint::HttpsOrigin::parse(text)?;
+        return Some((origin.to_string(), uri));
+    }
     matches!(uri.path(), "" | "/").then_some((url, uri))
 }
 
@@ -74,7 +78,17 @@ pub(crate) fn reachable(options: &crate::Options, port: u16) -> std::io::Result<
 fn list(host: &str, advertised: Option<String>, port: u16) -> std::io::Result<Vec<String>> {
     let mut addresses = Vec::new();
     if let Some(address) = advertised {
-        addresses.push(advertised_url(&address, port)?);
+        if address
+            .trim_start()
+            .split_once("://")
+            .is_some_and(|(scheme, _)| scheme.eq_ignore_ascii_case("https"))
+        {
+            addresses.extend(
+                crate::endpoint::HttpsOrigin::parse(&address).map(|origin| origin.to_string()),
+            );
+        } else {
+            addresses.push(advertised_url(&address, port)?);
+        }
     }
     if loopback(host) {
         addresses.push(crate::server::url(host, port));
@@ -112,6 +126,61 @@ mod tests {
         assert_eq!(pages(offered(&known, Some(page)), "x").len(), 2);
         assert_eq!(offered(&known, Some(page))[..2], [public.as_str(), page]);
         assert_eq!(offered(std::slice::from_ref(&local), None)[0], local);
+    }
+
+    #[test]
+    fn https_links_use_one_canonical_origin() {
+        let links = pages(
+            [
+                "https://Office.Example:443/",
+                "https://office.example",
+                "https://[::1]:8443",
+                "https://100.64.0.10",
+                "https://user@office.example",
+                "https://office.example:0",
+                "https://office.example//",
+                "https://office.example?x",
+                "https://office.example#x",
+                "https://127.1",
+                "https://0x7f000001",
+                "https://bad_label.example",
+                "https://bad..example",
+                "https://%65xample.com",
+                "https://example.com:65536",
+            ],
+            "test",
+        );
+        assert_eq!(
+            links
+                .into_iter()
+                .map(|(address, link)| {
+                    assert_eq!(link.unwrap(), format!("{address}/#/identity?invite=test"));
+                    address
+                })
+                .collect::<Vec<_>>(),
+            [
+                "https://office.example",
+                "https://[::1]:8443",
+                "https://100.64.0.10"
+            ]
+        );
+    }
+
+    #[test]
+    fn owner_invitation_checks_https_before_trimming_slashes() {
+        let advertised = |url: &str| list("127.0.0.1", Some(url.to_owned()), 7890);
+        for url in ["https://office.example//", "https://example.test/vis/"] {
+            let known = advertised(url).unwrap();
+            let links = pages(known.iter().map(String::as_str), "test");
+            assert_eq!(links.len(), 1);
+            assert_eq!(links[0].0, "http://127.0.0.1:7890");
+            assert!(links[0].1.is_some());
+        }
+        let known = advertised("https://Office.Example:443/").unwrap();
+        assert_eq!(
+            pages(known.iter().map(String::as_str), "test")[0].0,
+            "https://office.example"
+        );
     }
 
     #[test]

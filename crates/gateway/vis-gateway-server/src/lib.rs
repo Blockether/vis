@@ -43,6 +43,8 @@ mod compat;
 pub mod config;
 mod discovery;
 mod disk;
+#[cfg(all(unix, feature = "identity-bootstrap"))]
+mod endpoint;
 mod events;
 #[cfg(all(unix, feature = "identity-bootstrap"))]
 #[cfg_attr(
