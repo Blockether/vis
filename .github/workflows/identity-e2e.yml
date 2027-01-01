@@ -1,0 +1,54 @@
+name: Identity E2E
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: '47 2 * * *'
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: read
+
+jobs:
+  identity:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    env:
+      CARGO_TARGET_DIR: ${{ github.workspace }}/target/identity-e2e
+      CARGO_BUILD_JOBS: 2
+      CARGO_PROFILE_DEV_DEBUG: 0
+      CARGO_PROFILE_TEST_DEBUG: 0
+      CARGO_INCREMENTAL: 0
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '24.24.0'
+          cache: npm
+          cache-dependency-path: apps/vis-companion/package-lock.json
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: . -> target/identity-e2e
+      - name: Prepare disposable LOCAL and browser tools
+        run: |
+          set -euo pipefail
+          work=$(mktemp -d "$HOME/identity-XXXXXXXX")
+          echo "WORK=$work" >> "$GITHUB_ENV"
+          echo "CHROMIUM=$(command -v google-chrome)" >> "$GITHUB_ENV"
+          google-chrome --version
+          sudo chmod -R go-w /usr/share/zoneinfo
+          curl -fsSL --retry 3 https://github.com/Blockether/spel/releases/download/v0.9.63/spel-linux-amd64 -o "$work/spel"
+          echo "2f8905161fecabdbace59af1f0e29785f32579fc43fa7d9c751a3541a0ea50c2  $work/spel" | sha256sum -c -
+          chmod 700 "$work/spel"
+          echo "$work" >> "$GITHUB_PATH"
+          rustup target add wasm32-unknown-unknown
+          npm ci --prefix apps/vis-companion
+      - name: Build and verify Identity E2E
+        env:
+          RESTARTS: ${{ github.event_name == 'schedule' && '10' || '0' }}
+        run: bash tools/testenv/identity-e2e "$WORK" --restarts "$RESTARTS"
+      # Never upload profiles, pairing links, raw browser logs or the store.
+      - name: Remove disposable identity data
+        if: always()
+        run: |
+          if [[ ${WORK:-} == "$HOME"/identity-???????? ]]; then rm -rf -- "$WORK"; fi

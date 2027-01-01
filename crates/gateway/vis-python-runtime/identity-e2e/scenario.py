@@ -1,0 +1,831 @@
+#!/usr/bin/env python3
+"""Run Identity E2E on an isolated Linux runner, never against a host gateway.
+
+Build both executables with VIS_BUILD_IDENTITY_ROOT set to the canonical
+WORK/fed/gateway path. Stage Companion beside Vis and the runtime packages in
+resources/runtimes beside Vis. Prepare the SDK virtualenv in the repository.
+Requires pexpect, Spel on PATH, and an absolute CHROMIUM executable path.
+Keep the work directory private; it contains browser profiles and screenshots.
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import re
+import shutil
+import signal
+import socket
+import stat
+import subprocess
+import sys
+from collections.abc import Callable, Iterator
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import contextmanager, redirect_stderr
+from importlib import import_module
+from mmap import ACCESS_READ, mmap
+from pathlib import Path
+from threading import Lock
+from time import monotonic, sleep
+from typing import TypedDict
+from uuid import uuid4
+
+import pexpect
+
+REPO = Path(__file__).resolve().parents[4]
+# Load the shared scripted adapter from the checkout, not the SDK package.
+sys.path.insert(0, str(REPO / "tools/testenv"))
+adapter = import_module("provider")
+PROMPT = adapter.TOOL
+TOOL = PROMPT.rstrip(".")
+HOST = "127.0.0.1"
+PORT = 7890
+ADDRESS = f"{HOST}:{PORT}"
+ORIGIN = f"http://{ADDRESS}"
+IDENTITY = f"{ORIGIN}/#/identity"
+DEVICE_LINK = re.escape(IDENTITY) + r"\?device=[a-f0-9]{64}(?![a-f0-9])"
+PASSPHRASE = "device recovery fixture passphrase"
+MEMBER = "Test Ada"
+MEMBER_PROMPT = "Ada personal calculation."
+OWNER_REPLY = "Verified the owner’s Python result: 42."
+MEMBER_REPLY = "Verified the member’s Python result: 42."
+COMPOSER = '[contenteditable="true"]'
+MODEL_SWITCH = '[role="switch"][aria-label^="Allow gateway models"]'
+FILES_BUTTON = '[aria-label="Files in Personal"]'
+SHARING_ACTIONS = f'section[aria-label="{MEMBER}"] [aria-label="Actions for Personal"]'
+DOWNLOAD_ROUTE = "/projects/files/download"
+
+
+class Failure(Exception):
+    """An error safe to print. Only pass scenario-authored messages."""
+
+
+def require(condition: object, message: str) -> None:
+    if not condition:
+        raise Failure(message)
+
+
+def wait_for(predicate: Callable[[], bool], message: str, timeout: float = 25) -> None:
+    deadline = monotonic() + timeout
+    while not predicate():
+        remaining = deadline - monotonic()
+        require(remaining > 0, message)
+        sleep(min(0.25, remaining))
+
+
+@contextmanager
+def stage(name: str) -> Iterator[None]:
+    try:
+        yield
+    except Failure as error:
+        raise Failure(f"{name}: {error}") from None
+    except pexpect.TIMEOUT:
+        raise Failure(f"{name}: terminal prompt timed out") from None
+    except pexpect.EOF:
+        raise Failure(f"{name}: terminal exited before the expected prompt") from None
+    except subprocess.TimeoutExpired:
+        raise Failure(f"{name}: command timed out") from None
+    except Exception as error:
+        # Terminal and subprocess exceptions can contain messages, credentials or URLs.
+        raise Failure(f"{name}: {type(error).__name__}") from None
+    print(f"PASS: {name}", flush=True)
+
+
+def check_port() -> None:
+    # Never probe or reuse a listener already running on the gateway port.
+    with socket.socket() as test:
+        test.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        try:
+            test.bind((HOST, PORT))
+        except OSError:
+            raise Failure("the isolated loopback port is not available") from None
+
+
+def executable(path: Path, label: str) -> Path:
+    path = path.resolve(strict=True)
+    require(path.is_file() and os.access(path, os.X_OK), label)
+    return path
+
+
+def check_build_pin(binary: Path, root: Path) -> None:
+    # Check before launching either artifact, not after the fixture writes its store.
+    with binary.open("rb") as file, mmap(file.fileno(), 0, access=ACCESS_READ) as data:
+        require(
+            data.find(os.fsencode(root)) >= 0,
+            "both executables must be built for this work directory’s identity root",
+        )
+
+
+def private_env(work: Path) -> dict[str, str]:
+    # Do not inherit host Vis configuration, provider keys, proxies or browser state.
+    env = {
+        key: os.environ[key] for key in ("PATH", "LANG", "LC_ALL") if key in os.environ
+    }
+    for key in (
+        "HOME",
+        "TMPDIR",
+        "XDG_CONFIG_HOME",
+        "XDG_DATA_HOME",
+        "XDG_CACHE_HOME",
+        "XDG_RUNTIME_DIR",
+        "XDG_STATE_HOME",
+    ):
+        path = work / key.lower()
+        path.mkdir(mode=0o700)
+        env[key] = str(path)
+    env.update(VIS_LOGIN_ENV="0", PYTHONUNBUFFERED="1")
+    return env
+
+
+@contextmanager
+def terminal(
+    binary: Path, args: list[str], env: dict[str, str]
+) -> Iterator[pexpect.spawn]:
+    # pexpect owns its PTY and process group. Never enable terminal logging.
+    child = pexpect.spawn(
+        str(binary),
+        args,
+        cwd=str(REPO),
+        env=env,
+        encoding="utf-8",
+        codec_errors="replace",
+        timeout=60,
+        echo=False,
+    )
+    child.delaybeforesend = None  # The prompts already guarantee readiness for input.
+    try:
+        yield child
+    finally:
+        try:
+            # Include workers left in the PTY process group, even after EOF.
+            if child.pid is not None and child.pid > 0:
+                os.killpg(child.pid, signal.SIGKILL)
+        except ProcessLookupError:
+            pass
+        finally:
+            child.close(force=True)
+
+
+class Browser:
+    def __init__(
+        self, spel: Path, chromium: Path, work: Path, name: str, env: dict[str, str]
+    ) -> None:
+        self.member = name == "member"
+        self.env = env
+        self.work = work
+        self.args = [
+            str(spel),
+            "--session",
+            f"{name}-{uuid4().hex[:8]}",
+            "--executable-path",
+            str(chromium),
+            "--profile",
+            str(work / name),
+        ]
+        self.active = False
+
+    def run(self, *args: str, timeout: float = 35) -> str:
+        result = subprocess.run(
+            [*self.args, *args],
+            cwd=REPO,
+            env=self.env,
+            capture_output=True,
+            text=True,
+            timeout=timeout,
+            errors="replace",
+        )
+        require(result.returncode == 0, f"Spel {args[0]} failed")
+        return result.stdout.strip()
+
+    @contextmanager
+    def session(self) -> Iterator[None]:
+        try:
+            yield
+        finally:
+            if self.active:
+                self.active = False
+                try:
+                    self.run("close", timeout=12)
+                except Exception:
+                    # Nothing printed by Spel, including errors, belongs in CI logs.
+                    raise Failure("could not close the isolated Spel session") from None
+
+    def open(self, url: str) -> None:
+        require(
+            url.startswith(f"{ORIGIN}/#/"),
+            "browser destination is not the fixture gateway",
+        )
+        self.active = True
+        self.run("open", url)
+
+    def button(self, name: str) -> None:
+        self.run("find", "role", "button", "click", "--name", name)
+
+    def text_click(self, text: str) -> None:
+        self.run("find", "text", text, "click")
+
+    def evaluate(self, code: str) -> str:
+        return self.run("eval-js", code)
+
+    def body(self) -> str:
+        return self.run("get", "text", "body")
+
+    def see(self, text: str, *, timeout: float = 25) -> None:
+        wait_for(lambda: text in self.body(), f"missing {text}", timeout)
+
+    def selector(self, selector: str) -> bool:
+        return (
+            self.evaluate(f"Boolean(document.querySelector({json.dumps(selector)}))")
+            == "true"
+        )
+
+    def checked(self, checked: bool) -> None:
+        expected = json.dumps("true" if checked else "false")
+        expr = f"document.querySelector({json.dumps(MODEL_SWITCH)})?.ariaChecked === {expected}"
+        wait_for(lambda: self.evaluate(expr) == "true", "unexpected model permission")
+
+    def copy(self, label: str) -> str:
+        self.evaluate(
+            "navigator.clipboard.writeText = async s => { window.identityE2eCopy = s }; true"
+        )
+        try:
+            self.button(label)
+            copied = self.evaluate("window.identityE2eCopy ?? ''")
+            return json.loads(copied) if copied.startswith('"') else copied
+        finally:
+            self.evaluate(
+                "delete navigator.clipboard.writeText; delete window.identityE2eCopy; true"
+            )
+
+    def screenshot(self, name: str) -> None:
+        self.run("screenshot", str(self.work / name))
+
+    def no_http_failures(self) -> None:
+        # The member cannot enumerate the owner's people directory.
+        exception = (
+            " && !(e.responseStatus === 403 && new URL(e.name).pathname === '/v1/identity/people')"
+            if self.member
+            else ""
+        )
+        has_errors = self.evaluate(
+            f"performance.getEntriesByType('resource').some(e => e.responseStatus >= 400{exception})"
+        )
+        require(has_errors == "false", "browser observed an unexpected HTTP error")
+
+
+class ChatMessage(TypedDict, total=False):
+    role: str
+    content: str
+    tool_call_id: str
+
+
+class ToolSchema(TypedDict, total=False):
+    properties: dict[str, object]
+
+
+class ChatFunction(TypedDict, total=False):
+    name: str
+    parameters: ToolSchema
+
+
+class ChatTool(TypedDict, total=False):
+    function: ChatFunction
+
+
+class ChatRequest(TypedDict, total=False):
+    messages: list[ChatMessage]
+    tools: list[ChatTool]
+
+
+class PythonProbe:
+    """Accept only the CPython result from this turn's own tool invocation."""
+
+    def __init__(self) -> None:
+        self.lock = Lock()
+        self.prompt = ""
+        self.reply = ""
+        self.call_id = ""
+        self.called = self.verified = self.failed = False
+
+    def start(self, prompt: str, reply: str) -> None:
+        with self.lock:
+            self.prompt, self.reply = prompt, reply
+            self.call_id = f"identity-python-{uuid4().hex}"
+            self.called = self.verified = self.failed = False
+
+    def __call__(self, body: ChatRequest) -> tuple[dict[str, object], str]:
+        with self.lock:
+            try:
+                return self.respond(body)
+            except Exception:
+                self.failed = True
+                return {"content": "Python proof failed."}, "stop"
+
+    def respond(self, body: ChatRequest) -> tuple[dict[str, object], str]:
+        # OpenAI-compatible provider input is foreign JSON, not Vis wire JSON.
+        messages = body.get("messages", [])
+        if not self.prompt or not any(
+            self.prompt in json.dumps(message.get("content", ""))
+            for message in messages
+            if message.get("role") == "user"
+        ):
+            return {"content": "Identity test provider."}, "stop"
+
+        require(not self.failed, "the Python proof already failed")
+        tail = next(
+            (
+                message
+                for message in reversed(messages)
+                if message.get("role") == "tool"
+            ),
+            {},
+        )
+        if tail:
+            proof = f"{self.call_id}:cpython:42"
+            require(
+                self.called
+                and tail.get("tool_call_id") == self.call_id
+                and proof in tail.get("content", ""),
+                "invalid Python tool result",
+            )
+            self.verified = True
+            return {"content": self.reply}, "stop"
+
+        offered = [item.get("function", {}) for item in body.get("tools", [])]
+        require(
+            not self.called
+            and any(
+                tool.get("name") == "py3"
+                and "code" in tool.get("parameters", {}).get("properties", {})
+                for tool in offered
+            ),
+            "the provider was not offered the expected Python tool",
+        )
+        self.called = True
+        code = f'import sys; print({self.call_id!r} + ":" + sys.implementation.name + ":" + str(6 * 7))'
+        return {
+            "tool_calls": [
+                {
+                    "index": 0,
+                    "id": self.call_id,
+                    "type": "function",
+                    "function": {
+                        "name": "py3",
+                        "arguments": json.dumps({"code": code}),
+                    },
+                }
+            ]
+        }, "tool_calls"
+
+    def done(self) -> None:
+        with self.lock:
+            require(
+                self.verified and not self.failed,
+                "CPython result was not verified by the provider",
+            )
+            self.prompt = ""
+
+
+class Installation:
+    def __init__(self, vis: Path, base: Path, env: dict[str, str]) -> None:
+        self.vis = vis
+        self.base = base
+        self.home = base / "home"
+        self.cli_socket = base / "gateway" / "cli.sock"
+        self.env = env
+
+    def cli(self, *args: str) -> subprocess.CompletedProcess[str]:
+        return subprocess.run(
+            [str(self.vis), *args],
+            cwd=REPO,
+            env=self.env,
+            stdin=subprocess.DEVNULL,
+            capture_output=True,
+            text=True,
+            errors="replace",
+            timeout=12,
+        )
+
+    def status(self) -> bool:
+        result = self.cli("gateway", "status")
+        return result.returncode == 0 and "local-identity" in result.stdout
+
+    def cli_lists(self) -> None:
+        for area, expected in (("projects", "Personal"), ("sessions", TOOL)):
+            result = self.cli(area, "list")
+            require(
+                result.returncode == 0 and expected in result.stdout,
+                f"LOCAL CLI {area} list mismatch",
+            )
+
+    @contextmanager
+    def boot(self, *, pairing: bool = False) -> Iterator[tuple[pexpect.spawn, str]]:
+        check_port()
+        require(not self.cli_socket.exists(), "LOCAL CLI socket is already present")
+        mode = ["pair"] if pairing else ["start", "--identity=local"]
+        args = [
+            "gateway",
+            *mode,
+            "--db",
+            str(self.home / "store"),
+        ]
+        with terminal(
+            self.vis, args, dict(self.env, VIS_HOME=str(self.home))
+        ) as gateway:
+            gateway.expect_exact("Unlock Vis identity: ")
+            gateway.sendline(PASSPHRASE)
+            if pairing:
+                gateway.expect(DEVICE_LINK)
+                link = gateway.after
+                if not isinstance(link, str):
+                    raise Failure("missing pairing link")
+            else:
+                gateway.expect_exact(f"listening on {ORIGIN}")
+                link = IDENTITY
+            wait_for(
+                lambda: self.cli_socket.is_socket(), "LOCAL CLI socket did not appear"
+            )
+            yield gateway, link
+            require(gateway.isalive(), "gateway exited before shutdown")
+            gateway.kill(signal.SIGTERM)
+            gateway.expect(pexpect.EOF, timeout=20)
+            gateway.close()
+            require(gateway.exitstatus == 0, "gateway did not stop cleanly")
+        require(
+            not self.cli_socket.exists(), "gateway left its LOCAL CLI socket behind"
+        )
+        result = self.cli("gateway", "status")
+        require(result.returncode > 0, "LOCAL CLI did not refuse access while offline")
+        check_port()
+
+
+def verify_sdk_and_cli(fixture: pexpect.spawn, installation: Installation) -> None:
+    with ThreadPoolExecutor(max_workers=3) as pool:
+        results = [pool.submit(installation.status) for _ in range(3)]
+        require(
+            all(result.result() for result in results),
+            "concurrent LOCAL CLI authentication failed",
+        )
+    fixture.sendline(ADDRESS)
+    fixture.expect_exact("SDK_OK")
+
+
+def start_personal_turn(
+    browser: Browser, probe: PythonProbe, prompt: str, reply: str
+) -> None:
+    browser.run("press", "Escape")
+
+    def new_session() -> bool:
+        match = re.search(
+            r'New session in Personal" \[(@\w+)\]', browser.run("snapshot", "-i")
+        )
+        if not match:
+            return False
+        browser.run("click", match[1])
+        return True
+
+    wait_for(new_session, "missing Personal session action")
+    wait_for(lambda: browser.selector(COMPOSER), "new session composer did not appear")
+    probe.start(prompt, reply)
+    browser.run("click", COMPOSER)
+    browser.run("type", COMPOSER, prompt)
+    browser.run("press", "Enter")
+    browser.see(reply, timeout=90)
+    probe.done()
+
+
+def enroll_member(owner: Browser, member: Browser) -> None:
+    owner.open(IDENTITY)
+    owner.see("Invite person")
+    owner.button("Invite person")
+    owner.see("Back to People")
+    owner.button("Invite person")
+    invitation = owner.copy("Copy invitation link")
+    member.open(invitation)
+    member.see("Invited by")
+    member.run("fill", "input[data-slot=input]", MEMBER)
+    member.run("click", "[role=checkbox]")
+    member.button("Join")
+    code = member.copy("Copy return code")
+    require(code.startswith("vis://applicant#"), "invalid enrollment return code")
+    owner.run("fill", '[aria-label="Return code"]', code)
+    owner.button("Check code")
+    owner.see(MEMBER)
+    owner.button("Approve")
+    owner.see("Member added")
+    member.button("Close")
+    member.see("Open sessions")
+    require(TOOL not in member.body(), "member could see private owner history")
+    owner.button("Back to People")
+    owner.see(MEMBER)
+
+
+def refresh_grant(member: Browser, visible: Callable[[], bool], message: str) -> None:
+    # MemberHome takes a snapshot, not a subscription. Refresh only completed
+    # snapshots, never repeat a mutation or hide an HTTP error.
+    for _ in range(3):
+        member.button("Refresh")
+        member.see("Open sessions")
+        member.no_http_failures()
+        if visible():
+            return
+        sleep(0.5)
+    raise Failure(message)
+
+
+def grant_access(owner: Browser, member: Browser) -> None:
+    owner.checked(False)
+    owner.run("click", MODEL_SWITCH)
+    owner.checked(True)
+    owner.run("click", SHARING_ACTIONS)
+    owner.text_click("Manage sharing")
+    owner.button(f"Share read-only with {MEMBER}")
+    owner.see(f"Shared read-only with {MEMBER}")
+    refresh_grant(member, lambda: TOOL in member.body(), "missing shared session")
+    member.text_click(TOOL)
+    member.see(OWNER_REPLY)
+    require(
+        "Read-only" in member.body() and not member.selector(COMPOSER),
+        "shared history was not read-only",
+    )
+    require(
+        not member.selector(FILES_BUTTON), "read-only history exposed project files"
+    )
+
+
+def grant_files(owner: Browser, member: Browser) -> None:
+    owner.button("Share files…")
+    owner.button(f"Share files with {MEMBER}")
+    owner.see("File access granted until restart")
+    owner.see("Stop sharing files")
+    refresh_grant(
+        member,
+        lambda: member.selector(FILES_BUTTON),
+        "member did not receive file access",
+    )
+
+
+def check_file_access(
+    owner: Browser, member: Browser, installation: Installation
+) -> None:
+    filename = "identity-e2e-sample.txt"
+    marker = f"file-proof-{uuid4().hex}"
+    sample = installation.base / "projects" / "Personal" / filename
+    sample.write_text(marker, encoding="utf-8")
+    grant_files(owner, member)
+    member.button("Files in Personal")
+    member.run("fill", '[aria-label="Find files"]', filename)
+    member.run("press", "Enter")
+    member.button(filename)
+    member.see(marker)
+    destination = member.work / "downloaded-proof.txt"
+    member.run(
+        "download",
+        'section[aria-label="File"] button',
+        str(destination),
+        "--timeout",
+        "6000",
+    )
+    require(
+        destination.read_bytes() == marker.encode(), "downloaded bytes did not match"
+    )
+    destination.unlink()
+    member.no_http_failures()
+
+    owner.button("Stop sharing files")
+    owner.see("File access stopped")
+    sample.write_text("withdrawn", encoding="utf-8")
+    member.evaluate("performance.clearResourceTimings(); true")
+    member.button("Save")
+    member.see("File access denied")
+    require(
+        marker not in member.body(), "the stale panel retained the private file preview"
+    )
+    denied = member.evaluate(
+        "performance.getEntriesByType('resource').some(e => "
+        f"new URL(e.name).pathname.endsWith({json.dumps(DOWNLOAD_ROUTE)}) "
+        "&& e.responseStatus === 403)"
+    )
+    require(denied == "true", "stale download was not refused with HTTP 403")
+    member.button("Refresh")
+    # Wait for the shared project to reload, not just for its old button to vanish.
+    wait_for(
+        lambda: TOOL in member.body() and not member.selector(FILES_BUTTON),
+        "file grant still visible",
+    )
+    require(
+        marker not in member.body(),
+        "refresh did not remove the withdrawn file access",
+    )
+
+
+def withdraw_access(owner: Browser, member: Browser) -> None:
+    owner.checked(True)
+    owner.run("click", MODEL_SWITCH)
+    owner.checked(False)
+    owner.run("click", SHARING_ACTIONS)
+    owner.text_click(f"Stop sharing with {MEMBER}")
+    owner.button("Confirm stop sharing")
+    owner.see(f"Stopped sharing with {MEMBER}")
+    member.button("Refresh")
+    wait_for(
+        lambda: "Open sessions" in member.body() and TOOL not in member.body(),
+        "history not withdrawn",
+    )
+    require(
+        TOOL not in member.body() and OWNER_REPLY not in member.body(),
+        "member could still see the withdrawn project",
+    )
+    owner.button("Refresh")
+    owner.see(MEMBER)
+    owner.checked(False)
+
+
+def scenario(
+    installation: Installation,
+    fixture: pexpect.spawn,
+    owner: Browser,
+    member: Browser,
+    probe: PythonProbe,
+    restarts: int,
+) -> None:
+    with (
+        installation.boot(pairing=True) as (gateway, link),
+        owner.session(),
+        member.session(),
+    ):
+        with stage("Pair the owner in Companion Web"):
+            owner.open(link)
+            owner.button("Add this device")
+            owner.see("six digits")
+            number = owner.run("get", "text", "output[aria-label=Number]")
+            require(
+                re.fullmatch(r"[0-9]{6}", number), "invalid browser confirmation code"
+            )
+            gateway.expect_exact("code shown in Companion Web (input hidden): ")
+            gateway.sendline(number)
+            owner.see("Personal")
+            require(
+                "My profile" in owner.body(),
+                "owner profile not available after pairing",
+            )
+        with stage("Authenticate CLI and SDK on the first boot"):
+            verify_sdk_and_cli(fixture, installation)
+        with stage("Run the owner's model turn with CPython"):
+            start_personal_turn(owner, probe, PROMPT, OWNER_REPLY)
+            owner.screenshot("owner-turn.png")
+            owner.no_http_failures()
+            installation.cli_lists()
+        with stage("Invite and pair a member without exposing private history"):
+            enroll_member(owner, member)
+        with stage("Grant model selection and read-only history"):
+            grant_access(owner, member)
+        with stage("Preview and download a file, then refuse a stale download"):
+            check_file_access(owner, member, installation)
+        with stage("Run the member's independent model turn with CPython"):
+            member.button("Open sessions")
+            start_personal_turn(member, probe, MEMBER_PROMPT, MEMBER_REPLY)
+            member.screenshot("member-turn.png")
+        with stage("Grant file access again to test expiry across restart"):
+            member.open(IDENTITY)
+            member.see(TOOL)
+            grant_files(owner, member)
+
+    for _ in range(restarts):
+        with (
+            stage("Stress a restart and confirm LOCAL CLI shutdown"),
+            installation.boot(),
+        ):
+            require(
+                installation.status(), "LOCAL CLI authentication failed after restart"
+            )
+
+    with installation.boot() as (_, url), owner.session(), member.session():
+        with stage("Authenticate CLI and SDK on the second boot"):
+            verify_sdk_and_cli(fixture, installation)
+        with stage("Restore the owner session and verify its saved transcript"):
+            owner.open(url)
+            owner.see("Personal")
+            owner.run("press", "Escape")
+            if OWNER_REPLY not in owner.body():
+                owner.text_click(TOOL)
+            owner.see(OWNER_REPLY)
+            owner.screenshot("owner-restored.png")
+            owner.no_http_failures()
+            installation.cli_lists()
+        with stage("Restore member login and history but not expiring file access"):
+            member.open(url)
+            member.see(TOOL)
+            require(
+                not member.selector(FILES_BUTTON),
+                "file access survived a gateway restart",
+            )
+            member.text_click(TOOL)
+            member.see(OWNER_REPLY)
+        with stage("Revoke persisted model and project access"):
+            owner.open(IDENTITY)
+            owner.see(MEMBER)
+            withdraw_access(owner, member)
+            owner.no_http_failures()
+
+
+def run(args: argparse.Namespace) -> None:
+    with stage("Validate the isolated installation and build artifacts"):
+        require(sys.platform == "linux", "use an isolated Linux runner")
+        require(args.restarts >= 0, "--restarts must be nonnegative")
+        work = args.work.resolve(strict=True)
+        info = work.stat()
+        require(
+            stat.S_ISDIR(info.st_mode)
+            and info.st_uid == os.getuid()
+            and stat.S_IMODE(info.st_mode) == 0o700
+            and not any(work.iterdir()),
+            "work directory must be empty, owned by this user, and mode 0700",
+        )
+        base = work / "fed"
+        vis = executable(args.vis, "Vis is not executable")
+        fixture = executable(args.fixture, "fixture is not executable")
+        for binary in (vis, fixture):
+            check_build_pin(binary, base / "gateway")
+        chromium = Path(os.environ.get("CHROMIUM", ""))
+        require(chromium.is_absolute(), "CHROMIUM must be an absolute executable path")
+        chromium = executable(chromium, "CHROMIUM is not executable")
+        spel_on_path = shutil.which("spel")
+        if not spel_on_path:
+            raise Failure("Spel is not on PATH")
+        spel = Path(spel_on_path).resolve(strict=True)
+        runtimes = vis.parent / "resources" / "runtimes"
+        require(
+            any(runtimes.glob("*/*/vis-runtime.json")),
+            "staged runtime packages were not found",
+        )
+        check_port()
+        env = private_env(work)
+
+    installation = Installation(vis, base, env)
+    owner = Browser(spel, chromium, work, "owner", env)
+    member = Browser(spel, chromium, work, "member", env)
+    probe = PythonProbe()
+    # The HTTP server may print uncaught handler errors. Only stage failures may leave the harness.
+    with (
+        open(os.devnull, "w") as sink,
+        redirect_stderr(sink),
+        adapter.provider(chat=probe) as port,
+        terminal(
+            fixture, ["identity_e2e_fixture", "--ignored", "--nocapture"], env
+        ) as host,
+    ):
+        with stage("Create the fresh LOCAL fixture and stage the provider"):
+            host.expect_exact("IDENTITY_READY")
+            require(
+                (base / "gateway" / "host.json").is_file(),
+                "fixture did not create its pinned grant",
+            )
+            shutil.copytree(runtimes, installation.home / "runtimes", symlinks=True)
+            (base / "project").mkdir()
+            adapter.configure(base, port, state=installation.home)
+        with stage("Exercise both LOCAL gateway boots"):
+            scenario(installation, host, owner, member, probe, args.restarts)
+        with stage("Finish the Rust fixture"):
+            host.sendline("done")
+            host.expect_exact("test result: ok. 1 passed")
+            host.expect(pexpect.EOF)
+            host.close()
+            require(host.exitstatus == 0, "fixture did not exit successfully")
+
+
+def interrupted(_number: int, _frame: object) -> None:
+    raise KeyboardInterrupt
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("vis", type=Path, metavar="PATH_TO_VIS")
+    parser.add_argument("fixture", type=Path, metavar="PATH_TO_FIXTURE")
+    parser.add_argument("work", type=Path, metavar="EMPTY_PRIVATE_WORK_DIRECTORY")
+    parser.add_argument(
+        "--restarts",
+        type=int,
+        default=0,
+        help="additional restarts between the two gateway boots",
+    )
+    args = parser.parse_args()
+    os.umask(0o077)
+    signal.signal(signal.SIGTERM, interrupted)
+    try:
+        run(args)
+    except Failure as error:
+        print(f"FAIL: {error}", file=sys.stderr)
+        return 1
+    except KeyboardInterrupt:
+        print("FAIL: Identity E2E interrupted", file=sys.stderr)
+        return 1
+    except Exception as error:
+        print(f"FAIL: Identity E2E: {type(error).__name__}", file=sys.stderr)
+        return 1
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

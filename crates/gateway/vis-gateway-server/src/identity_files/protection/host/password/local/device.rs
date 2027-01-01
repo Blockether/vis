@@ -59,6 +59,10 @@ impl Host {
                 .unwrap()
                 .1
         };
+        Self::at(base, projects)
+    }
+
+    fn at(base: PathBuf, projects: bool) -> Self {
         let root = base.join("gateway");
         let home = base.join("home");
         let owner = base.join("human");

@@ -100,6 +100,40 @@ fn local_cli_drains_before_session_rotation() {
 #[cfg(debug_assertions)]
 mod sdk;
 
+/// Drive the real CLI and Companion from tools/testenv/identity-e2e.
+/// The test harness owns a new, private installation until the final shutdown.
+#[cfg(all(debug_assertions, target_os = "linux"))]
+#[test]
+#[ignore = "requires the isolated Identity E2E runner"]
+fn identity_e2e_fixture() {
+    let root = Path::new(option_env!("VIS_BUILD_IDENTITY_ROOT").expect("missing E2E root"));
+    let base = root.parent().unwrap();
+    assert!(root.is_absolute() && root.ends_with("fed/gateway"));
+    assert_eq!(
+        base.parent().unwrap().canonicalize().unwrap(),
+        base.parent().unwrap()
+    );
+    DirBuilder::new().mode(0o700).create(base).unwrap();
+    let host = Host::at(base.to_owned(), true);
+    host.initialize();
+    let device = Client::new(97);
+    let target = super::native::enroll(&host, &device);
+    println!("IDENTITY_READY");
+    for _ in 0..2 {
+        let mut line = String::new();
+        std::io::stdin().read_line(&mut line).unwrap();
+        let addr: std::net::SocketAddr = line.trim().parse().unwrap();
+        assert!(addr.ip().is_loopback());
+        crate::gateway_runtime()
+            .unwrap()
+            .block_on(sdk::exercise(addr, &device, &target));
+        println!("SDK_OK");
+    }
+    let mut line = String::new();
+    std::io::stdin().read_line(&mut line).unwrap();
+    assert_eq!(line.trim(), "done");
+}
+
 #[cfg(debug_assertions)]
 #[test]
 #[ignore = "requires the workspace SDK virtual environment"]

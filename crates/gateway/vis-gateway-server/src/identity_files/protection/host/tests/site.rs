@@ -2357,6 +2357,35 @@ async fn a_member_reads_only_a_shared_project_until_it_is_withdrawn() {
     let history = post("projects/history", &bob_auth, read(&chat))
         .await
         .unwrap();
+    // A readable transcript does not grant writes on the ordinary session API.
+    {
+        use crate::server::{NativeClock, NativeRandom, NativeSpawner};
+        use std::{sync::Arc, time::Instant};
+        use vis_gateway_core::{
+            Config, Gateway, Ports, Request, ports::Readiness, services::Services,
+        };
+        let api = Gateway::with_services(
+            Config::default(),
+            Ports {
+                clock: Arc::new(NativeClock(Instant::now())),
+                random: Arc::new(NativeRandom),
+                spawner: Arc::new(NativeSpawner),
+            },
+            Readiness::Ready,
+            Services {
+                store: Arc::new(store.native().clone()),
+                ..Default::default()
+            },
+        );
+        let mut request = Request::new("POST", &format!("/v1/sessions/{chat}/turns"))
+            .with_member(&seat(&member).await.unwrap())
+            .with_body(br#"{"request":"Read-only check"}"#.to_vec());
+        request.headers.insert(
+            vis_contract::header::Header::Protocol,
+            crate::client::PROTOCOL.to_string(),
+        );
+        assert_eq!(api.handle(request).await.status, 404);
+    }
     let messages = history["messages"].as_array().unwrap();
     assert_eq!(messages.len(), 3);
     assert_eq!(messages[1]["answer"], json!(null));

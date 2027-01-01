@@ -1,0 +1,7 @@
+#!/usr/bin/env bash
+# Run from the repository root in an isolated Linux guest. Never use a live home.
+set -euo pipefail
+runtime=$(jq -er .runtime contract/engine/resources/META-INF/vis/distribution.json)
+script="crates/gateway/vis-$runtime-runtime/identity-e2e/run.sh"
+[[ -f $script ]] || { echo "No Identity E2E scenario for the selected runtime" >&2; exit 1; }
+exec bash "$script" "$@"
