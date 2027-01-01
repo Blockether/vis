@@ -633,10 +633,54 @@ fn interface_ipv4() -> Vec<std::net::Ipv4Addr> {
     Vec::new()
 }
 
+#[cfg(all(
+    test,
+    feature = "identity-bootstrap",
+    any(target_os = "macos", target_os = "linux")
+))]
+#[test]
+fn local_policy_rejects_an_ephemeral_port_before_bind() {
+    assert!(IdentityBind::plan("127.0.0.1", 0, Some("127.0.0.1:7890")).is_err());
+}
+
+struct IdentityBind {
+    address: SocketAddr,
+    #[cfg(all(
+        feature = "identity-bootstrap",
+        any(target_os = "macos", target_os = "linux")
+    ))]
+    policy: Option<ingress::Policy>,
+}
+
+#[cfg(all(
+    feature = "identity-bootstrap",
+    any(target_os = "macos", target_os = "linux")
+))]
+impl IdentityBind {
+    fn plan(host: &str, port: u16, local: Option<&str>) -> io::Result<Self> {
+        let address = SocketAddr::new(ingress::bind_host(host)?, port);
+        // Only unpinned test portals may request a system-assigned port.
+        let policy = if cfg!(test) && port == 0 && local.is_none() {
+            None
+        } else {
+            Some(ingress::Policy::new(address, local)?)
+        };
+        Ok(Self { address, policy })
+    }
+
+    fn bound(self, actual: SocketAddr) -> io::Result<ingress::Policy> {
+        match self.policy {
+            Some(policy) if actual == self.address => Ok(policy),
+            Some(_) => Err(io::Error::other("Identity listener address changed.")),
+            None => identity_policy(actual),
+        }
+    }
+}
+
 async fn open(
     host: &str,
     port: u16,
-    identity_ip: Option<std::net::IpAddr>,
+    identity: Option<&IdentityBind>,
 ) -> io::Result<(TcpListener, Option<TcpListener>)> {
     let bind = if host.is_empty() {
         "0.0.0.0"
@@ -647,8 +691,8 @@ async fn open(
     let deadline = Instant::now() + Duration::from_secs(6);
     loop {
         let result = async {
-            if let Some(ip) = identity_ip {
-                let listener = TcpListener::bind(SocketAddr::new(ip, port)).await?;
+            if let Some(binding) = identity {
+                let listener = TcpListener::bind(binding.address).await?;
                 return Ok((listener, None));
             }
             let primary = TcpListener::bind((bind, port)).await?;
@@ -910,23 +954,21 @@ pub(crate) async fn serve_with_agent(
         feature = "identity-bootstrap",
         any(target_os = "macos", target_os = "linux")
     ))]
-    let identity_ip = identity::active()
-        .then(|| ingress::bind_host(&options.host))
+    let binding = identity::active()
+        .then(|| {
+            IdentityBind::plan(
+                &options.host,
+                options.port,
+                identity::local::authority_for_listener().as_deref(),
+            )
+        })
         .transpose()?;
     #[cfg(not(all(
         feature = "identity-bootstrap",
         any(target_os = "macos", target_os = "linux")
     )))]
-    let identity_ip = None;
-    let has_identity = identity_ip.is_some();
-    let listeners = open(&options.host, options.port, identity_ip).await?;
-    let address = listeners.0.local_addr()?;
-    let port = address.port();
-    #[cfg(all(
-        feature = "identity-bootstrap",
-        any(target_os = "macos", target_os = "linux")
-    ))]
-    let identity_ingress = has_identity.then(|| identity_policy(address)).transpose()?;
+    let binding: Option<IdentityBind> = None;
+    let has_identity = binding.is_some();
     #[cfg(all(
         feature = "identity-bootstrap",
         any(target_os = "macos", target_os = "linux")
@@ -947,6 +989,14 @@ pub(crate) async fn serve_with_agent(
             "Identity startup changed during preparation.",
         ));
     }
+    let listeners = open(&options.host, options.port, binding.as_ref()).await?;
+    let address = listeners.0.local_addr()?;
+    let port = address.port();
+    #[cfg(all(
+        feature = "identity-bootstrap",
+        any(target_os = "macos", target_os = "linux")
+    ))]
+    let identity_ingress = binding.map(|plan| plan.bound(address)).transpose()?;
     let token = if has_identity {
         let mut bytes = [0; 32];
         if !NativeRandom.fill(&mut bytes) {
