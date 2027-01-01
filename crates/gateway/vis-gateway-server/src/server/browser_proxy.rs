@@ -18,6 +18,7 @@ type Reply = Response<Full<Bytes>>;
 
 /// The only gateway with this proxy: the dev instance of `docs/dev/DEV.md`.
 pub(super) const DEV_GATEWAY: u16 = 17890;
+const RETRY_AFTER: Duration = Duration::from_secs(8);
 const PORT: u16 = 17891;
 const SUFFIX: &str = ".vis-page.localhost:17891";
 const MOBILE: &str = "__vis_mobile=1";
@@ -95,9 +96,7 @@ pub(super) async fn run() {
                         let http = http.clone();
                         async move {
                             // Dials public addresses only, so no page reaches the local network.
-                            let reply = answer(request, async |out| {
-                                http.public_https_bytes(out, MAX_ANSWER).await
-                            }).await;
+                            let reply = answer(request, RETRY_AFTER, |out| http.public_https_bytes(out, MAX_ANSWER)).await;
                             Ok::<_, Infallible>(reply)
                         }
                     });
@@ -227,9 +226,13 @@ fn upstream(
     }
 }
 
-async fn answer<B: Body<Error: Into<Box<dyn std::error::Error + Send + Sync>>>>(
+async fn answer<
+    F: Future<Output = Result<(u16, Headers, Vec<u8>), PortError>>,
+    B: Body<Error: Into<Box<dyn std::error::Error + Send + Sync>>>,
+>(
     request: Request<B>,
-    fetch: impl AsyncFnOnce(HttpRequest) -> Result<(u16, Headers, Vec<u8>), PortError>,
+    retry_after: Duration,
+    fetch: impl Fn(HttpRequest) -> F,
 ) -> Reply {
     let (head, body) = request.into_parts();
     let Some(site) = site(&head.headers) else {
@@ -254,10 +257,33 @@ async fn answer<B: Body<Error: Into<Box<dyn std::error::Error + Send + Sync>>>>(
         &head.headers,
         body.to_bytes().into(),
     );
-    match timeout(Duration::from_secs(20), fetch(out)).await {
+    // Keep a slow page alive while a second connection tries to recover a stall.
+    // Never replay forms or multiply the page's subresource requests.
+    let page = head.method == Method::GET
+        && head
+            .headers
+            .get(FETCH_DEST)
+            .is_some_and(|dest| dest == "iframe");
+    let load = async move {
+        if !page {
+            return fetch(out).await;
+        }
+        let mut first = std::pin::pin!(fetch(out.clone()));
+        if let Ok(result) = timeout(retry_after, &mut first).await {
+            return result;
+        }
+        tokio::select! {
+            result = &mut first => result,
+            Ok(response) = fetch(out) => Ok(response),
+        }
+    };
+    match timeout(Duration::from_secs(20), load).await {
         Ok(Ok((status, headers, body))) => document(status, &headers, body, layout),
         Ok(Err(_)) => reply(StatusCode::BAD_GATEWAY, "The site did not answer"),
-        Err(_) => reply(StatusCode::GATEWAY_TIMEOUT, "The site took too long"),
+        Err(_) => reply(
+            StatusCode::GATEWAY_TIMEOUT,
+            "The site took too long to respond. Select Reload to try again.",
+        ),
     }
 }
 
@@ -457,8 +483,39 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_stalled_page_gets_one_retry_but_a_form_is_never_replayed() {
+        for method in [Method::GET, Method::POST] {
+            let mut request = get(WP, "/news");
+            *request.method_mut() = method.clone();
+            request
+                .headers_mut()
+                .insert(FETCH_DEST, HeaderValue::from_static("iframe"));
+            let calls = &std::cell::Cell::new(0);
+            let result = timeout(
+                Duration::from_millis(500),
+                answer(request, Duration::from_millis(1), |out| async move {
+                    calls.set(calls.get() + 1);
+                    assert_eq!(out.url, "https://www.wp.pl/news");
+                    if calls.get() == 1 {
+                        std::future::pending::<()>().await;
+                    }
+                    Ok((200, Headers::new(), b"page".to_vec()))
+                }),
+            )
+            .await;
+            if method == Method::GET {
+                assert_eq!(result.unwrap().status(), StatusCode::OK);
+                assert_eq!(calls.get(), 2);
+            } else {
+                assert!(result.is_err());
+                assert_eq!(calls.get(), 1);
+            }
+        }
+    }
+
+    #[tokio::test]
     async fn the_host_names_the_site() {
-        let response = answer(get(WP, "/a?b=c"), async |out| {
+        let response = answer(get(WP, "/a?b=c"), RETRY_AFTER, |out| async move {
             assert_eq!(out.url, "https://www.wp.pl/a?b=c");
             Ok((200, Headers::new(), b"page".to_vec()))
         })
@@ -471,7 +528,10 @@ mod tests {
             "a@wp.pl.vis-page.localhost:17891",
             "www.wp.pl",
         ] {
-            let response = answer(get(host, "/"), async |_| panic!("{host} was fetched")).await;
+            let response = answer(get(host, "/"), RETRY_AFTER, |_| async move {
+                panic!("{host} was fetched")
+            })
+            .await;
             assert_eq!(response.status(), StatusCode::NOT_FOUND);
         }
     }
@@ -578,7 +638,7 @@ mod tests {
                 .header(MOBILE_HINT, "?0")
                 .body(Full::<Bytes>::default())
                 .unwrap();
-            let response = answer(request, async |out| {
+            let response = answer(request, RETRY_AFTER, |out| async move {
                 assert_eq!(out.url, format!("https://news.example{path}"));
                 assert_eq!(out.headers.get_named("cookie"), Some("session=abc"));
                 assert_eq!(
