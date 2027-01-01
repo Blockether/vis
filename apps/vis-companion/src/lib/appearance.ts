@@ -1,4 +1,4 @@
-import { AUTO_THEME_PREF } from './themes.generated';
+import { AUTO_THEME_PREF, DEFAULT_THEME, THEMES } from './themes.generated';
 
 const modes = ['Auto', 'Light', 'Dark'] as const;
 
@@ -37,6 +37,29 @@ export function themeSelection(pref: string) {
     if (mode) return { family, mode };
   }
   return undefined;
+}
+
+/** The stored id. An id that the theme picker does not offer is no choice: the default applies. */
+export function normalizeThemePref(raw: string | null): string {
+  const id = raw?.trim();
+  if (id === 'paper-auto' || id === 'paper-dark') return 'paper';
+  // Preserve the saved mode when collapsing the old Tokyo choices.
+  if (id === 'tokyo-night' || id === 'tokyo-storm') return 'tokyo';
+  if (id === 'tokyo-night-light' || id === 'tokyo-storm-light') return 'tokyonight-day';
+  if (id === 'tokyonight-night' || id === 'tokyonight-storm') return 'tokyonight-moon';
+  return id && themeSelection(id) ? id : AUTO_THEME_PREF;
+}
+
+/** The web standard for the color scheme of the system: browser, desktop shell and mobile webview. */
+export const DARK_SCHEME = '(prefers-color-scheme: dark)';
+
+export function themePalette(pref: string) {
+  const selection = themeSelection(pref);
+  if (!selection) return DEFAULT_THEME;
+  const { family, mode } = selection;
+  const shade = mode === 'Auto' ? (globalThis.matchMedia?.(DARK_SCHEME).matches ? 'Dark' : 'Light') : mode;
+  const id = family[shade] ?? family.Light;
+  return THEMES.find(choice => choice.id === id) ?? DEFAULT_THEME;
 }
 
 export function appearanceMatches(search: string, branded: boolean) {

@@ -4,6 +4,7 @@ import { createServer, type ServerResponse } from 'node:http';
 import { extname, join, resolve, sep } from 'node:path';
 import type { Plugin, ViteDevServer } from 'vite';
 import { readCatalog } from '../../../plugins/map/catalog.mjs';
+import { manualHead } from '../../vis-docs/manual.ts';
 import { manualAsset, manualFiles, manualWatcher, updateManual } from './manual-preview.ts';
 import references from '../src/design/references.json' with { type: 'json' };
 
@@ -16,6 +17,7 @@ const types: Record<string, string> = {
 
 const sdkPage = `<!doctype html><html lang="en"><head><meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <link rel="stylesheet" href="/docs/assets/fonts/faces.css">
   <title>${references.find(section => section.id === 'sdk')!.title}</title></head><body><div id="root"></div>
   <script id="catalog" type="application/json"></script>
   <script type="module" src="/src/design/main.tsx"></script></body></html>`;
@@ -80,6 +82,8 @@ function referencePages(server: ViteDevServer) {
   const root = join(repo, 'resources/vis-docs');
   const schema = join(repo, 'contract/schema');
   const sources = ['manual.rs', 'manual_md.rs', 'openapi.rs', 'lib.rs'].map(name => join(rust, name));
+  const start = ['design/manualStart.ts', 'design/referenceTheme.ts', 'lib/appearance.ts', 'lib/themes.generated.ts']
+    .map(name => join(server.config.root, 'src', name));
   const binary = resolve(repo, process.env.CARGO_TARGET_DIR ?? 'target', 'debug',
     process.platform === 'win32' ? 'vis-manual.exe' : 'vis-manual');
   const report = (error: unknown) => server.config.logger.error('Reference page: ' + String(error));
@@ -110,13 +114,14 @@ function referencePages(server: ViteDevServer) {
   server.watcher.add([root, schema, ...sources]);
   server.watcher.on('all', (_, file) => {
     if (file.startsWith(root + sep)) watcher.changed(file);
-    else if (sources.includes(file) || file.startsWith(schema + sep)) manual.change();
+    else if (sources.includes(file) || start.includes(file) || file.startsWith(schema + sep)) manual.change();
     if (inputs.has(file)) catalog.change();
   });
 
   return async (url: string, response: ServerResponse) => {
     const path = url.split('?')[0];
-    response.setHeader('Cache-Control', 'no-store');
+    // Let the first render reuse font preloads. Other preview assets must always reflect the last save.
+    response.setHeader('Cache-Control', path.endsWith('.woff2') ? 'private, max-age=60' : 'no-store');
     if (path === '/docs' || path === '/sdk') {
       response.writeHead(302, { Location: path + '/' + url.slice(path.length) }).end();
       return;
@@ -132,8 +137,7 @@ function referencePages(server: ViteDevServer) {
     const name = path.slice('/docs/'.length) || 'index.html';
     const type = types[extname(name)];
     if (!type) return response.writeHead(404).end();
-    const { files } = await manual.read();
-    const body = files.get(name) ?? await manualAsset(root, name);
+    const body = await manualAsset(root, name) ?? (await manual.read()).files.get(name);
     if (!body) return response.writeHead(404).end();
     watcher.open(name);
     if (type !== 'text/html') {
@@ -143,9 +147,8 @@ function referencePages(server: ViteDevServer) {
     }
     const html = body.toString().replaceAll('href="/openapi.json"', 'href="openapi.json"');
     if (new URLSearchParams(url.split('?')[1]).has('article')) return response.end(html);
-    const page = html
-      .replace('</head>', '<link rel="stylesheet" href="assets/article.css"></head>')
-      .replace('</body>', '<script data-reference-entry type="module" src="/src/design/main.tsx"></script></body>');
+    const entry = '<script data-reference-entry type="module" src="/src/design/main.tsx"></script>';
+    const page = html.replace('</head>', manualHead + entry + '</head>');
     response.end(await server.transformIndexHtml('/docs/' + name, page));
   };
 }

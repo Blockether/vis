@@ -3,6 +3,7 @@ import { mkdir, writeFile } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 import { JSDOM } from 'jsdom';
 import { buildReferences } from '../vis-companion/scripts/reference-build.mjs';
+import { manualHead } from './manual.ts';
 import references from '../vis-companion/src/design/references.json' with { type: 'json' };
 
 export async function buildPortal(dist) {
@@ -22,20 +23,20 @@ export async function buildPortal(dist) {
     }
     const manual = section === 'docs';
     document.querySelector(manual ? '.side' : '#root').prepend(links);
-    if (manual) {
-      document.head.insertAdjacentHTML('beforeend', '<link rel="stylesheet" href="assets/article.css">');
-    }
+    document.head.insertAdjacentHTML('beforeend', manual
+      ? manualHead
+      : '<link rel="stylesheet" href="../assets/fonts/faces.css">');
     const style = document.createElement('link');
     style.rel = 'stylesheet';
     style.href = prefix + 'reference/' + assets.css;
     style.dataset.referenceStyle = '';
-    if (manual) style.media = 'print';
+    if (manual) style.media = '(scripting: enabled)';
     document.head.append(style);
     const script = document.createElement('script');
     script.type = 'module';
     script.src = prefix + 'reference/' + assets.portal;
     script.dataset.referenceEntry = '';
-    document.body.append(script);
+    document.head.append(script);
   }
 
   for (const { id, title } of references) {

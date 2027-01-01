@@ -1,5 +1,3 @@
-@import '../../../../resources/vis-docs/assets/fonts/faces.css';
-
 /* Use the manual faces for navigation and prose. Examples retain their own fonts. */
 [data-reference-layout] {
   --reference-prose: 'Hanken Grotesk', sans-serif;

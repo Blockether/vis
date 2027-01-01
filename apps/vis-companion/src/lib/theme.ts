@@ -1,14 +1,11 @@
 import { currentBrand } from './brand';
-import { themeSelection } from './appearance';
+import { DARK_SCHEME, themePalette, themeSelection } from './appearance';
 import { loadThemePrefSync } from './storage';
 import {
   DEFAULT_THEME,
   THEMES,
   type ThemeChoice,
 } from './themes.generated';
-
-/** The web standard for the color scheme of the system: browser, desktop shell and mobile webview. */
-const DARK_SCHEME = '(prefers-color-scheme: dark)';
 
 /** The variables that the brand theme put on the root: a later paint without them removes them. */
 let brandColors: string[] = [];
@@ -45,17 +42,9 @@ export function applyTheme(theme: ThemeChoice): void {
 /** A brand fixes the palette. Otherwise resolve the shade within the selected family. */
 export function resolveTheme(pref: string): ThemeChoice {
   const brand = currentBrand().theme;
-  const selection = themeSelection(pref);
-  let id = brand?.base ?? DEFAULT_THEME.id;
-  if (!brand && selection) {
-    const { family, mode } = selection;
-    const shade = mode === 'Auto'
-      ? (globalThis.matchMedia?.(DARK_SCHEME).matches ? 'Dark' : 'Light')
-      : mode;
-    id = family[shade] ?? family.Light;
-  }
-  const theme = THEMES.find((choice) => choice.id === id) ?? DEFAULT_THEME;
-  return brand?.label ? { ...theme, label: brand.label } : theme;
+  if (!brand) return themePalette(pref);
+  const theme = THEMES.find(choice => choice.id === brand.base) ?? DEFAULT_THEME;
+  return brand.label ? { ...theme, label: brand.label } : theme;
 }
 
 export function paintThemePref(pref: string): ThemeChoice {

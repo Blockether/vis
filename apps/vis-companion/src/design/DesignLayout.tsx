@@ -198,6 +198,7 @@ export function DesignLayout({ page, initial }: { page: ReferencePage; initial: 
     const node = main.current!;
     node.scrollTop = page.restore ?? 0;
     document.title = page.title ?? title;
+    if (document.documentElement.hasAttribute('data-manual-pending')) window.dispatchEvent(new Event('vis:manual-ready'));
     if (section !== 'design') return;
     const items = [...node.querySelectorAll<HTMLElement>('[data-group] > [data-example], [data-design-item]')];
     setExamples(items.map(({ id, dataset, parentElement }) => ({

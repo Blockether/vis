@@ -2,7 +2,7 @@
 // Open `tests/pages/index.html?page=RunCases&state=open`. The checks wait for `data-page-ready`.
 import { createElement, type ComponentType } from 'react';
 import { createRoot } from 'react-dom/client';
-import { normalizeThemePref } from '@/lib/storage';
+import { normalizeThemePref } from '@/lib/appearance';
 import { followSystemTheme, paintThemePref } from '@/lib/theme';
 import '@/index.css';
 

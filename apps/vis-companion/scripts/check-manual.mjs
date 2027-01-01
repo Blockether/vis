@@ -1,7 +1,34 @@
 import assert from 'node:assert/strict';
 
+// Pause the portal after the HTML arrives. Waiting for page.goto() alone misses the old manual.
+export async function checkManualPaint(page, url, entry) {
+  const { promise, resolve } = Promise.withResolvers();
+  await page.route(entry, async route => { await promise; await route.fallback(); }, { times: 1 });
+  try {
+    await page.goto(url, { waitUntil: 'commit' });
+    await page.locator('article.content').waitFor({ state: 'attached' });
+    await page.waitForFunction(() => document.readyState !== 'loading');
+    assert(!await page.locator('header.top').isVisible(), 'Never paint the standalone GitHub header');
+    assert(!await page.locator('.shell').isVisible(), 'Do not paint the standalone manual before React');
+    assert.equal(await page.locator('html').getAttribute('data-theme'), 'blockether-dark');
+  } finally {
+    resolve();
+  }
+  await page.locator('[data-reference-layout="docs"] article').waitFor();
+  const fonts = await page.evaluate(() => [...document.fonts]
+    .filter(font => font.status === 'loaded').map(font => font.family.replaceAll(/['"]/g, '')));
+  assert(fonts.includes('Hanken Grotesk') && fonts.includes('JetBrains Mono'), 'Use the manual fonts on the first frame');
+  const sources = await page.evaluate(() => performance.getEntriesByType('resource')
+    .map(entry => entry.name).filter(name => /\/(hanken-grotesk|jetbrains-mono)(-[\w]+)?\.woff2$/.test(name)));
+  assert.equal(new Set(sources).size, 2, 'The manual and the portal use the same font URLs');
+}
+
 export async function checkManual(browser, base, options) {
   const page = await browser.newPage({ ...options, permissions: ['clipboard-read', 'clipboard-write'] });
+  await checkManualPaint(page, base + 'docs/?theme=blockether-dark', '**/src/design/main.tsx*');
+  await page.route('**/src/design/main.tsx*', route => route.abort(), { times: 1 });
+  await page.goto(base + 'docs/quickstart.html');
+  assert(await page.locator('.shell article.content h1').isVisible(), 'A failed portal leaves the article readable');
   const response = await page.goto(base + 'docs/');
   assert(response?.ok(), 'Open the manual on the design origin');
   const html = await response.text();

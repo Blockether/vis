@@ -168,7 +168,11 @@ test('the canonical renderer builds documentation, with one exact CSS and no inl
         ),
         file,
       ).toBeNull();
-      expect([...document.querySelectorAll('script[src]')].map(script => script.getAttribute('src'))).toEqual([entry]);
+      const start = document.head.querySelector('script[data-manual-start]');
+      expect(start?.getAttribute('src')).toBe('manual-start.js');
+      expect(start.matches('[async], [defer], [type="module"]')).toBe(false);
+      expect(document.head.querySelector('[data-reference-style]').media).toBe('(scripting: enabled)');
+      expect([...document.querySelectorAll('script[src]')].map(script => script.getAttribute('src'))).toEqual(['manual-start.js', entry]);
       for (const node of document.querySelectorAll('a[href], link[href], script[src], img[src]')) {
         const url = new URL(
           node.getAttribute('href') || node.getAttribute('src'),
@@ -372,6 +376,8 @@ test('Wrangler serves the home page, HTML paths and assets with production routi
       '/quickstart.html',
       '/sdk/',
       '/design/',
+      '/manual-start.js',
+      '/assets/fonts/faces.css',
       '/assets/article.css',
       '/assets/vis-icon.svg',
       '/assets/search.json',

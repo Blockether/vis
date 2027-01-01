@@ -4,21 +4,16 @@
 // connection (url + token) is stored here so the app reconnects to the SAME
 // gateway the TUI/other channels use.
 
-import { themeSelection } from './appearance';
+import { normalizeThemePref } from './appearance';
 import { Preferences } from '@capacitor/preferences';
 import { bridged } from './bridge';
 import { forgetNotifyVerdict } from './notify-verdict';
-import { AUTO_THEME_PREF } from './themes.generated';
 import type { GatewayConn, SpeechPrefs, ThemePref } from './types';
 import { flag, keyed, optionalNumber, record, savedMap, text, type Unchecked } from './unchecked';
 
 const CONNS_KEY = 'vis.connections';
 const PRIMARY_KEY = 'vis.primaryConnection';
 const THEME_PREF_KEY = 'vis.themePref';
-
-// Appearance belongs to this application installation, never a gateway.
-// With no stored choice, the app follows the color scheme of the system.
-const DEFAULT_THEME_PREF: ThemePref = AUTO_THEME_PREF;
 
 function localGet(key: string): string | null {
   try {
@@ -223,17 +218,6 @@ export async function getPrimaryConnection(): Promise<GatewayConn | null> {
   const primary = conns.find((c) => c.url === stored) ?? conns[0];
   if (primary.url !== stored) await setPrimaryUrl(primary.url);
   return primary;
-}
-
-/** The stored id. An id that the theme picker does not offer is no choice: the default applies. */
-export function normalizeThemePref(raw: string | null): ThemePref {
-  const id = raw?.trim();
-  if (id === 'paper-auto' || id === 'paper-dark') return 'paper';
-  // Preserve the saved mode when collapsing the old Tokyo choices.
-  if (id === 'tokyo-night' || id === 'tokyo-storm') return 'tokyo';
-  if (id === 'tokyo-night-light' || id === 'tokyo-storm-light') return 'tokyonight-day';
-  if (id === 'tokyonight-night' || id === 'tokyonight-storm') return 'tokyonight-moon';
-  return id && themeSelection(id) ? id : DEFAULT_THEME_PREF;
 }
 
 /**

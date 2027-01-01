@@ -3,8 +3,15 @@ import { mkdir, readdir, readFile, rm, symlink, writeFile } from 'node:fs/promis
 import { homedir } from 'node:os';
 import { delimiter, join } from 'node:path';
 import { promisify } from 'node:util';
+import { buildManualStart } from '../vis-companion/scripts/manual-start.ts';
 
 const run = promisify(execFile);
+
+// A parser-blocking entry has to be a classic script. Keep the React module deferred.
+export const manualHead = '<link rel="preload" href="assets/fonts/hanken-grotesk.woff2" as="font" type="font/woff2" crossorigin>' +
+  '<link rel="stylesheet" href="assets/fonts/faces.css">' +
+  '<link rel="stylesheet" href="assets/article.css">' +
+  '<script src="manual-start.js" data-manual-start></script>';
 
 // The live preview and public build use the same Rust renderer and search index.
 export async function renderManual(repoRoot: string, out: string, stagedPackages: string,
@@ -43,9 +50,12 @@ export async function renderManual(repoRoot: string, out: string, stagedPackages
 
   // Preserve the standalone stylesheet. Keep its button rules off Companion controls.
   const css = await readFile(join(out, 'assets/theme.css'), 'utf8');
-  await writeFile(join(out, 'assets/article.css'), articleCss(css));
+  await Promise.all([writeFile(join(out, 'assets/article.css'), articleCss(css)), buildManualStart(repoRoot, out)]);
 }
 
 export function articleCss(css: string) {
-  return '@scope (.manual-content) to ([data-code-copy]) {\n' + css.replaceAll(':root', ':scope') + '\n}';
+  const scoped = css.replace(/@font-face\s*\{[^}]*\}/g, '').replaceAll(':root', ':scope');
+  return 'html[data-manual-pending] body { background: transparent }\n' +
+    'html[data-manual-pending] body > :not(#root) { display: none }\n' +
+    '@scope (.manual-content) to ([data-code-copy]) {\n' + scoped + '\n}';
 }
