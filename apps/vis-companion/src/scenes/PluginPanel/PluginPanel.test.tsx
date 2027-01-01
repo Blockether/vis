@@ -193,3 +193,28 @@ it('renders an agent write in the same frame immediately without polling', async
   expect(gateway.to('runPlugin')).toHaveLength(2);
   expect(screen.getByTitle('Notes')).toBe(frame);
 });
+
+it('binds a session action to the visible panel and rejects it outside a session', async () => {
+  const scoped = { ...manifest, actions: [{ kind: 'save', params: ['sessionId'], description: 'Save for this session.' }] };
+  const gateway = mockGateway({ pluginPackage: { ...pkg, manifest: scoped }, runPlugin: inOrder(installed, edited) });
+  const client = new GatewayClient({ url: 'https://gateway.test', token: 'test-token' });
+  const props = { client, manifest: scoped, onUninstalled: vi.fn(), active: true };
+  const view = render(<PluginPanel {...props} />);
+  const frame = await screen.findByTitle<HTMLIFrameElement>('Notes');
+  const { responses, send } = connect(frame.contentWindow);
+  const request = { kind: 'save', sessionId: '$vis.session' };
+  frame.focus();
+  send(request);
+  await waitFor(() => expect(responses).toContainEqual(expect.objectContaining({ error: 'Open this plugin in an active session.' })));
+  expect(gateway.to('runPlugin')).toHaveLength(1);
+  view.rerender(<PluginPanel {...props} sid="current" />);
+  screen.getByRole('button', { name: 'Full screen' }).focus();
+  send(request);
+  await waitFor(() => expect(responses.filter(response => response.kind === 'result' && response.error)).toHaveLength(2));
+  expect(gateway.to('runPlugin')).toHaveLength(1);
+  frame.focus();
+  send(request);
+  await waitFor(() => expect(gateway.to('runPlugin')[1]?.body).toMatchObject({
+    operation: 'dispatch', revision: 0, action: { kind: 'save', sessionId: 'current' },
+  }));
+});
