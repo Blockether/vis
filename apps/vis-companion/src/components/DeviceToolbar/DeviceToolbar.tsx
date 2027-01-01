@@ -17,12 +17,12 @@ type Props = {
   selected: Viewport;
   choose: (next: Viewport) => void;
   native: boolean;
-  limit: number;
+  fitPercent: number;
   percent: number | null;
   setPercent: (value: number | null) => void;
 };
 
-export function DeviceToolbar({ width, height, selected, choose, native, limit, percent, setPercent }: Props) {
+export function DeviceToolbar({ width, height, selected, choose, native, fitPercent, percent, setPercent }: Props) {
   const fixed = selected && selected !== 'width' ? selected : null;
   const responsive = (w: number, h: number) => {
     setPercent(null);
@@ -48,12 +48,11 @@ export function DeviceToolbar({ width, height, selected, choose, native, limit, 
         {dimension('height', height)}
       </div>
       <Select aria-label="Scale" className="shrink-0 gap-(--layout-xs) border-0 bg-transparent px-(--layout-xs)"
-        value={percent && percent <= limit ? String(percent) : 'fit'}
+        value={percent === null ? 'fit' : String(percent)}
         options={[
-          { value: 'fit', label: 'Fit to window', content: Math.round(limit) + '%', menuContent: 'Fit to window' },
-          ...[10, 25, 33, 50, 67, 75, 100].filter(n => n <= limit).map(n => ({ value: String(n), label: n + '%' })),
+          { value: 'fit', label: 'Fit to window', content: Math.round(fitPercent) + '%', menuContent: 'Fit to window' },
+          ...[10, 25, 33, 50, 67, 75, 100, 125, 150, 175, 200].map(n => ({ value: String(n), label: n + '%' })),
         ]} onValueChange={value => {
-          if (!fixed && value !== 'fit') responsive(width, height);
           setPercent(value === 'fit' ? null : Number(value));
         }} />
       <div className="flex min-w-0 flex-1 items-center justify-end gap-(--layout-xs) @max-sm:basis-full">

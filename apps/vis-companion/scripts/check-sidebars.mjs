@@ -302,6 +302,9 @@ async function checkAnnotations(page, panel, base, touch) {
     assert.equal(await panel.getByRole('button', { name: 'Edit styles' }).count(), 0);
   };
   await frame.locator('#save').waitFor();
+  await click('Browser options');
+  await page.getByRole('menuitem', { name: 'Device toolbar' }).click();
+  await page.getByRole('menuitemradio', { name: 'Responsive', exact: true }).click();
   if (await panel.getByRole('button', { name: 'Annotate', exact: true }).isVisible()) await click('Annotate');
   else {
     await click('Page tools');
@@ -325,6 +328,24 @@ async function checkAnnotations(page, panel, base, touch) {
   await comment.fill('Wrapped comment '.repeat(12));
   assert.equal(await height(), 28);
   await comment.fill('Update button');
+  const scale = async name => {
+    await panel.getByRole('combobox', { name: 'Scale' }).click();
+    await page.getByRole('option', { name, exact: true }).click();
+  };
+  await scale('200%');
+  const scroller = panel.locator('[data-page-scroll]');
+  await scroller.evaluate(node => node.scrollTo(8, 40));
+  assert.deepEqual(await scroller.evaluate(node => [node.scrollLeft, node.scrollTop]), [8, 40]);
+  assert.equal(await comment.inputValue(), 'Update button');
+  const target = await frame.locator('#save').boundingBox();
+  const outline = await frame.locator('vis-pick-outline').boundingBox();
+  const pin = await frame.locator('vis-pick-pin').boundingBox();
+  for (const key of ['x', 'y', 'width', 'height']) assert.ok(Math.abs(target[key] - outline[key]) <= 2);
+  assert.ok(Math.abs(pin.x + pin.width / 2 - target.x - target.width) < 2);
+  assert.ok(Math.abs(pin.y + pin.height / 2 - target.y) < 2);
+  const dock = await comment.evaluate(node => node.closest('.pointer-events-auto').getBoundingClientRect().y);
+  assert.ok(Math.abs(dock - target.y - target.height - 6) < 2);
+  await scale('Fit to window');
   await click('Select parent element');
   await panel.getByText('p.controls', { exact: true }).waitFor();
   assert.equal(await comment.inputValue(), 'Update button');

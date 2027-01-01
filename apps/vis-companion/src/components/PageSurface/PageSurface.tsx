@@ -8,10 +8,14 @@ type Size = { width: number; height: number };
 type Fit = Size & { scale: number };
 
 function layout(device: Viewport, available: Size, percent: number | null): Fit {
-  if (!device || !available.width || !available.height) return { ...available, scale: 1 };
-  if (device === 'width') return { ...available, scale: Math.min(1, available.width / 1280) };
-  const fit = fitViewport(available.width, available.height, device);
-  if (!percent || percent >= 100 * fit.scale) return fit;
+  if (!available.width || !available.height) return { ...available, scale: 1 };
+  if (!device || device === 'width') {
+    const fit = device === 'width' ? Math.min(1, available.width / 1280) : 1;
+    if (percent === null) return { ...available, scale: fit };
+    const scale = percent / 100;
+    return { width: Math.round(available.width / fit) * scale, height: Math.round(available.height / fit) * scale, scale };
+  }
+  if (percent === null) return fitViewport(available.width, available.height, device);
   return { width: device.width * percent / 100, height: device.height * percent / 100, scale: percent / 100 };
 }
 
@@ -25,7 +29,7 @@ type Props = {
   children: (size: Fit | null) => ReactNode;
 };
 
-// The native child must stay inside the panel. Offer only scales that fit both axes.
+// Native child views scroll internally. CSS cannot clip them outside the panel.
 export function PageSurface({ enabled, device, choose, native, onLayout, zoom, children }: Props) {
   const box = useRef<HTMLDivElement>(null);
   const [available, setAvailable] = useState({ width: 0, height: 0 });
@@ -51,18 +55,19 @@ export function PageSurface({ enabled, device, choose, native, onLayout, zoom, c
     return () => observer.disconnect();
   }, [enabled, native, fixed, selected, zoom, onLayout]);
 
-  const fit = layout(selected, available, percent);
-  const limit = layout(selected, available, null).scale * 100;
+  const fit = layout(selected, available, enabled ? percent : null);
+  const sized = enabled && (selected !== null || percent !== null) && fit.width > 0;
+  const fitPercent = layout(selected, available, null).scale * 100;
   const width = Math.round(fit.width / fit.scale);
   const height = Math.round(fit.height / fit.scale);
   return (
     <>
       {enabled && <DeviceToolbar width={width} height={height} selected={selected} choose={choose}
-        native={native} limit={limit} percent={percent} setPercent={setPercent} />}
-      <div ref={box} className="flex min-h-0 flex-1 items-center justify-center overflow-hidden bg-panel-2">
-        <div className="relative flex h-full w-full shrink-0 overflow-hidden bg-panel"
-          style={selected && fit.width ? { width: fit.width, height: fit.height } : undefined}>
-          {children(selected && fit.width ? fit : null)}
+        native={native} fitPercent={fitPercent} percent={percent} setPercent={setPercent} />}
+      <div ref={box} data-page-scroll className="flex min-h-0 min-w-0 flex-1 overflow-auto bg-panel-2">
+        <div className={`relative m-auto flex h-full w-full shrink-0 overflow-hidden bg-panel ${native ? 'max-h-full max-w-full' : ''}`}
+          style={sized ? { width: fit.width, height: fit.height } : undefined}>
+          {children(sized ? fit : null)}
         </div>
       </div>
     </>
