@@ -284,7 +284,7 @@ it('repositions numbered markers after scrolling and reopens the selected one', 
   const top = parseFloat(pins[1]!.style.top);
   y -= 20;
   send('scroll');
-  vi.runAllTimers();
+  vi.advanceTimersByTime(20);
   expect(parseFloat(pins[1]!.style.top)).toBe(top - 20);
   for (const type of ['pointerdown', 'pointerup', 'click']) {
     pins[1]!.dispatchEvent(new MouseEvent(type, { bubbles: true, cancelable: true }));
@@ -371,4 +371,41 @@ it('supports Escape while picking another element', () => {
   document.body.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
   expect(emit).toHaveBeenCalledWith({ kind: 'cancel' });
   expect(overlay()).toBeNull();
+});
+
+it('tracks layout shifts and never reuses stale screen coordinates for a missing element', () => {
+  document.body.innerHTML = '<h2 id="story">Story</h2>';
+  const story = document.querySelector('h2')!;
+  let y = 44;
+  story.getBoundingClientRect = () => new DOMRect(14, y, 100, 30);
+  const rect = { x: 14, y, width: 100, height: 30 };
+  const pins = [{ index: 1, path: 'h2#story', rect }, { index: 2, path: 'viewport(test)', rect }];
+  new Function('window', 'pins', `(${script})({pins})`)(host, pins);
+  const [storyBox, area] = overlay()!.querySelectorAll<HTMLElement>('vis-pick-outline');
+  y += 86;
+  vi.advanceTimersByTime(40);
+  expect(storyBox!.style.top).toBe('130px');
+  story.remove();
+  send('scroll');
+  expect(storyBox!.style.display).toBe('none');
+  expect(area!.style.display).toBe('block');
+});
+
+it('keeps the selected story when another story is inserted before reopening the picker', () => {
+  document.body.innerHTML = '<section><h2>Story</h2></section>';
+  const story = document.querySelector('h2')!;
+  story.getBoundingClientRect = () => new DOMRect(14, 122, 100, 30);
+  run();
+  pick('h2');
+  const path = sent().path;
+  story.insertAdjacentHTML('beforebegin', '<h2>New</h2>');
+  new Function('window', 'path', `(${script})({pins:[{index:1,path}]})`)(host, path);
+  expect(overlay()!.querySelector<HTMLElement>('vis-pick-outline')!.style.top).toBe('122px');
+});
+
+it('does not attach a restored marker to the first of several matching articles', () => {
+  document.body.innerHTML = '<section><h2>A</h2></section><section><h2>B</h2></section>';
+  document.querySelector('h2')!.getBoundingClientRect = () => new DOMRect(14, 122, 100, 30);
+  new Function('window', `(${script})({pins:[{index:1,path:"h2:nth-child(1)"}]})`)(host);
+  expect(overlay()!.querySelector<HTMLElement>('vis-pick-pin')!.style.display).toBe('none');
 });

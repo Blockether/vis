@@ -51,9 +51,18 @@
     label.style.top = Math.max(4, below + label.offsetHeight <= innerHeight - 4
       ? below : box.top - label.offsetHeight - 4) + 'px';
   }
+  // The host reinstalls the picker after each selection. Positional selectors can
+  // match a different story after a feed update, so retain the original node.
+  const targets = window.__visPickTargets ??= new Map();
+  const active = new Set(pins.map(pin => pin.path));
+  if (active.size) for (const path of targets.keys()) if (!active.has(path)) targets.delete(path);
   function lookup(path) {
+    if (targets.has(path)) return targets.get(path).deref();
     if (path.startsWith('viewport(')) return null;
-    try { return document.querySelector(path); } catch { return null; }
+    try {
+      const matches = document.querySelectorAll(path);
+      return matches.length === 1 ? matches[0] : null;
+    } catch { return null; }
   }
   const markers = pins.map(pin => {
     const outline = layer('outline', 'border:2px solid');
@@ -66,15 +75,19 @@
     el.style.outline = `1px solid ${surface}`;
     el.textContent = String(pin.index);
     const node = lookup(pin.path);
-    return { el, outline, node, pin };
+    if (node) targets.set(pin.path, new WeakRef(node));
+    return { el, outline, node, pin, area: pin.path.startsWith('viewport(') };
   });
+  function measure(marker) {
+    if (marker.area) return marker.pin.rect;
+    if (marker.node?.isConnected) return marker.node.getBoundingClientRect();
+  }
   function place() {
     const placed = [];
     for (const marker of markers) {
-      const { el, pin, outline } = marker;
-      if (!marker.node?.isConnected) marker.node = lookup(pin.path);
-      const box = marker.node?.getBoundingClientRect() ?? pin.rect;
-      const visible = box && box.x < innerWidth && box.y < innerHeight && box.x + box.width >= 0 && box.y + box.height >= 0;
+      const { el, outline } = marker;
+      const box = marker.box = measure(marker);
+      const visible = box && (marker.area || (box.width > 0 && box.height > 0)) && box.x < innerWidth && box.y < innerHeight && box.x + box.width >= 0 && box.y + box.height >= 0;
       el.style.display = visible ? 'grid' : 'none';
       outline.style.display = visible ? 'block' : 'none';
       if (!visible) continue;
@@ -89,16 +102,24 @@
       placed.push({ left, top, width });
     }
   }
-  const resize = markers.length && typeof ResizeObserver !== 'undefined' ? new ResizeObserver(place) : null;
-  if (resize) {
-    resize.observe(document.documentElement);
-    for (const { node } of markers) if (node) resize.observe(node);
+  // A banner can move a target without resizing it or scrolling the page.
+  let frame;
+  function moved(marker) {
+    const next = measure(marker);
+    const prev = marker.box;
+    return prev?.x !== next?.x || prev?.y !== next?.y ||
+      prev?.width !== next?.width || prev?.height !== next?.height;
   }
+  function track() {
+    if (markers.some(moved)) place();
+    frame = requestAnimationFrame(track);
+  }
+  if (markers.some(marker => marker.node)) frame = requestAnimationFrame(track);
   function stop() {
     if (stopped) return;
     stopped = true;
     clearTimeout(timer);
-    resize?.disconnect();
+    if (frame !== undefined) cancelAnimationFrame(frame);
     for (const type of events) window.removeEventListener(type, handle, true);
     overlay.remove();
     if (window.__visCancelPick === stop) delete window.__visCancelPick;
@@ -119,6 +140,7 @@
       `viewport(x=${box.left}, y=${box.top}, width=${box.width}, height=${box.height}) of ${innerWidth} × ${innerHeight}`];
     const rect = { x: Math.round(box.left), y: Math.round(box.top), width: Math.round(box.width), height: Math.round(box.height) };
     const data = { kind: 'selection', label: label.slice(0, 80), path: path.slice(-320), rect };
+    if (node) targets.set(data.path, new WeakRef(node));
     if (pin) data.pin = pin.index;
     send(data);
   }
