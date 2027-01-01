@@ -16,7 +16,7 @@ use crate::schema::schema;
 use crate::sql::{EMPTY, GENERATION_READ, GENERATION_TABLE, GENERATION_WRITE};
 /// The generation of the vendored `schema.sql`. Raise it with each change of a table or of a saved
 /// record. A store of another generation does not open.
-pub const GENERATION: i64 = 60;
+pub const GENERATION: i64 = 61;
 const WRITE_BUSY_TIMEOUT: Duration = Duration::from_secs(30);
 static NEXT_POOL: AtomicU64 = AtomicU64::new(1);
 static POOLS: Mutex<BTreeMap<PathBuf, Weak<Pool>>> = Mutex::new(BTreeMap::new());
@@ -206,6 +206,19 @@ impl vis_store::Reader for SqliteStore {
     }
 }
 
+/// A new store is for its user alone: it has the transcripts and the variables of sessions.
+/// SQLite gives its log files the same mode.
+fn create_private(file: &Path) -> std::io::Result<()> {
+    let mut options = fs::OpenOptions::new();
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
+    match options.open(file) {
+        Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => Ok(()),
+        made => made.map(drop),
+    }
+}
+
 impl SqliteStore {
     /// A store specification is a directory, not the database filename.
     pub fn open(dir: impl AsRef<Path>) -> Result<Self> {
@@ -224,6 +237,7 @@ impl SqliteStore {
         {
             return Ok(pool.into());
         }
+        create_private(&file)?;
         let mut writer = configure(Connection::open(&file)?)?;
         install(&mut writer)?;
         writer.pragma_update(None, "journal_mode", "WAL")?;

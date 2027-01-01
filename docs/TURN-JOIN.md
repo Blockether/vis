@@ -4,7 +4,7 @@ The native loop takes HTTP turns, runs the engine in one task, saves turns and i
 
 ## Installed runtime checks
 
-A session stores the runtime ID. The gateway uses the selected package for that ID, including after an update. A worker checks the installed package before it runs. The checkpoint records the data format and a checksum of the saved data.
+A session stores the runtime ID. The gateway uses the selected package for that ID, including after an update. A worker checks the installed package before it runs. The checkpoint records the data format. Each packed line has its own checksum.
 
 | Digest cache | Requirement |
 | --- | --- |

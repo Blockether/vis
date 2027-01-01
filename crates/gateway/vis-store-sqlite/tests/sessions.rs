@@ -58,7 +58,7 @@ fn checkpoint_commit_is_fenced_and_rolls_back_on_insert_failure() {
         runtime: "toy".into(),
     };
     let begin = |generation: &str| store.session_claim_checkpoint(&identity, generation);
-    let mut row = RuntimeCheckpoint {
+    let mut new = NewCheckpoint {
         identity: identity.clone(),
         turn,
         generation: "first".into(),
@@ -66,11 +66,9 @@ fn checkpoint_commit_is_fenced_and_rolls_back_on_insert_failure() {
             id: "toy-data".into(),
             version: 1,
         },
-        bytes: 42,
-        sha256: "a".repeat(64),
-        artifact: "artifact-1".into(),
-        provenance: CheckpointProvenance::LocalConversion,
+        lines: vec![CapturedLine::New(b"one".into())],
     };
+    let commit = |expected, new: &_| store.session_commit_checkpoint(expected, new);
     let wrong = CheckpointIdentity {
         owner: "other".into(),
         ..identity.clone()
@@ -83,46 +81,56 @@ fn checkpoint_commit_is_fenced_and_rolls_back_on_insert_failure() {
     );
     assert!(begin("first").unwrap().is_some());
     assert!(begin("second").unwrap().is_some());
-    assert!(
-        !store
-            .session_commit_checkpoint(None, &row)
-            .unwrap()
-            .is_some()
-    );
-    row.generation = "second".into();
-    row.sha256 = "bad".into();
-    assert!(store.session_commit_checkpoint(None, &row).is_err());
+    assert!(commit(None, &new).unwrap().is_none());
+    new.generation = "second".into();
+    new.codec.version = 0;
+    assert!(commit(None, &new).is_err());
     assert!(begin("second").unwrap().unwrap().current.is_none());
-    row.sha256 = "a".repeat(64);
-    assert!(
-        store
-            .session_commit_checkpoint(None, &row)
-            .unwrap()
-            .is_some()
-    );
-    assert_eq!(begin("third").unwrap().unwrap().current, Some(row.clone()));
-    row.provenance = CheckpointProvenance::LocalCapture;
-    assert!(
-        !store
-            .session_commit_checkpoint(Some("artifact-1"), &row)
-            .unwrap()
-            .is_some()
-    );
-    row.generation = "third".into();
-    row.artifact = "artifact-2".into();
-    assert!(
-        !store
-            .session_commit_checkpoint(None, &row)
-            .unwrap()
-            .is_some()
-    );
-    assert!(
-        store
-            .session_commit_checkpoint(Some("artifact-1"), &row)
-            .unwrap()
-            .is_some()
-    );
-    assert_eq!(begin("fourth").unwrap().unwrap().current, Some(row));
+    new.codec.version = 1;
+    let first = commit(None, &new).unwrap().unwrap();
+    assert_eq!(first.lines, [LineId(1)], "The refused line is not there");
+    let head = begin("third").unwrap().unwrap();
+    assert_eq!(head.current, Some(first.clone()));
+    assert!(commit(Some(first.id), &new).unwrap().is_none());
+    new.generation = "third".into();
+    assert!(commit(None, &new).unwrap().is_none());
+    new.lines = vec![
+        CapturedLine::New(b"zero".into()),
+        CapturedLine::Kept(first.lines[0]),
+    ];
+    let second = commit(Some(first.id), &new).unwrap().unwrap();
+    assert_eq!(second.lines[1], first.lines[0]);
+    let stored = store
+        .session_checkpoint_lines(&identity.session, second.id)
+        .unwrap();
+    assert_eq!(stored, [b"zero".to_vec(), b"one".to_vec()]);
+    new.lines = vec![CapturedLine::Kept(LineId(99))];
+    assert!(commit(Some(second.id), &new).is_err());
+    let head = begin("fourth").unwrap().unwrap().current;
+    assert_eq!(head.as_ref(), Some(&second));
+    // A number of a deleted session never names the state of another one.
+    store.session_delete_tree(&identity.session).unwrap();
+    let next = store
+        .session_create(&NewSession {
+            root: "/work".into(),
+            runtime_id: Some("toy".into()),
+            ..Default::default()
+        })
+        .unwrap();
+    new.identity.session.clone_from(&next);
+    new.turn.clear();
+    new.lines = vec![CapturedLine::New(b"private".into())];
+    let owned = store.session_claim_checkpoint(&new.identity, &new.generation);
+    assert!(owned.unwrap().is_some());
+    let other = commit(None, &new).unwrap().unwrap();
+    assert!(other.id.0 > second.id.0 && other.lines[0] > second.lines[0]);
+    for id in [second.id, other.id] {
+        assert!(
+            store
+                .session_checkpoint_lines(&identity.session, id)
+                .is_err()
+        );
+    }
 }
 
 #[test]

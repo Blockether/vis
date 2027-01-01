@@ -257,7 +257,7 @@ fn messages_survive_a_fork_and_a_snapshot() {
     assert_eq!(source[0].2, ["sentpear", "sentfig"]);
 
     let fork = db
-        .session_fork_with_state(&sid, &old, "/fork", &mut |_, _| Ok(()))
+        .session_fork_with_state(&sid, &old, "/fork")
         .unwrap()
         .unwrap();
     assert_eq!(messages(&db, &fork), source);
@@ -343,7 +343,7 @@ fn fork_at_turn_copies_a_prefix_with_fresh_ids_and_settings() {
     db.set_session_setting(&sid, "sounds", Some(&json!(false)))
         .unwrap();
     let fork = db
-        .session_fork_with_state(&sid, &old, "/fork", &mut |_, _| Ok(()))
+        .session_fork_with_state(&sid, &old, "/fork")
         .unwrap()
         .unwrap();
     assert_eq!(db.session_roots().unwrap()[&fork], "/fork");
@@ -423,7 +423,7 @@ fn fork_collapses_sparse_retries_at_each_prefix() {
     assert!(saved.unwrap().is_some());
 
     let fork = |source: &str, through: &str| {
-        db.session_fork_with_state(source, through, "/fork", &mut |_, _| Ok(()))
+        db.session_fork_with_state(source, through, "/fork")
             .unwrap()
             .unwrap()
     };
@@ -528,7 +528,7 @@ fn fork_does_not_assign_a_discarded_show_to_the_same_retry_position() {
     );
 
     let child = db
-        .session_fork_with_state(&sid, &point, "/fork", &mut |_, _| Ok(()))
+        .session_fork_with_state(&sid, &point, "/fork")
         .unwrap()
         .unwrap();
     let copied = db.session_turns(&child).unwrap();
@@ -561,7 +561,7 @@ fn fork_skips_pending_shows_and_remaps_the_last_success() {
     let state = db.turn_retry(&point, None, None, None).unwrap().unwrap();
     let check = |has_success: bool| {
         let child = db
-            .session_fork_with_state(&sid, &point, "/fork", &mut |_, _| Ok(()))
+            .session_fork_with_state(&sid, &point, "/fork")
             .unwrap()
             .unwrap();
         let copied = &db.session_turns(&child).unwrap()[0].meta.id;
@@ -614,7 +614,7 @@ fn fork_before_first_checkpoint_stays_empty_even_after_pruning() {
         .unwrap();
     let text = turn(&db, &parent, "text only");
     let first = turn(&db, &parent, "first capture");
-    let mut row = RuntimeCheckpoint {
+    let mut new = NewCheckpoint {
         identity: CheckpointIdentity {
             owner: "local".into(),
             session: parent.clone(),
@@ -626,44 +626,54 @@ fn fork_before_first_checkpoint_stays_empty_even_after_pruning() {
             id: "toy-data".into(),
             version: 1,
         },
-        bytes: 42,
-        sha256: "a".repeat(64),
-        artifact: "first".into(),
-        provenance: CheckpointProvenance::LocalCapture,
+        lines: vec![],
     };
-    db.session_claim_checkpoint(&row.identity, &row.generation)
-        .unwrap()
-        .unwrap();
-    let mut capture = |turn: String, artifact: String, previous: Option<&str>| {
-        row.turn = turn;
-        row.artifact = artifact;
-        db.session_commit_checkpoint(previous, &row)
+    let owner = new.identity.clone();
+    let claim = |session: &str| {
+        let identity = CheckpointIdentity {
+            session: session.into(),
+            ..owner.clone()
+        };
+        db.session_claim_checkpoint(&identity, "writer")
+            .unwrap()
+            .unwrap()
+            .current
+    };
+    // What a worker of the session gets back.
+    let state = |session: &str| {
+        let id = claim(session)?.id;
+        let lines = db.session_checkpoint_lines(session, id).unwrap();
+        Some(lines.concat())
+    };
+    let mut capture = |turn: &str, text: &str| {
+        let head = claim(&parent);
+        let shared = head.as_ref().map(|head| CapturedLine::Kept(head.lines[0]));
+        new.turn = turn.into();
+        new.lines = vec![
+            shared.unwrap_or_else(|| CapturedLine::New(b"shared ".into())),
+            CapturedLine::New(text.into()),
+        ];
+        db.session_commit_checkpoint(head.map(|head| head.id), &new)
             .unwrap()
             .unwrap()
     };
-    let fork = |session: &str, through: &str, expected: usize| {
-        db.session_fork_with_state(session, through, "/fork", &mut |_, checkpoints| {
-            assert_eq!(checkpoints.len(), expected);
-            Ok(())
-        })
-    };
-    capture(first.clone(), "first".into(), None);
-    capture(first.clone(), "replacement".into(), Some("first"));
-    assert!(fork(&parent, &text, 0).unwrap().is_some());
-    assert!(fork(&parent, &first, 1).unwrap().is_some());
+    let fork = |session: &str, through: &str| db.session_fork_with_state(session, through, "/fork");
+    capture(&first, "first");
+    capture(&first, "replacement");
+    let empty = fork(&parent, &text).unwrap().unwrap();
+    assert_eq!(state(&empty), None);
+    let early = fork(&parent, &first).unwrap().unwrap();
+    assert_eq!(state(&early).unwrap(), b"shared replacement");
 
-    let mut previous = "replacement".to_owned();
     let mut last = String::new();
     for i in 0..8 {
-        last = turn(&db, &parent, "later capture");
-        let artifact = format!("later-{i}");
-        capture(last.clone(), artifact.clone(), Some(&previous));
-        previous = artifact;
+        last = turn(&db, &parent, &format!("later {i}"));
+        capture(&last, &format!("later-{i}"));
     }
-    assert!(matches!(fork(&parent, &first, 0), Err(Error::Invalid(_))));
-    assert!(fork(&parent, &text, 0).unwrap().is_some());
+    assert!(matches!(fork(&parent, &first), Err(Error::Invalid(_))));
+    assert!(fork(&parent, &text).unwrap().is_some());
 
-    let child = fork(&parent, &last, 8).unwrap().unwrap();
+    let child = fork(&parent, &last).unwrap().unwrap();
     let child_turns = db.session_turns(&child).unwrap();
     let id = |request| {
         &child_turns
@@ -673,33 +683,17 @@ fn fork_before_first_checkpoint_stays_empty_even_after_pruning() {
             .meta
             .id
     };
-    assert!(fork(&child, id("text only"), 0).unwrap().is_some());
+    // The copies need neither the source nor each other.
+    db.session_delete_tree(&parent).unwrap();
+    assert_eq!(state(&early).unwrap(), b"shared replacement");
+    assert_eq!(state(&child).unwrap(), b"shared later-7");
+    let grandchild = fork(&child, id("later 0")).unwrap().unwrap();
+    assert_eq!(state(&grandchild).unwrap(), b"shared later-0");
+    assert!(fork(&child, id("text only")).unwrap().is_some());
     assert!(matches!(
-        fork(&child, id("first capture"), 0),
+        fork(&child, id("first capture")),
         Err(Error::Invalid(_))
     ));
-}
-
-#[test]
-fn state_stage_error_rolls_back_the_fork_and_its_root() {
-    let db = SqliteStore::memory().unwrap();
-    let parent = session(&db, "parent");
-    let selected = turn(&db, &parent, "read state");
-    let mut child = String::new();
-    let result = db.session_fork_with_state(&parent, &selected, "/fork", &mut |id, _| {
-        child = id.into();
-        Err(Error::Invalid("Cannot stage checkpoint."))
-    });
-    assert!(matches!(
-        result,
-        Err(Error::Invalid("Cannot stage checkpoint."))
-    ));
-    assert!(!child.is_empty());
-    assert!(db.session_get(&child).unwrap().is_none());
-    assert_eq!(
-        db.session_roots().unwrap().into_keys().collect::<Vec<_>>(),
-        [parent]
-    );
 }
 
 #[test]
@@ -742,7 +736,7 @@ fn attachment_origin_survives_storage_and_a_fork() {
     ];
     assert_eq!(origins(&source), expected);
     let fork = db
-        .session_fork_with_state(&sid, &source, "/fork", &mut |_, _| Ok(()))
+        .session_fork_with_state(&sid, &source, "/fork")
         .unwrap()
         .unwrap();
     let copied = db.session_turns(&fork).unwrap()[0].meta.id.clone();
@@ -1074,7 +1068,7 @@ fn keeps_last_measured_health_per_attempt_and_warms_per_step() {
     assert_eq!(source[&warm_only].request_health, Some(warms.clone()));
 
     let fork = db
-        .session_fork_with_state(&sid, &tid, "/fork", &mut |_, _| Ok(()))
+        .session_fork_with_state(&sid, &tid, "/fork")
         .unwrap()
         .unwrap();
     // Copied history supplies the last measurement but is not charged to the fork.

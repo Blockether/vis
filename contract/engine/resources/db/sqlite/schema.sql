@@ -1433,8 +1433,10 @@ CREATE TABLE runtime_checkpoint_writer (
   generation TEXT NOT NULL CHECK (generation <> '')
 );
 
+-- AUTOINCREMENT here and for the lines: a number of a deleted session never names the state
+-- of another one.
 CREATE TABLE runtime_checkpoint (
-  sequence INTEGER PRIMARY KEY,
+  sequence INTEGER PRIMARY KEY AUTOINCREMENT,
   owner_id TEXT NOT NULL REFERENCES owner(id),
   session_id TEXT NOT NULL REFERENCES session_soul(id) ON DELETE CASCADE,
   turn_id TEXT NOT NULL,
@@ -1442,12 +1444,19 @@ CREATE TABLE runtime_checkpoint (
   runtime_id TEXT NOT NULL,
   codec_id TEXT NOT NULL CHECK (length(CAST(codec_id AS BLOB)) BETWEEN 1 AND 128),
   codec_version INTEGER NOT NULL CHECK (codec_version BETWEEN 1 AND 9007199254740991),
-  bytes INTEGER NOT NULL CHECK (bytes BETWEEN 0 AND 268435456),
-  sha256 TEXT NOT NULL CHECK (length(sha256) = 64 AND sha256 NOT GLOB '*[^0-9a-f]*'),
-  artifact TEXT NOT NULL UNIQUE,
-  provenance TEXT NOT NULL CHECK (provenance IN ('local-capture', 'local-conversion'))
+  -- The lines of the state in their order: IDs of runtime_checkpoint_line.
+  line_ids TEXT NOT NULL CHECK (json_valid(line_ids))
 );
 CREATE INDEX idx_runtime_checkpoint_session ON runtime_checkpoint(session_id, sequence DESC);
+
+-- One line of a saved state, most often one variable, as one Zstandard frame. A long line has
+-- more rows. The states of a session share them, so a step stores only what it changed.
+CREATE TABLE runtime_checkpoint_line (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  session_id TEXT NOT NULL REFERENCES session_soul(id) ON DELETE CASCADE,
+  frame BLOB NOT NULL
+);
+CREATE INDEX idx_runtime_checkpoint_line_session ON runtime_checkpoint_line(session_id);
 
 -- Sealed secrets.
 -- =============================================================================

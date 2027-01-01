@@ -389,7 +389,7 @@ mod tests {
                     },
                 )?;
                 turn(db, &sid, "current")?;
-                let fork = db.session_fork_with_state(&sid, "old", "/delivered", &mut |_, _| Ok(()))?.unwrap();
+                let fork = db.session_fork_with_state(&sid, "old", "/delivered")?.unwrap();
                 turn(db, &fork, "fork-current")?;
                 Ok((sid, fork))
             })

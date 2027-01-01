@@ -1,26 +1,50 @@
 //! A generation can publish only from its claimed owner and expected head.
 
-use crate::{Error, Result, new_id, rows};
-use rusqlite::{Connection, params};
+use crate::columns::Cells;
+use crate::{Error, Result, one, rows};
+use rusqlite::{Connection, OptionalExtension, params};
+use std::collections::{BTreeMap, BTreeSet};
 use vis_store::{
-    CheckpointCodec, CheckpointHead, CheckpointIdentity, CheckpointProvenance, RuntimeCheckpoint,
+    CapturedLine, CheckpointCodec, CheckpointHead, CheckpointId, CheckpointIdentity, LineId,
+    NewCheckpoint, RuntimeCheckpoint,
 };
 
 const KEEP_TURNS: u32 = 8;
+const GONE: Error = Error::Invalid("A line of the saved state is gone.");
 
-fn history(db: &Connection, session: &str, limit: u32) -> Result<Vec<RuntimeCheckpoint>> {
+/// A saved state with the facts that decide who can use it.
+struct Row {
+    identity: CheckpointIdentity,
+    turn: String,
+    generation: String,
+    saved: RuntimeCheckpoint,
+}
+
+fn history(db: &Connection, session: &str, limit: u32) -> Result<Vec<Row>> {
     rows(
         db,
-        "SELECT owner_id,turn_id,generation,runtime_id,codec_id,codec_version,bytes,sha256,artifact,provenance
+        "SELECT line_ids,sequence,owner_id,turn_id,generation,runtime_id,codec_id,codec_version
            FROM runtime_checkpoint WHERE session_id=?1 ORDER BY sequence DESC LIMIT ?2",
         params![session, limit],
-        |r| Ok(RuntimeCheckpoint {
-            identity: CheckpointIdentity { owner: r.get(0)?, session: session.into(), runtime: r.get(3)? },
-            turn: r.get(1)?, generation: r.get(2)?,
-            codec: CheckpointCodec { id: r.get(4)?, version: r.get(5)? },
-            bytes: r.get(6)?, sha256: r.get(7)?, artifact: r.get(8)?,
-            provenance: if r.get::<_, String>(9)? == "local-capture" { CheckpointProvenance::LocalCapture } else { CheckpointProvenance::LocalConversion },
-        }),
+        |r| {
+            Ok(Row {
+                identity: CheckpointIdentity {
+                    owner: r.get(2)?,
+                    session: session.into(),
+                    runtime: r.get(5)?,
+                },
+                turn: r.get(3)?,
+                generation: r.get(4)?,
+                saved: RuntimeCheckpoint {
+                    id: CheckpointId(r.get(1)?),
+                    codec: CheckpointCodec {
+                        id: r.get(6)?,
+                        version: r.get(7)?,
+                    },
+                    lines: Cells::new(r).needed_json()?,
+                },
+            })
+        },
     )
 }
 
@@ -45,51 +69,97 @@ pub(super) fn claim(
             "The checkpoint belongs to another session or runtime.",
         ));
     }
-    let local_origin = db.query_row(
-        "SELECT imported_from IS NULL FROM session_soul WHERE id=?1",
-        [&key.session],
-        |r| r.get(0),
-    )?;
     Ok(Some(CheckpointHead {
-        current,
-        local_origin,
+        current: current.map(|row| row.saved),
     }))
+}
+
+/// The packed lines of a saved state of the session, in their order.
+pub(super) fn lines(db: &Connection, session: &str, id: CheckpointId) -> Result<Vec<Vec<u8>>> {
+    let ids = one(
+        db,
+        "SELECT line_ids FROM runtime_checkpoint WHERE sequence=?1 AND session_id=?2",
+        params![id.0, session],
+        |r| Cells::new(r).needed_json::<Vec<LineId>>(),
+    )?
+    .ok_or(Error::Invalid("The saved state is gone."))?;
+    let mut frame = db.prepare_cached(
+        "SELECT frame FROM runtime_checkpoint_line WHERE id=?1 AND session_id=?2",
+    )?;
+    ids.iter()
+        .map(|line| {
+            let frame = frame.query_row(params![line.0, session], |r| r.get(0));
+            frame.optional()?.ok_or(GONE)
+        })
+        .collect()
 }
 
 pub(super) fn commit(
     db: &Connection,
-    artifact: Option<&str>,
-    row: &RuntimeCheckpoint,
-) -> Result<Option<Vec<String>>> {
-    let key = &row.identity;
-    let converting = row.provenance == CheckpointProvenance::LocalConversion;
-    let current = db.prepare_cached(
+    expected: Option<CheckpointId>,
+    new: &NewCheckpoint,
+) -> Result<Option<RuntimeCheckpoint>> {
+    let key = &new.identity;
+    let is_owner = db.prepare_cached(
         "SELECT EXISTS(SELECT 1 FROM session_soul
           WHERE id=?1 AND owner_id=?2 AND runtime_id=?3
-            AND (NOT ?7 OR (imported_from IS NULL AND ?6 IS NULL))
             AND EXISTS (SELECT 1 FROM runtime_checkpoint_writer WHERE session_id=?1 AND generation=?4)
-            AND ((?5 = '' AND NOT ?7) OR EXISTS (SELECT 1 FROM session_turn_soul t
+            AND (?5 = '' OR EXISTS (SELECT 1 FROM session_turn_soul t
                         JOIN session_state s ON s.id=t.session_state_id
-                        WHERE t.id=?5 AND s.session_soul_id=?1))
-            AND (SELECT artifact FROM runtime_checkpoint WHERE session_id=?1 ORDER BY sequence DESC LIMIT 1) IS ?6)",
+                        WHERE t.id=?5 AND s.session_soul_id=?1)))",
     )?.query_row(
-        params![key.session,key.owner,key.runtime,row.generation,row.turn,artifact,converting],
+        params![key.session,key.owner,key.runtime,new.generation,new.turn],
         |r| r.get::<_,bool>(0),
     )?;
-    if !current {
+    let head = history(db, &key.session, 1)?.pop();
+    if !is_owner || head.as_ref().map(|row| row.saved.id) != expected {
         return Ok(None);
     }
-    // A repeat still goes through the writer, turn and head checks above.
-    if artifact == Some(row.artifact.as_str()) {
-        return Ok((history(db, &key.session, 1)?.first() == Some(row)).then(Vec::new));
+    let known: BTreeSet<LineId> = head
+        .iter()
+        .flat_map(|row| row.saved.lines.iter().copied())
+        .collect();
+    let mut insert =
+        db.prepare_cached("INSERT INTO runtime_checkpoint_line(session_id,frame) VALUES(?1,?2)")?;
+    let lines = new
+        .lines
+        .iter()
+        .map(|line| match line {
+            CapturedLine::Kept(id) if known.contains(id) => Ok(*id),
+            CapturedLine::Kept(_) => Err(Error::Invalid("The saved state has no such line.")),
+            CapturedLine::New(frame) => {
+                insert.execute(params![key.session, frame])?;
+                Ok(LineId(db.last_insert_rowid()))
+            }
+        })
+        .collect::<Result<Vec<_>>>()?;
+    // The same state of the same turn needs no second row.
+    if let Some(head) = head
+        && head.turn == new.turn
+        && head.generation == new.generation
+        && head.saved.codec == new.codec
+        && head.saved.lines == lines
+    {
+        return Ok(Some(head.saved));
     }
-    insert(db, row)?;
-    prune(db, &key.session).map(Some)
+    let row = Row {
+        identity: key.clone(),
+        turn: new.turn.clone(),
+        generation: new.generation.clone(),
+        saved: RuntimeCheckpoint {
+            id: CheckpointId(0),
+            codec: new.codec.clone(),
+            lines,
+        },
+    };
+    let id = put(db, &row)?;
+    prune(db, &key.session)?;
+    Ok(Some(RuntimeCheckpoint { id, ..row.saved }))
 }
 
 /// Keep the latest capture per recent transcript turn and the live head (which
-/// may be a manual run without a turn). Return only artifacts no row needs.
-fn prune(db: &Connection, session: &str) -> Result<Vec<String>> {
+/// may be a manual run without a turn), and only the lines that they have.
+fn prune(db: &Connection, session: &str) -> Result<()> {
     let pruned = rows(
         db,
         "DELETE FROM runtime_checkpoint WHERE session_id=?1 AND sequence NOT IN (
@@ -98,11 +168,11 @@ fn prune(db: &Connection, session: &str) -> Result<Vec<String>> {
                 SELECT max(sequence) AS sequence FROM runtime_checkpoint
                  WHERE session_id=?1 AND turn_id<>'' GROUP BY turn_id
                  ORDER BY sequence DESC LIMIT ?2
-            )) RETURNING artifact,turn_id",
+            )) RETURNING turn_id",
         params![session, KEEP_TURNS],
-        |row| Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?)),
+        |row| row.get::<_, String>(0),
     )?;
-    for (_, turn) in &pruned {
+    for turn in &pruned {
         // Replacing a capture in the same turn does not leave a gap.
         if !turn.is_empty() {
             db.execute(
@@ -113,22 +183,16 @@ fn prune(db: &Connection, session: &str) -> Result<Vec<String>> {
             )?;
         }
     }
-    Ok(pruned.into_iter().map(|(artifact, _)| artifact).collect())
-}
-
-pub(super) fn reap(db: &Connection, session: &str) -> Result<Vec<String>> {
-    // The host holds the session lock. Fence any leftover publication before it sweeps files.
-    db.execute(
-        "DELETE FROM runtime_checkpoint_writer WHERE session_id=?1",
-        [session],
-    )?;
-    prune(db, session)?;
-    rows(
-        db,
-        "SELECT artifact FROM runtime_checkpoint WHERE session_id=?1",
-        [session],
-        |row| row.get(0),
-    )
+    if !pruned.is_empty() {
+        crate::execute_cached(
+            db,
+            "DELETE FROM runtime_checkpoint_line WHERE session_id=?1 AND id NOT IN (
+                SELECT line.value FROM runtime_checkpoint c, json_each(c.line_ids) line
+                 WHERE c.session_id=?1)",
+            [session],
+        )?;
+    }
+    Ok(())
 }
 
 /// Copy only ledger entries in the forked prefix. A manual head has no place
@@ -139,35 +203,55 @@ pub(super) fn fork(
     dest: &str,
     turns: &[(String, String)],
     whole: bool,
-) -> Result<Vec<(RuntimeCheckpoint, RuntimeCheckpoint)>> {
-    let history = history(db, session, KEEP_TURNS + 1)?;
-    let mut copies = Vec::new();
-    for source in history.into_iter().rev() {
-        let turn = if source.turn.is_empty() && whole {
+) -> Result<()> {
+    let mut copied = BTreeMap::new();
+    let mut latest = None;
+    for mut row in history(db, session, KEEP_TURNS + 1)?.into_iter().rev() {
+        let turn = if row.turn.is_empty() && whole {
             String::new()
-        } else if let Some((_, turn)) = turns.iter().find(|(old, _)| old == &source.turn) {
+        } else if let Some((_, turn)) = turns.iter().find(|(old, _)| *old == row.turn) {
             turn.clone()
         } else {
             continue;
         };
-        let mut row = source.clone();
+        for line in &mut row.saved.lines {
+            *line = copy_line(db, (session, dest), *line, &mut copied)?;
+        }
+        latest = Some(std::mem::replace(&mut row.turn, turn));
         row.identity.session = dest.into();
-        row.turn = turn;
         row.generation = dest.into();
-        row.artifact = new_id(db)?;
-        insert(db, &row)?;
-        copies.push((source, row));
+        put(db, &row)?;
     }
-    if pruned_after(
-        db,
-        turns,
-        copies.last().map(|(source, _)| source.turn.as_str()),
-    )? {
+    if pruned_after(db, turns, latest.as_deref())? {
         return Err(Error::Invalid(
             "No peer checkpoint is retained for the selected turn.",
         ));
     }
-    Ok(copies)
+    Ok(())
+}
+
+/// The copied states share their lines, as the states of the source do.
+fn copy_line(
+    db: &Connection,
+    (session, dest): (&str, &str),
+    line: LineId,
+    copied: &mut BTreeMap<LineId, LineId>,
+) -> Result<LineId> {
+    if let Some(copy) = copied.get(&line) {
+        return Ok(*copy);
+    }
+    let added = crate::execute_cached(
+        db,
+        "INSERT INTO runtime_checkpoint_line(session_id,frame)
+         SELECT ?3,frame FROM runtime_checkpoint_line WHERE id=?1 AND session_id=?2",
+        params![line.0, session, dest],
+    )?;
+    if added != 1 {
+        return Err(GONE);
+    }
+    let copy = LineId(db.last_insert_rowid());
+    copied.insert(line, copy);
+    Ok(copy)
 }
 
 /// Only a missing capture newer than the selected state makes that state stale.
@@ -190,30 +274,24 @@ fn pruned_after(db: &Connection, turns: &[(String, String)], kept: Option<&str>)
     Ok(false)
 }
 
-fn insert(db: &Connection, row: &RuntimeCheckpoint) -> Result<()> {
+/// Save a new row. Its number is the next one, not the one of `row`.
+fn put(db: &Connection, row: &Row) -> Result<CheckpointId> {
     let key = &row.identity;
-    let provenance = match row.provenance {
-        CheckpointProvenance::LocalCapture => "local-capture",
-        CheckpointProvenance::LocalConversion => "local-conversion",
-    };
     crate::execute_cached(
         db,
         "INSERT INTO runtime_checkpoint(owner_id,session_id,turn_id,generation,runtime_id,
-                                        codec_id,codec_version,bytes,sha256,artifact,provenance)
-         VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11)",
+                                        codec_id,codec_version,line_ids)
+         VALUES (?1,?2,?3,?4,?5,?6,?7,?8)",
         params![
             key.owner,
             key.session,
             row.turn,
             row.generation,
             key.runtime,
-            row.codec.id,
-            row.codec.version,
-            row.bytes,
-            row.sha256,
-            row.artifact,
-            provenance,
+            row.saved.codec.id,
+            row.saved.codec.version,
+            vis_codec::json::to_string(&row.saved.lines)?,
         ],
     )?;
-    Ok(())
+    Ok(CheckpointId(db.last_insert_rowid()))
 }

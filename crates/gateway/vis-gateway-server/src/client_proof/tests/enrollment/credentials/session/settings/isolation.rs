@@ -182,7 +182,7 @@ fn private_preferences_stay_with_the_session_in_every_space() {
             })
             .unwrap();
         let fork = store
-            .session_fork_with_state(&alice, &turn, "/fork", &mut |_, _| Ok(()))
+            .session_fork_with_state(&alice, &turn, "/fork")
             .unwrap()
             .unwrap();
         for (i, id) in [

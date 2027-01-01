@@ -1187,9 +1187,6 @@ async fn m1_schema_answers_and_store_writes() {
     )
     .await;
     assert_eq!(fork_turns["turns"].as_array().unwrap().len(), 1);
-    let state_dir = home.0.join("runtime-state");
-    let checkpoint = state_dir.join(sid).with_extension("peer");
-    std::fs::create_dir_all(&checkpoint).unwrap();
     let transcript_fork = call(
         &g,
         "POST",
@@ -1210,7 +1207,6 @@ async fn m1_schema_answers_and_store_writes() {
         None,
     )
     .await;
-    assert!(checkpoint.exists());
     call(
         &g,
         "DELETE",
@@ -1288,9 +1284,7 @@ async fn m1_schema_answers_and_store_writes() {
         None,
     )
     .await;
-    assert!(checkpoint.exists());
     call(&g, "DELETE", &path, Value::Null, 204, None).await;
-    assert!(!checkpoint.exists());
     call(&g, "DELETE", &path, Value::Null, 204, None).await;
     let gone = call(&g, "GET", &path, Value::Null, 404, None).await;
     assert_eq!(gone["error"]["type"], "session-not-found");
@@ -1352,8 +1346,6 @@ async fn m1_schema_answers_and_store_writes() {
     )
     .await;
     let member_id = member["id"].as_str().unwrap();
-    let member_checkpoint = state_dir.join(member_id).with_extension("peer");
-    std::fs::create_dir(&member_checkpoint).unwrap();
     let removed = call(
         &g,
         "DELETE",
@@ -1364,7 +1356,6 @@ async fn m1_schema_answers_and_store_writes() {
     )
     .await;
     assert_eq!(removed["deleted_session_ids"], json!([member_id]));
-    assert!(!member_checkpoint.exists());
     drop(g);
     drop(store);
     worker.join().unwrap();

@@ -82,66 +82,6 @@ pub(crate) use transcript::council_authors;
 pub(crate) mod turns;
 mod voice;
 
-fn remove_checkpoints(home: &Path, id: &str) -> io::Result<()> {
-    if id.len() != 36 || !id.bytes().all(|b| b.is_ascii_hexdigit() || b == b'-') {
-        return Err(io::Error::other("Invalid checkpoint session ID."));
-    }
-    let dir = home.join("runtime-state");
-    match fs::symlink_metadata(&dir) {
-        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(()),
-        Ok(info) if info.is_dir() => (),
-        Ok(_) => return Err(io::Error::other("Use a regular checkpoint directory.")),
-        Err(error) => return Err(error),
-    }
-    match fs::remove_dir_all(dir.join(id).with_extension("peer")) {
-        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(()),
-        result => result,
-    }
-}
-
-#[cfg(any(
-    all(
-        any(target_os = "macos", target_os = "linux"),
-        any(target_arch = "aarch64", target_arch = "x86_64")
-    ),
-    all(windows, any(target_arch = "x86_64", target_arch = "aarch64"))
-))]
-fn finish_fork(w: &Worker, id: &str, through: &str, root: &str) -> db::Result<String> {
-    use crate::host::runtime::checkpoint::fork_peer_state;
-    let mut staged = None;
-    let created =
-        w.db.session_fork_with_state(id, through, root, &mut |dest, peers| {
-            drop(staged.take());
-            if !peers.is_empty() {
-                staged = Some(fork_peer_state(&w.home, id, dest, peers)?);
-            }
-            Ok(())
-        })?
-        .ok_or(db::Error::Invalid("Missing forked session."))?;
-    if let Some(state) = staged {
-        state.committed();
-    }
-    Ok(created)
-}
-
-#[cfg(not(any(
-    all(
-        any(target_os = "macos", target_os = "linux"),
-        any(target_arch = "aarch64", target_arch = "x86_64")
-    ),
-    all(windows, any(target_arch = "x86_64", target_arch = "aarch64"))
-)))]
-fn finish_fork(w: &Worker, id: &str, through: &str, root: &str) -> db::Result<String> {
-    w.db.session_fork_with_state(id, through, root, &mut |_, peers| {
-        if peers.is_empty() {
-            Ok(())
-        } else {
-            Err(db::Error::Invalid("Cannot copy the saved runtime state."))
-        }
-    })?
-    .ok_or(db::Error::Invalid("Missing forked session."))
-}
-
 struct Worker {
     #[cfg(all(unix, feature = "identity-bootstrap"))]
     hosted: Option<project_admin::Hosted>,
@@ -279,14 +219,10 @@ impl Worker {
 
     fn delete_session_tree(&mut self, id: &str) -> db::Result<Vec<String>> {
         let deleted = self.db.session_delete_tree(id)?.deleted_session_ids;
-        // The store writer also publishes checkpoints and copies fork state.
         for id in &deleted {
             self.forget_context(id);
             self.fold_views.remove(id);
             self.views.invalidate(id);
-            if let Err(error) = remove_checkpoints(&self.home, id) {
-                glog!(session = id; "Cannot remove a deleted session checkpoint: {error}");
-            }
             // Logs of a deleted session go at once, not at the next log maintenance.
             crate::session_logs::remove(&crate::runtime_dir::logs(&self.home), id);
         }
@@ -446,15 +382,6 @@ impl NativeStore {
                     ))]
                     guest_attachments: Vec::new(),
                 };
-                #[cfg(any(unix, windows))]
-                if persistent
-                    && let Err(error) = crate::host::runtime::checkpoint::reap_startup(
-                        &worker.home,
-                        worker.db.as_ref(),
-                    )
-                {
-                    glog!("Cannot clean orphaned session checkpoints: {error}");
-                }
                 if opened.send(Ok(())).is_err() {
                     return;
                 }
@@ -505,10 +432,19 @@ impl NativeStore {
     #[cfg(any(unix, windows))]
     pub(crate) fn commit_runtime_checkpoint(
         &self,
-        artifact: Option<String>,
-        pending: crate::host::runtime::checkpoint::PendingCheckpoint,
-    ) -> StoreFuture<'_, bool> {
-        self.call(move |w| pending.publish(&*w.db, artifact.as_deref()))
+        expected: Option<db::CheckpointId>,
+        new: db::NewCheckpoint,
+    ) -> StoreFuture<'_, Option<db::RuntimeCheckpoint>> {
+        self.call(move |w| w.db.session_commit_checkpoint(expected, &new))
+    }
+
+    #[cfg(any(unix, windows))]
+    pub(crate) fn runtime_checkpoint_lines(
+        &self,
+        session: String,
+        id: db::CheckpointId,
+    ) -> StoreFuture<'_, Vec<Vec<u8>>> {
+        self.read(move |r| r.db.session_checkpoint_lines(&session, id))
     }
 
     pub(crate) fn sessions_known(
@@ -1593,7 +1529,9 @@ impl Store for NativeStore {
             let owner = source.session.owner_id.as_deref();
             w.keep_apart(owner.unwrap_or(MAIN_OWNER), stored.as_deref())?;
             let root = source.root.unwrap_or_else(current_dir);
-            let created = finish_fork(w, &id, &through, &root)?;
+            let created =
+                w.db.session_fork_with_state(&id, &through, &root)?
+                    .ok_or(db::Error::Invalid("Missing forked session."))?;
             let facts = w
                 .session_facts(&created)?
                 .ok_or(db::Error::Invalid("Missing forked session."))?;

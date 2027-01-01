@@ -98,7 +98,7 @@ fn fill(store: &dyn db::Store) -> db::Result<Vec<&'static str>> {
     let source = add_session(store, "source")?;
     let first = add_turn(store, &source, Error)?;
     add_turn(store, &source, Done)?;
-    let copy = store.session_fork_with_state(&source, &first, "/work", &mut |_, _| Ok(()))?;
+    let copy = store.session_fork_with_state(&source, &first, "/work")?;
     assert!(copy.is_some());
     Ok(vec![
         "no turns",

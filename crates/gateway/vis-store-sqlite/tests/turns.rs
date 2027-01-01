@@ -1260,7 +1260,7 @@ fn session_route_follows_the_last_model_choice_and_survives_a_fork() {
     ran(&second, "second");
     assert_eq!(db.session_route(&sid).unwrap(), route("second"));
     let fork = |through: &str| {
-        db.session_fork_with_state(&sid, through, "/fork", &mut |_, _| Ok(()))
+        db.session_fork_with_state(&sid, through, "/fork")
             .unwrap()
             .unwrap()
     };

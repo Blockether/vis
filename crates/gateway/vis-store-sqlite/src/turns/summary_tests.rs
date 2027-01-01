@@ -88,7 +88,7 @@ fn step(store: &SqliteStore, dice: &mut Dice, sessions: &mut Vec<String>, entry:
         // A new session with a copy of the turns.
         (14, Some(turn)) => {
             let copy = store
-                .session_fork_with_state(&session, &turn, "/fork", &mut |_, _| Ok(()))
+                .session_fork_with_state(&session, &turn, "/fork")
                 .unwrap();
             sessions.push(copy.unwrap());
         }

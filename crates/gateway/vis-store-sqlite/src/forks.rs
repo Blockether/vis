@@ -292,15 +292,12 @@ fn copy_turn(
 }
 
 impl SqliteStore {
-    /// Copy the transcript to a new session with its own root, in one
-    /// transaction. The hook stages host state before commit and can run
-    /// again with new IDs on retry.
+    /// Copy the transcript and the saved variables to a new session with its own root.
     pub(crate) fn session_fork_with_state(
         &self,
         sid: &str,
         through: &str,
         root: &str,
-        before_commit: &mut vis_store::BeforeCommit<'_>,
     ) -> vis_store::Result<Option<String>> {
         #[cfg(feature = "authority")]
         let _tree = self
@@ -340,8 +337,7 @@ impl SqliteStore {
                 remap.push((turn.clone(), copied));
             }
             let whole = last + 1 == turns.len();
-            let checkpoints = crate::checkpoints::fork(db, sid, &id, &remap, whole)?;
-            before_commit(&id, &checkpoints)?;
+            crate::checkpoints::fork(db, sid, &id, &remap, whole)?;
             Ok(Some(id))
         })
     }

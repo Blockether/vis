@@ -22,22 +22,14 @@ use vis_contract::{
 /// Revision and last event ID on the active chain, or zero without events.
 pub type FoldHead = (u64, u64);
 
-/// A step that runs before a fork commits, with the new session ID and its
-/// source/destination checkpoint pairs. An error rolls the fork back.
-pub type BeforeCommit<'a> =
-    dyn FnMut(&str, &[(RuntimeCheckpoint, RuntimeCheckpoint)]) -> Result<()> + 'a;
-
 /// Sessions, their states, roots, forks and snapshots.
 pub trait SessionStore {
-    /// Copy the transcript to a new session with its own root, in one
-    /// transaction. The hook stages host state before commit and can run
-    /// again with new IDs on retry.
+    /// Copy the transcript and the saved variables to a new session with its own root.
     fn session_fork_with_state(
         &self,
         sid: &str,
         through: &str,
         root: &str,
-        before_commit: &mut BeforeCommit<'_>,
     ) -> Result<Option<String>>;
     /// The root directory of one session state.
     fn state_root(&self, state: &SessionStateId) -> Result<Option<String>>;
@@ -97,15 +89,15 @@ pub trait SessionStore {
         identity: &CheckpointIdentity,
         generation: &str,
     ) -> Result<Option<CheckpointHead>>;
-    /// Publish from the claimed generation and expected artifact, returning pruned artifacts.
-    /// None means publication lost ownership.
+    /// Save the next state after `expected` from the claimed generation. The same state of the
+    /// same turn adds nothing. None means that the writer lost its session.
     fn session_commit_checkpoint(
         &self,
-        expected_artifact: Option<&str>,
-        row: &RuntimeCheckpoint,
-    ) -> Result<Option<Vec<String>>>;
-    /// Under the session checkpoint lock, fence stale writers and return retained artifacts.
-    fn session_reap_checkpoints(&self, session: &str) -> Result<Vec<String>>;
+        expected: Option<CheckpointId>,
+        new: &NewCheckpoint,
+    ) -> Result<Option<RuntimeCheckpoint>>;
+    /// The packed lines of a saved state of the session, in their order.
+    fn session_checkpoint_lines(&self, session: &str, id: CheckpointId) -> Result<Vec<Vec<u8>>>;
     fn session_set_model_pref(
         &self,
         id: &str,

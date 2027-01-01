@@ -15,30 +15,45 @@ pub struct CheckpointCodec {
     pub version: u64,
 }
 
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub enum CheckpointProvenance {
-    LocalCapture,
-    LocalConversion,
-}
+/// A saved state of a session. A later state of the session has a higher number.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct CheckpointId(pub i64);
 
-/// The host seals the artifact before publishing this row. It is not snapshot data.
+/// A stored line of a saved state, or a part of a long one. The states of a session share them.
+#[derive(Clone, Copy, Debug, Deserialize, Eq, Ord, PartialEq, PartialOrd, Serialize)]
+#[serde(transparent)]
+pub struct LineId(pub i64);
+
+/// The saved variables of a session. They are not snapshot data.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct RuntimeCheckpoint {
+    pub id: CheckpointId,
+    pub codec: CheckpointCodec,
+    pub lines: Vec<LineId>,
+}
+
+/// One line of a new state.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub enum CapturedLine {
+    /// The last saved state has the same line.
+    Kept(LineId),
+    /// The text of the line as one Zstandard frame.
+    New(Vec<u8>),
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct NewCheckpoint {
     pub identity: CheckpointIdentity,
     /// Empty for a manual block outside a model turn.
     pub turn: String,
     pub generation: String,
     pub codec: CheckpointCodec,
-    pub bytes: u64,
-    pub sha256: String,
-    pub artifact: String,
-    pub provenance: CheckpointProvenance,
+    pub lines: Vec<CapturedLine>,
 }
 
 #[derive(Debug)]
 pub struct CheckpointHead {
     pub current: Option<RuntimeCheckpoint>,
-    pub local_origin: bool,
 }
 
 #[derive(Clone, Debug, Default, Deserialize, PartialEq, Serialize)]

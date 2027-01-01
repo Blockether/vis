@@ -12,8 +12,8 @@ use vis_contract::{
     turns::{TurnList, TurnStatus},
 };
 use vis_store::{
-    CheckpointCodec, CheckpointIdentity, CheckpointProvenance, CouncilStore, NavigationStore,
-    NewSession, ProjectRecord, RuntimeCheckpoint, SessionRecord, SessionState, SessionStore, Space,
+    CapturedLine, CheckpointCodec, CheckpointIdentity, CouncilStore, NavigationStore,
+    NewCheckpoint, NewSession, ProjectRecord, SessionRecord, SessionState, SessionStore, Space,
     Turn, TurnStore,
 };
 use vis_store_sqlite::{SqliteStore, ownership::session::MAIN_OWNER};
@@ -338,7 +338,7 @@ fn check_legacy_restart(prior: Option<&Path>) {
     );
     assert!(blank.is_empty() && old.is_empty());
     // Runtime checkpoints use the explicit legacy owner, unlike ownerless sessions.
-    let checkpoint = {
+    let (identity, saved) = {
         let store = SqliteStore::open(&database).unwrap();
         let checkpoint_session = store
             .session_create(&NewSession {
@@ -348,7 +348,7 @@ fn check_legacy_restart(prior: Option<&Path>) {
                 ..Default::default()
             })
             .unwrap();
-        let checkpoint = RuntimeCheckpoint {
+        let checkpoint = NewCheckpoint {
             identity: CheckpointIdentity {
                 owner: MAIN_OWNER.into(),
                 session: checkpoint_session,
@@ -360,24 +360,15 @@ fn check_legacy_restart(prior: Option<&Path>) {
                 id: "toy-data".into(),
                 version: 1,
             },
-            bytes: 42,
-            sha256: "a".repeat(64),
-            artifact: "original-artifact".into(),
-            provenance: CheckpointProvenance::LocalCapture,
+            lines: vec![CapturedLine::New(b"original line".into())],
         };
-        assert!(
-            store
-                .session_claim_checkpoint(&checkpoint.identity, &checkpoint.generation)
-                .unwrap()
-                .unwrap()
-                .current
-                .is_none()
-        );
-        assert_eq!(
-            store.session_commit_checkpoint(None, &checkpoint).unwrap(),
-            Some(vec![])
-        );
-        checkpoint
+        let claimed = store
+            .session_claim_checkpoint(&checkpoint.identity, &checkpoint.generation)
+            .unwrap()
+            .unwrap();
+        assert!(claimed.current.is_none());
+        let saved = store.session_commit_checkpoint(None, &checkpoint).unwrap();
+        (checkpoint.identity, saved)
     };
     let store_file = database.join("store.db");
     let stamp = database_stamp(&store_file);
@@ -433,9 +424,13 @@ fn check_legacy_restart(prior: Option<&Path>) {
     assert_eq!(legacy_data(), original_data);
     let store = SqliteStore::open(&database).unwrap();
     let head = store
-        .session_claim_checkpoint(&checkpoint.identity, "after-restart")
+        .session_claim_checkpoint(&identity, "after-restart")
         .unwrap()
         .unwrap();
-    assert_eq!(head.current, Some(checkpoint));
+    assert_eq!(head.current, saved);
+    let lines = store
+        .session_checkpoint_lines(sid, saved.unwrap().id)
+        .unwrap();
+    assert_eq!(lines, [b"original line"]);
     settings::unchanged(&project);
 }

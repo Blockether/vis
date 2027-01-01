@@ -5,7 +5,9 @@ use vis_contract::{
     folds::Intent,
     turns::{TranscriptionStatus, VisualizationEdit, VisualizationState},
 };
-use vis_store::{AttachmentStore as _, SessionStore as _, Store as _, TurnStore as _};
+use vis_store::{
+    AttachmentStore as _, CapturedLine, SessionStore as _, Store as _, TurnStore as _,
+};
 
 #[path = "persistence_faults.rs"]
 mod persistence_faults;
@@ -242,7 +244,7 @@ fn checkpoint_rows_stay_bounded_across_captures() {
             })
             .unwrap(),
     };
-    let mut row = vis_store::RuntimeCheckpoint {
+    let mut new = vis_store::NewCheckpoint {
         identity: key.clone(),
         turn: String::new(),
         generation: String::new(),
@@ -250,52 +252,76 @@ fn checkpoint_rows_stay_bounded_across_captures() {
             id: "toy-data".into(),
             version: 1,
         },
-        bytes: 42,
-        sha256: "a".repeat(64),
-        artifact: String::new(),
-        provenance: vis_store::CheckpointProvenance::LocalCapture,
+        lines: Vec::new(),
     };
-    let mut head = None;
-    for generation in 0..2 {
-        row.generation = generation.to_string();
-        assert!(
-            store
-                .session_claim_checkpoint(&key, &row.generation)
-                .unwrap()
-                .is_some()
-        );
-        for capture in 0..10 {
-            row.artifact = format!("{generation}-{capture}");
-            assert!(
-                store
-                    .session_commit_checkpoint(head.as_deref(), &row)
-                    .unwrap()
-                    .is_some()
-            );
-            head = Some(row.artifact.clone());
-        }
-    }
-    let confirm = |row: &vis_store::RuntimeCheckpoint| {
-        store
-            .session_commit_checkpoint(head.as_deref(), row)
-            .unwrap()
+    let counts = || {
+        let count = |table| {
+            let sql = format!("SELECT count(*) FROM {table}");
+            let rows = store.read(|db| Ok(db.query_row(&sql, [], |r| r.get::<_, u64>(0))?));
+            rows.unwrap()
+        };
+        [
+            count("runtime_checkpoint"),
+            count("runtime_checkpoint_line"),
+        ]
     };
-    assert_eq!(confirm(&row), Some(vec![]));
-    let mut changed = row.clone();
-    changed.bytes += 1;
-    assert!(confirm(&changed).is_none());
-    store.session_claim_checkpoint(&key, "replacement").unwrap();
-    assert!(confirm(&row).is_none());
-    let count = store
-        .read(|db| {
-            Ok(
-                db.query_row("SELECT count(*) FROM runtime_checkpoint", [], |r| {
-                    r.get::<_, u64>(0)
-                })?,
-            )
+    let other = store
+        .session_create(&vis_store::NewSession {
+            root: "/work".into(),
+            ..Default::default()
         })
         .unwrap();
-    assert_eq!(count, 1);
+    let revision = store.session_revision(&other).unwrap();
+    let mut head: Option<vis_store::RuntimeCheckpoint> = None;
+    for generation in 0..2 {
+        new.generation = generation.to_string();
+        let claimed = store.session_claim_checkpoint(&key, &new.generation);
+        assert_eq!(claimed.unwrap().unwrap().current, head);
+        for capture in 0..10 {
+            let kept = head.as_ref().map(|head| head.lines[0]);
+            new.lines = vec![
+                kept.map_or_else(|| CapturedLine::New(vec![0]), CapturedLine::Kept),
+                CapturedLine::New(vec![generation, capture]),
+            ];
+            head = store
+                .session_commit_checkpoint(head.map(|head| head.id), &new)
+                .unwrap();
+            assert_eq!(counts(), [1, 2]);
+        }
+    }
+    let head = head.unwrap();
+    new.lines = head.lines.iter().copied().map(CapturedLine::Kept).collect();
+    let again = store
+        .session_commit_checkpoint(Some(head.id), &new)
+        .unwrap();
+    assert_eq!(again, Some(head.clone()));
+    store.session_claim_checkpoint(&key, "replacement").unwrap();
+    let late = store.session_commit_checkpoint(Some(head.id), &new);
+    assert_eq!(late.unwrap(), None);
+    assert_eq!(counts(), [1, 2]);
+    // The gateway keeps the context that it has of the other sessions.
+    assert_eq!(store.session_revision(&other).unwrap(), revision);
+    // A lost line stops a read and a fork. No other line takes its place.
+    let turn = store
+        .turn_create(&vis_store::NewTurn {
+            session_id: key.session.clone(),
+            ..Default::default()
+        })
+        .unwrap();
+    let fork = || store.session_fork_with_state(&key.session, &turn, "/fork");
+    let fork_id = fork().unwrap().unwrap();
+    store.session_delete_tree(&fork_id).unwrap();
+    let lost = "DELETE FROM runtime_checkpoint_line WHERE id=?1";
+    let lost = store.write(|db| Ok(db.execute(lost, [head.lines[1].0])?));
+    assert_eq!(lost.unwrap(), 1);
+    assert!(fork().is_err());
+    assert!(
+        store
+            .session_checkpoint_lines(&key.session, head.id)
+            .is_err()
+    );
+    store.session_delete_tree(&key.session).unwrap();
+    assert_eq!(counts(), [0, 0]);
 }
 
 #[test]
@@ -309,6 +335,12 @@ fn creates_store_without_changing_old_file() {
         temp.0.canonicalize().unwrap().join("store.db")
     );
     assert_eq!(fs::read(&old).unwrap(), b"Old store");
+    #[cfg(unix)]
+    for name in ["store.db", "store.db-wal"] {
+        let mode = fs::metadata(temp.0.join(name)).unwrap().permissions();
+        let mode = std::os::unix::fs::PermissionsExt::mode(&mode);
+        assert_eq!(mode & 0o777, 0o600, "{name}");
+    }
     store
         .read(|db| {
             for (name, value) in [
@@ -717,7 +749,7 @@ fn large_iteration_forms_are_packed_but_export_as_plain_json() {
     let restored_turn = store.session_turns_meta(&restored).unwrap().remove(0).id;
     check(&store, &restored_turn);
     let fork = store
-        .session_fork_with_state(&sid, &turn, "/fork", &mut |_, _| Ok(()))
+        .session_fork_with_state(&sid, &turn, "/fork")
         .unwrap()
         .unwrap();
     let both = [restored.clone(), fork.clone()];
@@ -1293,7 +1325,7 @@ fn audio_metadata_survives_transcription_and_forks() {
     let state = VisualizationState::default();
     store.save_visualization(&sid, &aid, &state).unwrap();
     let fork = store
-        .session_fork_with_state(&sid, &tid, "/fork", &mut |_, _| Ok(()))
+        .session_fork_with_state(&sid, &tid, "/fork")
         .unwrap()
         .unwrap();
     let copied = &store.session_attachments_meta(&fork).unwrap()[0]

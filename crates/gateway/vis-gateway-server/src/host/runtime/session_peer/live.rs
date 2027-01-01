@@ -8,6 +8,7 @@ use crate::host::{
     callbacks::{Bindings, session_peer as callbacks},
     project_work,
 };
+use crate::store::NativeStore;
 use serde_json::Value;
 use std::{
     io,
@@ -18,10 +19,10 @@ use std::{
     },
     time::{Duration, Instant},
 };
-use vis_codec::lock::Lock;
+use vis_codec::{etag::sha256, lock::Lock};
 use vis_contract::{
     env::Var,
-    package::{Descriptor, PackageOperation, Role},
+    package::{Descriptor, PackageOperation, Role, Sha256},
     runtime::{BlockFault, Eval, Evaluation},
     session_peer::{Codec, InterruptReason, Limits, REUSE_TOOLS, Repair, Seal, context::Context},
     worker::{CallId, Fault, Operation},
@@ -364,17 +365,21 @@ impl Peer {
         Ok(())
     }
 
-    async fn restore(&self, generation: &mut ledger::Generation) -> io::Result<()> {
+    async fn restore(
+        &self,
+        store: &NativeStore,
+        generation: &mut ledger::Generation,
+    ) -> io::Result<()> {
         let session = self.session.clone();
         let codec = self.codec.clone();
         generation
-            .restore(false, move |file, row| {
+            .restore(store, move |state| {
                 let seal = Seal {
-                    bytes: row.bytes,
-                    sha256: row.sha256.parse().map_err(io::Error::other)?,
+                    bytes: u64::try_from(state.len()).map_err(io::Error::other)?,
+                    sha256: Sha256(sha256(state)),
                 };
                 session
-                    .restore(file, seal, &codec, deadline(STATE_LIMIT))
+                    .restore(state, seal, &codec, deadline(STATE_LIMIT))
                     .map_err(io::Error::other)
             })
             .await
@@ -403,7 +408,8 @@ impl Live {
         };
         let mut checkpoint =
             ledger::Generation::claim(&host.store, &host.home, identity, approved).await?;
-        peer.restore(&mut checkpoint).await.map_err(|error| {
+        let restored = peer.restore(&host.store, &mut checkpoint).await;
+        restored.map_err(|error| {
             io::Error::new(error.kind(), format!("restore session checkpoint: {error}"))
         })?;
         Ok(Self { peer, checkpoint })
@@ -435,26 +441,14 @@ impl Live {
                     host.turn_id.clone().unwrap_or_default(),
                     interrupt,
                     move |sink| {
-                        let result = peer
-                            .capture(
-                                sink,
-                                u64::try_from(peer.limits().state_bytes)
-                                    .map_err(io::Error::other)?,
-                                deadline(STATE_LIMIT),
-                            )
-                            .map_err(io::Error::other)?;
-                        Ok(ledger::Report {
-                            bytes: result.seal.bytes,
-                            sha256: result.seal.sha256.to_string(),
-                            omissions: result
-                                .omissions
-                                .into_iter()
-                                .map(|item| ledger::Omission {
-                                    name: item.name,
-                                    reason: item.reason,
-                                })
-                                .collect(),
-                        })
+                        let limit = u64::try_from(peer.limits().state_bytes);
+                        peer.capture(
+                            sink,
+                            limit.map_err(io::Error::other)?,
+                            deadline(STATE_LIMIT),
+                        )
+                        .map(|captured| captured.omissions)
+                        .map_err(io::Error::other)
                     },
                 )
                 .await?;

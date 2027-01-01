@@ -6,9 +6,7 @@ use std::{
     io::{self, Write},
     process::{self, Command},
 };
-use vis_store::{
-    CheckpointCodec, CheckpointIdentity, CheckpointProvenance, RuntimeCheckpoint, SessionStore,
-};
+use vis_store::{CapturedLine, CheckpointCodec, CheckpointIdentity, NewCheckpoint, SessionStore};
 
 fn setup() -> (Temp, CheckpointIdentity) {
     let dir = Temp::new();
@@ -34,7 +32,7 @@ fn setup() -> (Temp, CheckpointIdentity) {
 // Probe the rejected generation first so a changed head cannot explain refusal.
 fn restart(dir: &Temp, key: CheckpointIdentity, accepted: &str, rejected: &str) {
     let store = SqliteStore::open(&dir.0).unwrap();
-    let mut row = RuntimeCheckpoint {
+    let mut new = NewCheckpoint {
         identity: key,
         turn: String::new(),
         generation: rejected.into(),
@@ -42,24 +40,13 @@ fn restart(dir: &Temp, key: CheckpointIdentity, accepted: &str, rejected: &str) 
             id: "toy-data".into(),
             version: 1,
         },
-        bytes: 42,
-        sha256: "a".repeat(64),
-        artifact: "capture".into(),
-        provenance: CheckpointProvenance::LocalCapture,
+        lines: vec![CapturedLine::New(b"line".into())],
     };
-    assert!(
-        store
-            .session_commit_checkpoint(None, &row)
-            .unwrap()
-            .is_none()
-    );
-    row.generation = accepted.into();
-    assert!(
-        store
-            .session_commit_checkpoint(None, &row)
-            .unwrap()
-            .is_some()
-    );
+    let refused = store.session_commit_checkpoint(None, &new).unwrap();
+    assert!(refused.is_none());
+    new.generation = accepted.into();
+    let saved = store.session_commit_checkpoint(None, &new).unwrap();
+    assert!(saved.is_some());
 }
 
 const CUT: &str = "VIS_TEST_SQLITE_CRASH_CUT";

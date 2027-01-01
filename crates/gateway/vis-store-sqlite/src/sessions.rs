@@ -229,9 +229,8 @@ impl SessionStore for SqliteStore {
         sid: &str,
         through: &str,
         root: &str,
-        before_commit: &mut BeforeCommit<'_>,
     ) -> vis_store::Result<Option<String>> {
-        SqliteStore::session_fork_with_state(self, sid, through, root, before_commit)
+        SqliteStore::session_fork_with_state(self, sid, through, root)
     }
 
     fn transcript_search(
@@ -513,19 +512,27 @@ impl SessionStore for SqliteStore {
         identity: &CheckpointIdentity,
         generation: &str,
     ) -> vis_store::Result<Option<CheckpointHead>> {
-        self.write(|db| crate::checkpoints::claim(db, identity, generation))
+        self.write_session_metadata(&identity.session, |db| {
+            crate::checkpoints::claim(db, identity, generation)
+        })
     }
 
     fn session_commit_checkpoint(
         &self,
-        artifact: Option<&str>,
-        row: &RuntimeCheckpoint,
-    ) -> vis_store::Result<Option<Vec<String>>> {
-        self.write(|db| crate::checkpoints::commit(db, artifact, row))
+        expected: Option<CheckpointId>,
+        new: &NewCheckpoint,
+    ) -> vis_store::Result<Option<RuntimeCheckpoint>> {
+        self.write_session_metadata(&new.identity.session, |db| {
+            crate::checkpoints::commit(db, expected, new)
+        })
     }
 
-    fn session_reap_checkpoints(&self, session: &str) -> vis_store::Result<Vec<String>> {
-        self.write(|db| crate::checkpoints::reap(db, session))
+    fn session_checkpoint_lines(
+        &self,
+        session: &str,
+        id: CheckpointId,
+    ) -> vis_store::Result<Vec<Vec<u8>>> {
+        self.read(|db| crate::checkpoints::lines(db, session, id))
     }
 
     fn session_set_model_pref(

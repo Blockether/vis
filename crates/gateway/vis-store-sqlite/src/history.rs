@@ -378,7 +378,7 @@ mod tests {
         }
 
         let fork = store
-            .session_fork_with_state("session", "turn-4", "/fork", &mut |_, _| Ok(()))
+            .session_fork_with_state("session", "turn-4", "/fork")
             .unwrap()
             .unwrap();
         let snapshot = store.snapshot_tree("session", 1024).unwrap().unwrap();

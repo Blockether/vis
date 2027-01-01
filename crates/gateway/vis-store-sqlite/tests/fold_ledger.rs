@@ -139,7 +139,7 @@ fn overlapping_folds_survive_retries_prefix_forks_and_reopen() {
     parent.batch(&db, &sid, &mut seed);
     let head = db.fold_head(&sid).unwrap();
     let fork = db
-        .session_fork_with_state(&sid, &through, "/fork", &mut |_, _| Ok(()))
+        .session_fork_with_state(&sid, &through, "/fork")
         .unwrap()
         .unwrap();
     child.check(&db, &fork);

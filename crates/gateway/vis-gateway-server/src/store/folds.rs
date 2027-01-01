@@ -811,7 +811,7 @@ mod tests {
         )
         .unwrap();
         let fork = db
-            .session_fork_with_state(&sid, &run.turn_id, "/fork", &mut |_, _| Ok(()))
+            .session_fork_with_state(&sid, &run.turn_id, "/fork")
             .unwrap()
             .unwrap();
         let (_, inherited) = saved_folds(&db, &mut views, &fork).unwrap().unwrap();

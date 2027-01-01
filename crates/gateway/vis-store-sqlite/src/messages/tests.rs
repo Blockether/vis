@@ -98,7 +98,7 @@ fn two_people_keep_their_own_messages_across_delivery_restart_and_fork() {
         )
         .unwrap();
     let fork = store
-        .session_fork_with_state(&sid, &turn, "/fork", &mut |_, _| Ok(()))
+        .session_fork_with_state(&sid, &turn, "/fork")
         .unwrap()
         .unwrap();
     let original = store.turn_states(&turn).unwrap().pop().unwrap().state_id;
