@@ -245,20 +245,26 @@ impl Index {
     }
 
     /// Take the changes on disk into the index, so a search sees the files of a command that
-    /// just ended. Searches that wait for the same check share it.
-    pub fn catch_up(&self, timeout: Duration) {
+    /// just ended. Searches that wait for the same check share it. False when the time ran out.
+    pub fn catch_up(&self, timeout: Duration) -> bool {
         let asked = SystemTime::now();
         let mut checked = self.checked.lock().unwrap_or_else(PoisonError::into_inner);
         if *checked > asked {
-            return;
+            return true;
         }
         let start = SystemTime::now();
-        if self
+        let is_done = self
             .picker
-            .refresh_changed(frecency(), *checked, timeout.min(REFRESH))
-        {
+            .refresh_changed(frecency(), *checked, timeout.min(REFRESH));
+        if is_done {
             *checked = start;
         }
+        is_done
+    }
+
+    /// Wait for a running scan without the lock that `catch_up` holds. False when the time ran out.
+    pub fn settled(&self, timeout: Duration) -> bool {
+        self.picker.wait_for_indexing_complete(timeout)
     }
 
     /// True when the index holds a file or a folder below `prefix`.

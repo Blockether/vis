@@ -3,7 +3,7 @@ use super::{CACHE, CACHED_ROOTS, DEPENDENCY, PROJECT, RESCAN, read_limited};
 use crate::native::index;
 use serde::{Deserialize, Serialize};
 use std::{
-    collections::{BTreeSet, HashMap},
+    collections::HashMap,
     fs,
     path::{Path, PathBuf},
     sync::{
@@ -18,7 +18,8 @@ struct Walk {
     owners: Vec<PathBuf>,
     checked: Option<Instant>,
     active: bool,
-    changed: BTreeSet<PathBuf>,
+    /// Something changed after the last look at the index.
+    is_stale: bool,
 }
 
 static WALKS: LazyLock<Mutex<HashMap<PathBuf, Walk>>> = LazyLock::new(Mutex::default);
@@ -73,26 +74,19 @@ pub fn nested_changed(path: &Path) {
         .unwrap_or_else(std::sync::PoisonError::into_inner);
     for (root, walk) in walks.iter_mut().filter(|(root, _)| path.starts_with(root)) {
         invalidate(root);
-        // FFF may not have seen an ordinary file next to a new ignored skill
-        // directory yet. Refresh their project together.
-        let project = path
+        // The root is no nested project, so its own skill folders do not change the list.
+        let owner = path
             .ancestors()
             .take_while(|dir| *dir != root)
             .find(|dir| {
-                dir.file_name()
-                    .and_then(|name| name.to_str())
-                    .is_some_and(|name| {
-                        PROJECT
-                            .iter()
-                            .any(|rel| rel.split('/').next() == Some(name))
-                    })
+                let name = dir.file_name().and_then(|name| name.to_str());
+                skill_parents().any(|parent| name == Some(parent))
             })
             .and_then(Path::parent);
-        if project == Some(root.as_path()) {
-            continue;
+        if owner != Some(root.as_path()) {
+            walk.is_stale = true;
+            start(root, walk);
         }
-        walk.changed.insert(project.unwrap_or(path).to_owned());
-        start(root, walk);
     }
 }
 
@@ -131,18 +125,16 @@ fn refresh(root: &Path, first: bool) {
         publish(root, owners);
     }
     loop {
-        let changes = {
+        let is_stale = {
             let mut walks = WALKS
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner);
             let Some(walk) = walks.get_mut(root) else {
                 return;
             };
-            std::mem::take(&mut walk.changed)
-                .into_iter()
-                .collect::<Vec<_>>()
+            std::mem::take(&mut walk.is_stale)
         };
-        if let Some(owners) = walk_owners(root, &changes)
+        if let Some(owners) = walk_owners(root, is_stale)
             && publish(root, owners.clone())
         {
             save_owners(root, &owners);
@@ -154,7 +146,7 @@ fn refresh(root: &Path, first: bool) {
             return;
         };
         walk.checked = Some(Instant::now());
-        if walk.changed.is_empty() {
+        if !walk.is_stale {
             walk.active = false;
             return;
         }
@@ -165,13 +157,23 @@ fn refresh(root: &Path, first: bool) {
 /// holds a file that the index holds is a candidate. A candidate needs a skill
 /// parent folder; the skill folder itself can be ignored. `None` when the
 /// first scan of the index did not end in time.
-fn walk_owners(root: &Path, changed: &[PathBuf]) -> Option<Vec<PathBuf>> {
+fn walk_owners(root: &Path, is_stale: bool) -> Option<Vec<PathBuf>> {
     let index = index::index(root, &index::settings(root)).ok()?;
     if !index.ready(WALK_WAIT) {
         return None;
     }
-    // The watcher of the index can see a change later than the caller.
-    index::changed(changed);
+    if is_stale {
+        // The watcher of the index can see a change later than the caller. This reads only files
+        // that changed, and it finds an ordinary file next to a new ignored skill folder.
+        let end = Instant::now() + WALK_WAIT;
+        while !index.catch_up(WALK_WAIT) {
+            // A full scan is still due, for example after a change of an ignore file.
+            let left = end.saturating_duration_since(Instant::now());
+            if left.is_zero() || !index.settled(left) {
+                return None;
+            }
+        }
+    }
     let files = index.files("");
     let mut owners = std::collections::HashSet::new();
     for file in &files {
@@ -196,11 +198,13 @@ fn walk_owners(root: &Path, changed: &[PathBuf]) -> Option<Vec<PathBuf>> {
 /// The longest wait for the first scan of a file index.
 const WALK_WAIT: Duration = Duration::from_secs(120);
 
+/// The names of the folders that hold a skill folder, such as `.claude`.
+fn skill_parents() -> impl Iterator<Item = &'static str> {
+    PROJECT.iter().filter_map(|rel| rel.split('/').next())
+}
+
 fn has_skill_parent(owner: &Path) -> bool {
-    PROJECT
-        .iter()
-        .filter_map(|rel| rel.split('/').next())
-        .any(|top| owner.join(top).is_dir())
+    skill_parents().any(|parent| owner.join(parent).is_dir())
 }
 
 /// The folder for the saved nested project lists. The host sets it once.

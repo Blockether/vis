@@ -448,6 +448,7 @@ fn pages(manual: &Path) -> Vec<Guide> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::sync::Condvar;
 
     #[test]
     fn the_library_reads_the_manual_and_the_first_skill_of_each_name() {
@@ -551,13 +552,8 @@ mod tests {
             }],
             ..SkillView::default()
         };
-        // A background walk finds the nested projects. Never wait for it.
-        let mut found = discover(Some(&repo), &home, &view);
-        let deadline = Instant::now() + Duration::from_secs(10);
-        while found.len() < 3 && Instant::now() < deadline {
-            std::thread::sleep(Duration::from_millis(10));
-            found = discover(Some(&repo), &home, &view);
-        }
+        // A background walk finds the nested projects. `discover` never waits for it.
+        let found = found_later(3, || discover(Some(&repo), &home, &view));
         let rows: Vec<_> = found
             .iter()
             .map(|s| (s.name.as_str(), s.project.clone(), s.resources.clone()))
@@ -588,6 +584,47 @@ mod tests {
         let names: Vec<String> = library.guides().into_iter().map(|g| g.name).collect();
         let _ = fs::remove_dir_all(&temp);
         assert_eq!(names, ["root", "spel/browse"]);
+    }
+
+    /// The skills after a background walk, as soon as there are `count` of them.
+    fn found_later(count: usize, find: impl Fn() -> Vec<Skill>) -> Vec<Skill> {
+        static WALKED: (Mutex<()>, Condvar) = (Mutex::new(()), Condvar::new());
+        on_nested_projects(|| {
+            let _walked = WALKED.0.lock();
+            WALKED.1.notify_all();
+        });
+        let walked = WALKED.0.lock().unwrap();
+        let limit = Duration::from_secs(60);
+        let waited = WALKED
+            .1
+            .wait_timeout_while(walked, limit, |()| find().len() < count);
+        drop(waited);
+        find()
+    }
+
+    #[test]
+    fn a_new_ignored_skill_folder_brings_its_new_project() {
+        let temp = std::env::temp_dir().join(format!("vis-new-nested-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&temp);
+        let (repo, home) = (temp.join("repo"), temp.join("home"));
+        let write = |rel: &str, text: &str| {
+            let path = repo.join(rel);
+            fs::create_dir_all(path.parent().unwrap()).unwrap();
+            fs::write(path, text).unwrap();
+        };
+        fs::create_dir_all(repo.join(".git")).unwrap();
+        write(".gitignore", ".claude/\n");
+        write("apps/web/package.json", "{}");
+        write("apps/web/.claude/skills/web/SKILL.md", "# Web\n");
+        let find = || discover(Some(&repo), &home, &SkillView::default());
+        assert_eq!(found_later(1, find).len(), 1);
+        write("apps/api/package.json", "{}");
+        write("apps/api/.claude/skills/api/SKILL.md", "# Api\n");
+        nested_changed(&repo.join("apps/api/.claude/skills/api/SKILL.md"));
+        let found = found_later(2, find);
+        let _ = fs::remove_dir_all(&temp);
+        let names: Vec<_> = found.iter().map(|skill| skill.name.as_str()).collect();
+        assert_eq!(names, ["api", "web"]);
     }
 
     #[test]
