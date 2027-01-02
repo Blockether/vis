@@ -228,7 +228,7 @@ it('switches named profiles without sharing site data and restores the default',
   const rows = await tabs.run({ kind: 'tabs.list' }, vi.fn(), signal);
   if (!Array.isArray(rows) || !rows[0] || typeof rows[0] === 'string') throw Error('Missing Browser tab');
   const tab = rows[0].id;
-  expect(await tabs.run({ kind: 'profiles.list', tab }, vi.fn(), signal)).toEqual(['Work X', 'Default']);
+  expect(await tabs.run({ kind: 'profiles.list', tab }, vi.fn(), signal)).toEqual(['Work X', 'Default', 'X · Gateway']);
   await act(async () => {
     const next = await tabs.run({ kind: 'profiles.use', tab, profile: 'Default' }, vi.fn(), signal);
     expect(next).toMatchObject({ id: expect.any(String), focused: true });
@@ -236,4 +236,14 @@ it('switches named profiles without sharing site data and restores the default',
   });
   await expect(tabs.run({ kind: 'profiles.list', tab }, vi.fn(), signal)).rejects.toThrow();
   await waitFor(() => expect(opened().at(-1)?.profile).toEqual(opened()[0].profile));
+});
+
+it('opens X in the shared store when the owner selects the gateway profile', async () => {
+  const { opened } = desktop();
+  render(sidebar('profile-x', ['team']));
+  const ui = within(document.body);
+  fireEvent.click(ui.getByRole('button', { name: 'Browser options' }));
+  fireEvent.click(ui.getByRole('menuitem', { name: /Browser profiles/ }));
+  fireEvent.click(ui.getByRole('button', { name: 'X · Gateway' }));
+  await waitFor(() => expect(opened()[0]?.url).toBe('https://x.com/'));
 });

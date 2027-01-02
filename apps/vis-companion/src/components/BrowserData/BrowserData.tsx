@@ -163,7 +163,7 @@ function ProfileList({ profiles }: { profiles: BrowserProfiles }) {
 
   return <>
     {control?.enabled && <p>Agent control is on. Code can list and switch profiles in this Space.</p>}
-    <p>Each profile has its own logins, site data and history. Switching changes only this tab.</p>
+    <p>Switching changes only this tab. X · Gateway shares logins and history across Spaces on this device.</p>
     <div className="flex flex-col gap-(--layout-sm)">
       {profiles.rows.map(row => <Button key={row.id} variant={row.id === profiles.current.id ? 'default' : 'outline'}
         aria-pressed={row.id === profiles.current.id} disabled={row.id === profiles.current.id}

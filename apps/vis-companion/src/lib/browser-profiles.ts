@@ -2,8 +2,21 @@ import { useState, useSyncExternalStore } from 'react';
 import { randomUuid } from './uuid';
 import { record } from './unchecked';
 
-type Identity = { id: string; name: string };
+type Identity = { id: string; name: string; home?: string };
 const original: Identity = { id: '', name: 'Default' };
+const gatewayX: Identity = { id: 'gateway-x', name: 'X · Gateway', home: 'https://x.com/' };
+
+// The profile is explicitly shared across Spaces of this gateway only.
+export function xProfileScope(scope: string) {
+  try {
+    const parts: unknown = JSON.parse(scope);
+    if (Array.isArray(parts) && typeof parts[0] === 'string' && parts[0]) {
+      return JSON.stringify([parts[0], gatewayX.id]);
+    }
+  } catch { /* Offline panels use a local scope. */ }
+  return JSON.stringify([scope, gatewayX.id]);
+}
+
 const listeners = new Set<() => void>();
 function subscribe(notify: () => void) {
   listeners.add(notify);
@@ -25,7 +38,7 @@ function identities(value: string | null) {
       }
     }
   } catch { /* Leave the existing store untouched. */ }
-  return result;
+  return [...result, gatewayX];
 }
 
 export function profileSession(session: string, id: string) {
@@ -53,7 +66,7 @@ export function useBrowserProfiles(scope: string, session: string, native: boole
           fail('Choose a different profile name.');
           return;
         }
-        localStorage.setItem(catalog, JSON.stringify([...saved.slice(1), { id, name }]));
+        localStorage.setItem(catalog, JSON.stringify([...saved.filter(row => row !== original && row !== gatewayX), { id, name }]));
       }
       localStorage.setItem(selection, id);
       fail('');
@@ -61,7 +74,7 @@ export function useBrowserProfiles(scope: string, session: string, native: boole
     } catch { fail('Enable local storage to save browser profiles.'); }
   }
   return {
-    scope: current.id ? JSON.stringify([scope, current.id]) : scope,
+    scope: current === gatewayX ? xProfileScope(scope) : current.id ? JSON.stringify([scope, current.id]) : scope,
     session: profileSession(session, current.id),
     rows, current, error,
     select: (id: string) => choose(id),

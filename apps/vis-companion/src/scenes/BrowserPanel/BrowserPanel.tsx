@@ -105,7 +105,7 @@ function ProfilePage({ slot, active, session, scope, focused = true, profiles }:
   const [inspectorError, reportInspector] = useState('');
   const field = useRef<HTMLInputElement>(null);
   const native = useRef<PageHandle>(null);
-  const [last, remember] = useVisitState(session, '');
+  const [last, remember] = useVisitState(session, profiles.current.home ?? '');
   const requested = useRef(Boolean(invoke && last));
   const [history, setHistory] = useState<History>(() => ({ pages: last ? [last] : [], index: last ? 0 : -1 }));
   const [draft, setDraft] = useState<string | null>(null);
