@@ -1,21 +1,21 @@
 import { useState } from 'react';
-import { Example, Row } from '@/design/Example';
+import { Checkbox } from '@/components/Checkbox';
+import { Example, Preview } from '@/design/Example';
 import { Toggle } from './Toggle';
 
 export const group = 'Controls';
 
 export default function ToggleExample() {
   const [pressed, setPressed] = useState(false);
+  const [disabled, setDisabled] = useState(false);
   return (
     <Example component="Toggle" summary="A button that stays pressed.">
-      <Row label="outline">
-        <Toggle pressed={pressed} onPressedChange={setPressed}>Pin</Toggle>
-        <Toggle defaultPressed>Follow</Toggle>
-      </Row>
-      <Row label="disabled">
-        <Toggle disabled>Pin</Toggle>
-        <Toggle pressed disabled>Follow</Toggle>
-      </Row>
+      <Preview controls={<>
+        <Checkbox checked={pressed} onCheckedChange={setPressed}>Pressed</Checkbox>
+        <Checkbox checked={disabled} onCheckedChange={setDisabled}>Disabled</Checkbox>
+      </>}>
+        <Toggle pressed={pressed} disabled={disabled} onPressedChange={setPressed}>Pin</Toggle>
+      </Preview>
     </Example>
   );
 }

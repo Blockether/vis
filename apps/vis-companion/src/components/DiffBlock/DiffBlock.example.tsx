@@ -1,4 +1,5 @@
-import { Example, Row } from '@/design/Example';
+import { Example } from '@/design/Example';
+import { useVariants } from '@/design/useVariants';
 import { DiffBlock } from './DiffBlock';
 
 export const group = 'Text';
@@ -12,10 +13,10 @@ const diff = `--- a/src/turns.ts
  }`;
 
 export default function DiffBlockExample() {
+  const mode = useVariants('Full', 'Compact');
   return (
-    <Example component="DiffBlock" summary="The changed lines of one file, as a message shows them.">
-      <Row label="full"><div className="w-full min-w-0"><DiffBlock value={diff} compact={false} /></div></Row>
-      <Row label="compact"><div className="w-full min-w-0"><DiffBlock value={diff} compact /></div></Row>
+    <Example component="DiffBlock" summary="The changed lines of one file, as a message shows them." variants={mode}>
+      <div className="w-full min-w-0"><DiffBlock value={diff} compact={mode.selected === 'Compact'} /></div>
     </Example>
   );
 }

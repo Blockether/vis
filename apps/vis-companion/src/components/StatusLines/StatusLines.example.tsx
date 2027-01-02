@@ -2,7 +2,8 @@ import { useId, useState } from 'react';
 import { TeamPhase } from '@/components/AgentDock';
 import { Button } from '@/components/Button';
 import { CollapsibleContent } from '@/components/Collapsible';
-import { Example, Row } from '@/design/Example';
+import { Example } from '@/design/Example';
+import { useVariants } from '@/design/useVariants';
 import { StatusLines, StatusToggle, type StatusLine } from './StatusLines';
 
 export const group = 'Transcript';
@@ -37,12 +38,14 @@ function FoldedLines() {
 }
 
 export default function StatusLinesExample() {
+  const mode = useVariants('Progress', 'Unknown', 'Failed', 'Folded');
   return (
-    <Example component="StatusLines" summary="What runs or failed beside the session, as lines above the composer.">
-      <Row label="progress"><div className={frame}><StatusLines lines={running} /></div></Row>
-      <Row label="unknown length"><div className={frame}><StatusLines lines={unknown} /></div></Row>
-      <Row label="failed"><FailedLine /></Row>
-      <Row label="in the running line"><div className={frame}><FoldedLines /></div></Row>
+    <Example component="StatusLines" summary="What runs or failed beside the session, as lines above the composer." variants={mode}>
+      {mode.selected === 'Failed' ? <FailedLine /> : (
+        <div className={frame}>
+          {mode.selected === 'Folded' ? <FoldedLines /> : <StatusLines lines={mode.selected === 'Progress' ? running : unknown} />}
+        </div>
+      )}
     </Example>
   );
 }

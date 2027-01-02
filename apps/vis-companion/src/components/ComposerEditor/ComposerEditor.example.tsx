@@ -1,6 +1,8 @@
 import { useLayoutEffect, useRef, useState } from 'react';
 import type { ComposerMark } from '@/components/MarkChip';
-import { Example, Row } from '@/design/Example';
+import { Checkbox } from '@/components/Checkbox';
+import { Example, Preview } from '@/design/Example';
+import { useVariants } from '@/design/useVariants';
 import { SlashCatalog } from '@/lib/slash-catalog';
 import { ComposerEditor } from './ComposerEditor';
 import type { ComposerEditorElement } from './composer-box';
@@ -29,7 +31,7 @@ function Draft({ label, text, disabled = false }: { label: string; text: string;
     setMarks(marks.filter((mark) => mark.token !== token));
   }
   return (
-    <Row label={label}>
+    <div className="grid w-full min-w-0 gap-(--layout-sm)">
       <div className="w-full min-w-0 border border-field-edge bg-input px-(--layout-md) py-(--layout-xs)">
         <ComposerEditor editorRef={editor} marks={marks} slashCompleted disabled={disabled}
           aria-label={`Message, ${label}`} placeholder="Message Vis" className="text-dialog-foreground"
@@ -41,18 +43,25 @@ function Draft({ label, text, disabled = false }: { label: string; text: string;
           onEdit={() => setNote('')} />
       </div>
       {note && <p role="status" className="type-ui text-dialog-hint">{note}</p>}
-    </Row>
+    </div>
   );
 }
 
+const drafts = {
+  Empty: '',
+  Markdown: markdown,
+  Chips: '/review Compare [IMAGE:aaaaaaaaaaaa] with [Pasted:aaaaaaaaaaaa] and tell me what changed.',
+};
+
 export default function ComposerEditorExample() {
+  const mode = useVariants('Empty', 'Markdown', 'Chips');
+  const [disabled, setDisabled] = useState(false);
   return (
     <SlashCatalog value={catalog}>
-      <Example component="ComposerEditor" summary="The message field. Markdown shows its look while you type.">
-        <Draft label="empty" text="" />
-        <Draft label="markdown" text={markdown} />
-        <Draft label="chips" text="/review Compare [IMAGE:aaaaaaaaaaaa] with [Pasted:aaaaaaaaaaaa] and tell me what changed." />
-        <Draft label="disabled" text="This message is on its way." disabled />
+      <Example component="ComposerEditor" summary="Edit a message with Markdown or remove its attachments." variants={mode}>
+        <Preview controls={<Checkbox checked={disabled} onCheckedChange={setDisabled}>Disabled</Checkbox>}>
+          <Draft key={mode.selected} label={mode.selected} text={drafts[mode.selected]} disabled={disabled} />
+        </Preview>
       </Example>
     </SlashCatalog>
   );

@@ -1,4 +1,5 @@
-import { Example, Row } from '@/design/Example';
+import { Example } from '@/design/Example';
+import { useVariants } from '@/design/useVariants';
 import { DataTable } from './DataTable';
 
 export const group = 'Files and media';
@@ -24,13 +25,14 @@ const requests = table('requests.csv', [
 const empty = table('empty.csv', ['build,seconds']);
 
 export default function DataTableExample() {
+  const mode = useVariants('Small', 'Pages', 'Empty');
+  const pages = mode.selected === 'Pages';
   return (
-    <Example component="DataTable" summary="A CSV file as a table: sort, select rows, copy, and turn the pages.">
-      <Row label="small"><DataTable body={builds} compact /></Row>
-      <Row label="pages">
-        <div className="h-80 w-full min-w-0"><DataTable body={requests} compact fill /></div>
-      </Row>
-      <Row label="no rows"><DataTable body={empty} compact isNameShown={false} /></Row>
+    <Example component="DataTable" summary="Sort rows, select them, copy them or turn the pages of a CSV file." variants={mode}>
+      <div className={pages ? 'h-80 w-full min-w-0' : 'w-full min-w-0'}>
+        <DataTable key={mode.selected} body={pages ? requests : mode.selected === 'Small' ? builds : empty}
+          compact fill={pages} isNameShown={mode.selected !== 'Empty'} />
+      </div>
     </Example>
   );
 }

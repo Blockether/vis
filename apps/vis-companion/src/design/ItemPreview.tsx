@@ -1,4 +1,5 @@
 import { useState, type ReactNode } from 'react';
+import { Preview } from './Example';
 import { Checkbox } from '@/components/Checkbox';
 
 type Settings = { position: 'leading' | 'trailing'; disabled: boolean };
@@ -8,12 +9,11 @@ export function ItemPreview({ children }: { children: (settings: Settings) => Re
   const [right, setRight] = useState(false);
   const [disabled, setDisabled] = useState(false);
   return (
-    <div className="grid w-full min-w-0 max-w-sm gap-(--layout-lg)">
-      {children({ position: right ? 'trailing' : 'leading', disabled })}
-      <div className="flex flex-wrap items-center gap-x-(--layout-lg)">
-        <Checkbox checked={right} onCheckedChange={setRight}>Right side</Checkbox>
-        <Checkbox checked={disabled} onCheckedChange={setDisabled}>Disabled</Checkbox>
-      </div>
-    </div>
+    <Preview controls={<>
+      <Checkbox checked={right} onCheckedChange={setRight}>Right side</Checkbox>
+      <Checkbox checked={disabled} onCheckedChange={setDisabled}>Disabled</Checkbox>
+    </>}>
+      <div className="grid w-full min-w-0">{children({ position: right ? 'trailing' : 'leading', disabled })}</div>
+    </Preview>
   );
 }

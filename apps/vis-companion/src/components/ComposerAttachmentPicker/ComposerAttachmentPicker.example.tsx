@@ -1,28 +1,34 @@
 import { useState } from 'react';
-import { Example, Row } from '@/design/Example';
+import { Checkbox } from '@/components/Checkbox';
+import { Example, Preview } from '@/design/Example';
+import { useVariants } from '@/design/useVariants';
 import { ComposerAttachmentPicker, type ComposerAttachmentCommands } from './ComposerAttachmentPicker';
 
 export const group = 'Composer';
 
 export default function ComposerAttachmentPickerExample() {
+  const mode = useVariants('Web', 'Phone app');
   const [status, setStatus] = useState('Nothing attached');
-  const pick: ComposerAttachmentCommands = {
-    addBrowserFiles: (files) => setStatus(files.map((file) => file.name).join(', ')),
-    pickNative: (source) => setStatus(`Opened: ${source}`),
-  };
-  const record: ComposerAttachmentCommands = {
-    ...pick, record: (kind) => setStatus(`Recording: ${kind}`), recordAudio: true, recordVideo: true,
+  const [record, setRecord] = useState(true);
+  const [busy, setBusy] = useState(false);
+  const [disabled, setDisabled] = useState(false);
+  const commands: ComposerAttachmentCommands = {
+    addBrowserFiles: files => setStatus(files.map(file => file.name).join(', ')),
+    pickNative: source => setStatus('Opened ' + source),
+    record: record ? kind => setStatus('Recording ' + kind) : undefined,
+    recordAudio: record, recordVideo: record, recordingDisabled: busy,
   };
   return (
-    <Example component="ComposerAttachmentPicker" summary="Adds files, pictures and recordings to a message.">
-      <Row compact label="files only"><ComposerAttachmentPicker accept="image/*" disabled={false} isNative={false} commands={pick} /></Row>
-      <Row compact label="with recording"><ComposerAttachmentPicker accept="image/*,audio/*,video/*" disabled={false} isNative={false} commands={record} /></Row>
-      <Row compact label="recording busy">
-        <ComposerAttachmentPicker accept="image/*" disabled={false} isNative={false} commands={{ ...record, recordingDisabled: true }} />
-      </Row>
-      <Row compact label="phone app"><ComposerAttachmentPicker accept="image/*" disabled={false} isNative commands={record} /></Row>
-      <Row compact label="disabled"><ComposerAttachmentPicker accept="image/*" disabled isNative={false} commands={pick} /></Row>
-      <p role="status" className="w-full type-ui text-dialog-hint wrap-anywhere">{status}</p>
+    <Example component="ComposerAttachmentPicker" summary="Add files, pictures or recordings to a message." variants={mode}>
+      <Preview controls={<>
+        <Checkbox checked={record} onCheckedChange={setRecord}>Recording</Checkbox>
+        <Checkbox checked={busy} onCheckedChange={setBusy} disabled={!record}>Busy</Checkbox>
+        <Checkbox checked={disabled} onCheckedChange={setDisabled}>Disabled</Checkbox>
+      </>}>
+        <ComposerAttachmentPicker accept={record ? 'image/*,audio/*,video/*' : 'image/*'} disabled={disabled}
+          isNative={mode.selected === 'Phone app'} commands={commands} />
+        <p role="status" className="min-w-0 type-ui text-dialog-hint wrap-anywhere">{status}</p>
+      </Preview>
     </Example>
   );
 }

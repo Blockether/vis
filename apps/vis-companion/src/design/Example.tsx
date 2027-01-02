@@ -51,6 +51,20 @@ export function Field({ label, children }: { label: string; children: ReactNode 
   return <Row label={label}><div className="grid w-full min-w-0 max-w-sm">{children}</div></Row>;
 }
 
+/** One live sample. Its settings stay interactive even when the sample is disabled. */
+export function Preview({ controls, children }: { controls: ReactNode; children: ReactNode }) {
+  return (
+    <div className="mx-auto grid w-full min-w-0 max-w-sm gap-(--layout-lg)">
+      <div data-sample className="flex min-h-(--layout-control-height) min-w-0 items-center justify-center gap-(--layout-md)">
+        {children}
+      </div>
+      <div data-controls className="flex min-w-0 flex-wrap items-center justify-center gap-x-(--layout-lg) gap-y-(--layout-xs)">
+        {controls}
+      </div>
+    </div>
+  );
+}
+
 type Variants = {
   choices: readonly { id: string; label: string }[];
   selected: string;
@@ -115,7 +129,8 @@ export function Section({ id, title, source: name, summary, children, variables 
     <div className="min-w-0 border border-edge bg-panel">
       {variants ? <Tabs label={title + ' variants'} choices={variants.choices} selected={variants.selected}
         onSelect={value => { setDetail(undefined); variants.onSelect(value); }}
-        className="space-y-0" bar={{ actions, className: 'flex flex-wrap items-stretch border-b border-edge [&>[role=tablist]]:flex-auto',
+        className="space-y-0" bar={{ actions,
+          className: 'flex flex-wrap items-stretch border-b border-edge [&>[role=tablist]]:flex-auto [&>[role=tablist]]:flex-wrap',
           tabClassName: 'min-h-(--height-lg) min-w-11 px-(--layout-xs) emphasis-strong sm:min-w-16 sm:px-(--layout-md)' }}>
         {preview}
       </Tabs> : preview}

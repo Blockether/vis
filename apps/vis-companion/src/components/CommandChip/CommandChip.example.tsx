@@ -1,4 +1,7 @@
-import { Example, Row } from '@/design/Example';
+import { useState } from 'react';
+import { Select } from '@/components/Select';
+import { Example, Preview } from '@/design/Example';
+import { useVariants } from '@/design/useVariants';
 import type { SlashCommand } from '@/lib/types';
 import { CommandChip } from './CommandChip';
 
@@ -14,13 +17,18 @@ const commands: SlashCommand[] = [
 ];
 const custom: SlashCommand = { name: '/summarize-the-open-questions-of-this-session', doc: 'A command of a project' };
 
+const all = [...commands, custom];
+const options = all.map(command => ({ label: command === custom ? 'Long command' : command.name, value: command.name }));
+
 export default function CommandChipExample() {
+  const mode = useVariants('Message', 'Composer', 'Suggestion');
+  const [name, setName] = useState(commands[0].name);
+  const command = all.find(command => command.name === name) ?? commands[0];
   return (
-    <Example component="CommandChip" summary="A slash command inside a message. Each known command has its own tone.">
-      <Row label="in a message">{commands.map((command) => <CommandChip key={command.name} command={command} />)}</Row>
-      <Row label="in the composer">{commands.map((command) => <CommandChip key={command.name} command={command} editing />)}</Row>
-      <Row label="suggestion">{commands.map((command) => <CommandChip key={command.name} command={command} suggestion />)}</Row>
-      <Row label="long name"><div className="grid w-full min-w-0 max-w-64"><CommandChip command={custom} suggestion /></div></Row>
+    <Example component="CommandChip" summary="Choose a command to see its tone and how its name fits." variants={mode}>
+      <Preview controls={<Select aria-label="Command" options={options} value={name} onValueChange={setName} />}>
+        <CommandChip command={command} editing={mode.selected === 'Composer'} suggestion={mode.selected === 'Suggestion'} />
+      </Preview>
     </Example>
   );
 }

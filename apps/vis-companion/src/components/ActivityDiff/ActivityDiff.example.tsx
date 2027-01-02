@@ -1,4 +1,5 @@
-import { Example, Row } from '@/design/Example';
+import { Example } from '@/design/Example';
+import { useVariants } from '@/design/useVariants';
 import type { ActivityDiffLine } from '@/lib/wire.generated';
 import { ActivityDiff } from './ActivityDiff';
 
@@ -29,10 +30,10 @@ const diffOf = (lines: ActivityDiffLine[]) => {
 };
 
 export default function ActivityDiffExample() {
+  const mode = useVariants('Edited file', 'Long line');
   return (
-    <Example component="ActivityDiff" summary="The patch that a step left. A long line scrolls to the side.">
-      <Row label="edited file"><div className="w-full min-w-0"><ActivityDiff diff={diffOf(edited)} /></div></Row>
-      <Row label="long line"><div className="w-full min-w-0"><ActivityDiff diff={diffOf(long)} /></div></Row>
+    <Example component="ActivityDiff" summary="The patch that a step left. A long line scrolls to the side." variants={mode}>
+      <div className="w-full min-w-0"><ActivityDiff diff={diffOf(mode.selected === 'Edited file' ? edited : long)} /></div>
     </Example>
   );
 }

@@ -1,4 +1,5 @@
-import { Example, Row } from '@/design/Example';
+import { Example } from '@/design/Example';
+import { useVariants } from '@/design/useVariants';
 import type { ViewBadgeItem } from '@/lib/wire.generated';
 import { BadgeRow } from './BadgeRow';
 
@@ -10,10 +11,10 @@ const badges: ViewBadgeItem[] = [
 ];
 
 export default function BadgeRowExample() {
+  const mode = useVariants('Badges', 'Empty');
   return (
-    <Example component="BadgeRow" summary="Short facts in a row, each with its state.">
-      <Row label="badges"><BadgeRow badges={badges} /></Row>
-      <Row label="empty"><BadgeRow badges={[]} /></Row>
+    <Example component="BadgeRow" summary="Short facts in a row, each with its state." variants={mode}>
+      <BadgeRow badges={mode.selected === 'Badges' ? badges : []} />
     </Example>
   );
 }

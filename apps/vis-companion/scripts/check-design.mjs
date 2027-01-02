@@ -23,7 +23,9 @@ const base = 'http://127.0.0.1:15274/';
 async function checkSections(page, names) {
   const sections = await page.locator('[data-component]').evaluateAll(nodes => nodes.map(node => {
     const preview = node.querySelector('[data-preview]');
+    const tabs = node.querySelector('[role="tablist"][aria-label$=" variants"]');
     return {
+      clippedTabs: tabs && tabs.scrollWidth > tabs.clientWidth + 1,
       name: node.dataset.component, overflow: node.scrollWidth - node.clientWidth,
       draws: [...preview.querySelectorAll('*')].some(item => !item.closest('[data-variant-label]') && item.getClientRects().length > 0),
     };
@@ -31,16 +33,17 @@ async function checkSections(page, names) {
   assert.deepEqual(names.filter(name => sections.filter(item => item.name === name).length !== 1), [], 'Each component needs one section');
   const chosen = sections.filter(item => names.includes(item.name));
   assert.deepEqual(chosen.filter(item => !item.draws).map(item => item.name), [], 'Empty sections');
+  assert.deepEqual(chosen.filter(item => item.clippedTabs).map(item => item.name), [], 'Clipped variant tabs');
   assert.deepEqual(chosen.filter(item => item.overflow > 1), [], 'Clipped sections');
 }
 
 async function checkControlHeights(page) {
   const toolbars = page.locator('.diff-toolbar-controls, [aria-label="Visualization controls"] > :first-child');
-  const note = page.locator('#input textarea[aria-label="Note"]');
+  const name = page.locator('#input input[aria-label="Project name"]');
   const draft = page.locator('#draft-editor .draft-row').first();
   const checkHeight = async height => {
     assert.deepEqual(await toolbars.evaluateAll(nodes => [...new Set(nodes.map(n => n.offsetHeight))]), [height]);
-    for (const field of [note, draft]) assert.equal(await field.evaluate(node => node.offsetHeight), height);
+    for (const field of [name, draft]) assert.equal(await field.evaluate(node => node.offsetHeight), height);
   };
   await checkHeight(28);
   const heightOverride = await page.addStyleTag({ content: ':root { --height-md: 40px; }' });
@@ -170,34 +173,265 @@ async function checkItems(page) {
 }
 
 async function checkChip(page) {
-  const example = page.locator('#chip [data-preview]');
-  const open = example.getByRole('button', { name: 'Image', exact: true });
-  const remove = example.getByRole('button', { name: 'Remove image' });
-  const chips = page.locator('#chip [data-slot="chip"], #mark-chip [data-slot="chip"]');
-  const sizes = await chips.evaluateAll(nodes => nodes.map(chip => {
-    const end = chip.querySelector('[data-slot="chip-remove"]');
-    const face = getComputedStyle(chip).backgroundColor;
-    const accent = getComputedStyle(end).backgroundColor;
-    return [chip.offsetHeight, end.offsetHeight, accent !== face && accent !== 'rgba(0, 0, 0, 0)'];
-  }));
-  assert.deepEqual(sizes, [28, 16, 28, 28, 16, 16, 16].map(height => [height, height, true]));
-  const file = example.getByText('brief.pdf', { exact: true });
-  await file.click();
-  const cross = example.getByRole('button', { name: 'Remove brief.pdf' });
-  assert(await cross.isVisible());
-  await cross.press('Space');
-  assert.equal(await file.count(), 0);
-  await example.getByRole('button', { name: 'Restore file' }).click();
-  const disabled = example.getByRole('button', { name: 'Remove notes.txt' });
-  assert(await disabled.isDisabled());
-  assert(await disabled.evaluate(button => Number(getComputedStyle(button.closest('[data-slot="chip"]')).opacity) < 1),
-    'A disabled chip has a visible disabled state');
+  const section = page.locator('#chip');
+  const preview = section.locator('[data-preview]');
+  const chip = preview.locator('[data-slot="chip"]');
+  assert.equal(await chip.count(), 1, 'Show one configurable chip');
+  const tab = name => section.getByRole('tab', { name, exact: true }).click();
+  const toggle = name => preview.getByRole('checkbox', { name, exact: true }).click();
+  const open = chip.getByRole('button', { name: 'brief.pdf', exact: true });
+  const remove = chip.getByRole('button', { name: 'Remove brief.pdf' });
+  const size = async (target, height) => {
+    const actual = await target.evaluate(node => {
+      const end = node.querySelector('[data-slot="chip-remove"]');
+      const face = getComputedStyle(node).backgroundColor;
+      const accent = getComputedStyle(end).backgroundColor;
+      return [node.offsetHeight, end.offsetHeight, accent !== face && accent !== 'rgba(0, 0, 0, 0)'];
+    });
+    assert.deepEqual(actual, [height, height, true]);
+  };
+  await size(chip, 28);
+  assert.equal(await open.locator('svg').count(), 1);
+  await toggle('Icon');
+  assert.equal(await open.locator('svg').count(), 0);
+  await tab('Inline');
+  await size(chip, 16);
+  assert.equal(await open.locator('svg').count(), 0);
+  await toggle('Clickable');
+  await chip.getByText('brief.pdf', { exact: true }).click();
+  assert.equal(await open.count(), 0);
+  assert(await remove.isVisible());
+  await remove.press('Space');
+  assert.equal(await chip.count(), 0);
+  await preview.getByRole('button', { name: 'Restore file' }).click();
+  await toggle('Clickable');
+  await toggle('Icon');
+  await toggle('Disabled');
+  assert(await open.isDisabled() && await remove.isDisabled());
+  assert(await chip.evaluate(node => Number(getComputedStyle(node).opacity) < 1));
+  await tab('Default');
+  assert(await remove.isDisabled());
+  await toggle('Disabled');
   await open.click();
-  assert(await example.getByText('Image opened').isVisible());
+  assert(await preview.getByText('File opened').isVisible());
   await remove.press('Enter');
   assert.equal(await open.count(), 0);
-  await example.getByRole('button', { name: 'Restore image' }).click();
+  await preview.getByRole('button', { name: 'Restore file' }).click();
   assert(await open.isVisible());
+
+  const mark = page.locator('#mark-chip');
+  for (const name of ['Picture', 'Paste', 'Design']) {
+    await mark.getByRole('tab', { name, exact: true }).click();
+    await size(mark.locator('[data-slot="chip"]'), 16);
+  }
+  await mark.getByRole('tab', { name: 'File', exact: true }).click();
+  assert.equal(await mark.locator('[data-file-reference]').count(), 1);
+}
+
+async function checkPreviews(page) {
+  const select = page.locator('#select');
+  const field = select.getByRole('combobox');
+  assert.equal(await field.count(), 1);
+  await select.getByRole('tab', { name: 'Multiple' }).click();
+  await select.getByRole('checkbox', { name: 'Disable Remote' }).click();
+  await field.click();
+  assert.equal(await page.getByRole('option', { name: 'Remote' }).getAttribute('aria-disabled'), 'true');
+  await page.getByRole('option', { name: 'Shared' }).click();
+  await page.keyboard.press('Escape');
+  assert.match(await field.textContent(), /Shared|2/);
+  await select.getByRole('checkbox', { name: 'Disabled', exact: true }).click();
+  assert(await field.isDisabled());
+  const spinner = page.locator('#spinner');
+  assert.equal(await spinner.locator('[data-slot="spinner"]').count(), 1);
+  await spinner.getByRole('tab', { name: 'Dots' }).click();
+  assert(await spinner.locator('[data-slot="spinner"] > span').count() > 1);
+  const input = page.locator('#input');
+  assert.equal(await input.locator('input, textarea').count(), 1);
+  await input.getByRole('tab', { name: 'Password' }).click();
+  assert.equal(await input.locator('input').getAttribute('type'), 'password');
+  await input.getByRole('tab', { name: 'Text', exact: true }).click();
+  const attachment = page.locator('#composer-attachment-picker');
+  await attachment.getByRole('checkbox', { name: 'Disabled' }).click();
+  assert(await attachment.locator('[data-sample] button').first().isDisabled());
+  const files = page.locator('#file-reference-chip');
+  assert.equal(await files.locator('[data-file-reference]').count(), 1);
+  await files.getByRole('checkbox', { name: 'Clickable' }).click();
+  assert.equal(await files.locator('button[data-file-reference]').count(), 0);
+}
+
+async function checkExamples(page) {
+  const section = name => page.locator('#' + name);
+  for (const [name, selector] of [
+    ['alert', '[data-slot="alert"]'], ['time-label', '[data-slot="time-label"]'],
+    ['pager', 'nav'], ['skeleton', '[data-slot="skeleton"]'], ['command-chip', '[data-command]'],
+    ['session-archived-bar', '[aria-label="Archived"]'], ['form-label', '[data-slot="form-label"]'],
+  ]) {
+    assert.equal(await section(name).locator('[data-preview]').locator(selector).count(), 1, 'One preview for ' + name);
+  }
+  const alert = section('alert');
+  await alert.getByRole('tab', { name: 'Warning' }).click();
+  await alert.getByRole('button', { name: 'Dismiss message' }).click();
+  await alert.getByRole('button', { name: 'Show message' }).click();
+  assert.equal(await alert.locator('[data-slot="alert"]').count(), 1);
+  const pager = section('pager');
+  const offset = await pager.locator('[data-sample]').evaluate(node => {
+    const panel = node.closest('[data-preview]').getBoundingClientRect();
+    const sample = node.getBoundingClientRect();
+    return sample.x + sample.width / 2 - panel.x - panel.width / 2;
+  });
+  assert(Math.abs(offset) < 1, 'Center controls even without variant tabs');
+  await pager.getByRole('checkbox', { name: 'Last page' }).click();
+  assert(await pager.getByRole('button', { name: 'Next page' }).isDisabled());
+  await pager.getByRole('button', { name: 'Previous page' }).click();
+  assert(!(await pager.getByRole('checkbox', { name: 'Last page' }).isChecked()));
+  const progress = section('progress-meter');
+  const percent = progress.getByRole('slider');
+  await percent.press('End');
+  assert.equal(await progress.getByRole('progressbar').getAttribute('aria-valuenow'), '100');
+  await progress.getByRole('tab', { name: 'Ring' }).click();
+  assert.equal(await percent.inputValue(), '100');
+  assert.equal(await progress.getByRole('progressbar').count(), 0);
+  const bar = section('session-archived-bar');
+  await bar.getByRole('tab', { name: 'Error' }).click();
+  assert(await bar.getByRole('alert').isVisible());
+}
+
+async function checkModelPriority(page) {
+  const editor = page.locator('#model-priority-editor');
+  assert.equal(await editor.getByRole('tablist').count(), 1);
+  await editor.getByRole('tab', { name: 'Custom', exact: true }).click();
+  const remove = editor.getByRole('button', { name: /^Remove / });
+  assert.equal(await remove.count(), 2);
+  await remove.first().click();
+  await remove.first().click();
+  assert(await editor.getByText('No models available in this list.').isVisible());
+  await editor.getByText('Add model', { exact: true }).click();
+  assert.equal(await remove.count(), 1);
+}
+
+async function checkCheckbox(page) {
+  const checkbox = page.locator('#checkbox');
+  assert.equal(await checkbox.locator('[data-sample] [role="checkbox"]').count(), 1);
+  const notifications = checkbox.getByRole('checkbox', { name: 'Notifications', exact: true });
+  await notifications.click();
+  assert.equal(await notifications.isChecked(), false);
+  await checkbox.getByRole('checkbox', { name: 'Mixed' }).click();
+  assert.equal(await notifications.getAttribute('aria-checked'), 'mixed');
+  await checkbox.getByRole('tab', { name: 'Icon only' }).click();
+  assert.equal(await notifications.textContent(), '');
+  await checkbox.getByRole('checkbox', { name: 'Disabled' }).click();
+  assert(await notifications.isDisabled());
+  const vars = checkbox.getByRole('button', { name: 'Variables' });
+  const code = checkbox.getByRole('button', { name: 'Script', exact: true });
+  assert.equal(await vars.innerText(), 'Variables');
+  assert.equal(await code.innerText(), 'Script');
+  assert.equal(await vars.locator('svg').count(), 1);
+  assert.equal(await code.locator('svg').count(), 1);
+  await vars.click();
+  await checkbox.locator('[data-variable]').first().waitFor();
+  await code.click();
+  assert.equal(await checkbox.locator('[data-variable]').count(), 0);
+  assert.match(await checkbox.locator('pre').innerText(), /Checkbox/);
+  assert(await checkbox.locator('pre .text-code-syntax-keyword').count() > 0);
+  assert(await checkbox.locator('pre [data-code-number]').count() > 1);
+  const copy = checkbox.getByRole('button', { name: 'Copy Checkbox script' });
+  assert(await copy.evaluate(button => button.offsetHeight <= 14 && button.offsetWidth <= 14));
+  await code.click();
+  assert.equal(await checkbox.locator('pre').count(), 0);
+  assert.equal(await notifications.getAttribute('aria-checked'), 'mixed');
+  assert(await notifications.isDisabled());
+}
+
+async function checkInput(page) {
+  const input = page.locator('#input [data-preview]');
+  await page.locator('#input').getByRole('tab', { name: 'Multiline' }).click();
+  const note = input.locator('textarea');
+  assert.equal(await note.evaluate(node => node.offsetHeight), 28);
+  const heightOverride = await page.addStyleTag({ content: ':root { --height-md: 40px; }' });
+  try {
+    assert.equal(await note.evaluate(node => node.offsetHeight), 40);
+  } finally {
+    await heightOverride.evaluate(style => style.remove());
+  }
+  assert.equal(await note.evaluate(node => node.offsetHeight), 28);
+  assert.equal(await note.count(), 1);
+  await note.fill('First line\nSecond line');
+  assert.equal(await note.inputValue(), 'First line\nSecond line');
+  await page.locator('#input').getByRole('tab', { name: 'Text', exact: true }).click();
+  const field = input.getByRole('textbox', { name: 'Project name' });
+  const clear = input.getByRole('button', { name: 'Clear' });
+  await field.fill('Demo');
+  const box = await field.boundingBox();
+  const action = await clear.boundingBox();
+  assert(box.x + box.width < action.x && box.y === action.y && box.height === action.height);
+  await clear.click();
+  assert.equal(await field.inputValue(), '');
+  assert(await clear.isDisabled());
+}
+
+async function checkTabs(page) {
+  const tabs = page.locator('#tabs');
+  const strip = tabs.getByRole('tablist', { name: 'Project tabs' });
+  assert.equal(await strip.count(), 1);
+  await strip.getByRole('tab', { name: 'Review' }).click();
+  for (const style of ['Bar', 'Digest', 'Default']) {
+    await tabs.getByRole('radio', { name: style, exact: true }).click();
+    assert.equal(await strip.getByRole('tab', { selected: true }).innerText(), 'Review');
+    assert.deepEqual(await strip.getByRole('tab').evaluateAll(nodes => [...new Set(nodes.map(n => n.offsetHeight))]), [28]);
+  }
+}
+
+async function checkSearchInput(page) {
+  await page.locator('#search-input').getByRole('tab', { name: 'Files' }).click();
+  const path = page.locator('#search-input').getByText('src /', { exact: true });
+  const query = page.locator('#search-input').getByRole('searchbox', { name: 'Search files' });
+  const metrics = locator => locator.evaluate(node => {
+    const style = getComputedStyle(node);
+    return [style.fontFamily, style.fontSize, style.lineHeight, style.fontWeight];
+  });
+  assert.deepEqual(await metrics(path), await metrics(query), 'The path and search query share one type style');
+  const pathEnd = await path.boundingBox();
+  const queryStart = await query.boundingBox();
+  assert(queryStart.x - pathEnd.x - pathEnd.width <= 8, 'Keep the query close to the path separator');
+  await page.locator('#search-input').getByRole('tab', { name: 'Settings' }).click();
+  const settings = page.locator('#search-input').getByRole('searchbox', { name: 'Search settings' });
+  await settings.fill('Test');
+  await settings.press('Escape');
+  assert.equal(await settings.inputValue(), '');
+}
+
+async function checkFormLabel(page) {
+  const form = page.locator('#form-label');
+  const measure = () => form.locator('[data-slot="form-label"]').evaluateAll(rows => rows.map(row => {
+    const labelNode = row.querySelector('label > [data-slot="text"]');
+    const label = getComputedStyle(labelNode);
+    const field = getComputedStyle(row.querySelector('input'));
+    const info = row.querySelector('[data-setting-info]')?.getBoundingClientRect();
+    const status = row.querySelector('[data-save-status]')?.getBoundingClientRect();
+    const last = info ?? status;
+    const box = row.querySelector('input').getBoundingClientRect();
+    const caption = labelNode.getBoundingClientRect();
+    return {
+      matches: field.fontSize === label.fontSize && field.lineHeight === label.lineHeight,
+      stacked: box.top >= caption.bottom && Math.abs(box.left - caption.left) < 1,
+      separate: !info || !status || status.right <= info.left,
+      inset: last ? box.right - last.right : null,
+    };
+  }));
+  const formMetrics = await measure();
+  const hint = form.getByRole('checkbox', { name: 'Hint' });
+  for (const name of ['Unsaved', 'Saving', 'Failed', 'Edit']) {
+    await form.getByRole('tab', { name, exact: true }).click();
+    formMetrics.push(...await measure());
+    await hint.click();
+    formMetrics.push(...await measure());
+    await hint.click();
+  }
+  assert(formMetrics.every(row => row.separate), 'Keep the hint and save state apart');
+  assert(formMetrics.length === 9 && formMetrics.every(row => row.matches), 'Match field and label typography');
+  assert(formMetrics.every(row => row.stacked), 'Place every label above its field');
+  const marks = formMetrics.flatMap(row => row.inset === null ? [] : [row.inset]);
+  assert(marks.length && marks.every(inset => inset >= 0 && inset <= 10), 'Align form icons above the right edge');
 }
 
 async function checkButtonIcons(page) {
@@ -345,6 +579,9 @@ async function check(page) {
   assert.deepEqual(await page.locator('#button [data-sample] > *').evaluateAll(nodes => nodes.map(n => n.offsetHeight)),
     buttonLabels.map(() => 28));
   await checkChip(page);
+  await checkPreviews(page);
+  await checkExamples(page);
+  await checkModelPriority(page);
   for (const id of ['button', 'input', 'search-input', 'select']) {
     assert((await page.locator('#' + id).getAttribute('data-roles')).split(' ').includes('--height-md'));
   }
@@ -439,13 +676,7 @@ async function check(page) {
   await themePicker.click();
   await menu.getByRole('option', { name: 'Blockether', exact: true }).click();
   await cycleTo(initialMode);
-  const checkbox = page.locator('#checkbox');
-  assert.equal(await checkbox.getByRole('tab').count(), 0);
-  const notifications = checkbox.getByRole('checkbox', { name: 'Notifications', exact: true });
-  await notifications.click();
-  assert.equal(await notifications.isChecked(), false);
-  assert.equal(await checkbox.getByRole('checkbox', { name: 'All channels' }).getAttribute('aria-checked'), 'mixed');
-  assert(await checkbox.getByRole('checkbox', { name: 'Disabled' }).isDisabled());
+  await checkCheckbox(page);
   await checkItems(page);
   const toggle = page.locator('#switch').getByRole('switch');
   await page.locator('#switch [data-preview]').getByText('Notifications', { exact: true }).click();
@@ -457,25 +688,7 @@ async function check(page) {
       && rects[2].right <= rects[3].left && rects[4].right === node.getBoundingClientRect().right;
   });
   assert(aligned, 'Variants and inspectors must share one toolbar');
-  const vars = checkbox.getByRole('button', { name: 'Variables' });
-  const code = checkbox.getByRole('button', { name: 'Script', exact: true });
-  assert.equal(await vars.innerText(), 'Variables');
-  assert.equal(await code.innerText(), 'Script');
-  assert.equal(await vars.locator('svg').count(), 1);
-  assert.equal(await code.locator('svg').count(), 1);
   assert.equal(await toolbar.getByRole('separator').count(), 1);
-  await vars.click();
-  await checkbox.locator('[data-variable]').first().waitFor();
-  await code.click();
-  assert.equal(await checkbox.locator('[data-variable]').count(), 0);
-  assert.match(await checkbox.locator('pre').innerText(), /Checkbox/);
-  assert(await checkbox.locator('pre .text-code-syntax-keyword').count() > 0);
-  assert(await checkbox.locator('pre [data-code-number]').count() > 1);
-  const copy = checkbox.getByRole('button', { name: 'Copy Checkbox script' });
-  assert(await copy.evaluate(button => button.offsetHeight <= 14 && button.offsetWidth <= 14));
-  await code.click();
-  assert.equal(await checkbox.locator('pre').count(), 0);
-  assert.equal(await notifications.isChecked(), false);
   const group = page.locator('#toggle-group');
   assert.equal(await group.getByRole('radiogroup').count(), 1);
   const picker = group.getByRole('radiogroup', { name: 'Location' });
@@ -491,44 +704,16 @@ async function check(page) {
   assert.deepEqual(labels.map(label => label.text), buttonLabels);
   assert.equal(await actions.count(), labels.length);
   await checkIconPickers(page);
-  const input = page.locator('#input [data-preview]');
-  const note = input.locator('textarea');
-  assert.equal(await note.count(), 1);
-  await note.fill('First line\nSecond line');
-  assert.equal(await note.inputValue(), 'First line\nSecond line');
-  const field = input.getByRole('textbox', { name: 'Project name' });
-  const clear = input.getByRole('button', { name: 'Clear' });
-  await field.fill('Demo');
-  const box = await field.boundingBox();
-  const action = await clear.boundingBox();
-  assert(box.x + box.width < action.x && box.y === action.y && box.height === action.height);
-  await clear.click();
-  assert.equal(await field.inputValue(), '');
-  assert(await clear.isDisabled());
+  await checkInput(page);
   assert(labels.every(label => label.x === labels[0].x && label.weight >= 600));
-  const tabs = page.locator('#tabs [role="tablist"]');
-  await tabs.nth(1).getByRole('tab', { name: 'Review' }).click();
-  assert.deepEqual(await tabs.locator('[aria-selected=true]').allTextContents(), ['Files', 'Review', 'Files']);
-  const widths = page.locator('#button [data-button-example]:first-child [data-sample] button, #toggle [data-preview] button');
+  await checkTabs(page);
+  const widths = page.locator('#button [data-button-example]:first-child [data-sample] button, #toggle [data-sample] button');
   const measure = () => widths.evaluateAll(nodes => nodes.map(node => node.offsetWidth));
   assert((await measure()).every(width => width >= 64), 'Short labels need a minimum width');
   await page.locator('main').evaluate(node => node.style.setProperty('--control-min-width', '86px'));
   assert((await measure()).every(width => width >= 86));
   await page.locator('main').evaluate(node => node.style.removeProperty('--control-min-width'));
-  const path = page.locator('#search-input').getByText('src /', { exact: true });
-  const query = page.locator('#search-input').getByRole('searchbox', { name: 'Search files' });
-  const metrics = locator => locator.evaluate(node => {
-    const style = getComputedStyle(node);
-    return [style.fontFamily, style.fontSize, style.lineHeight, style.fontWeight];
-  });
-  assert.deepEqual(await metrics(path), await metrics(query), 'The path and search query share one type style');
-  const pathEnd = await path.boundingBox();
-  const queryStart = await query.boundingBox();
-  assert(queryStart.x - pathEnd.x - pathEnd.width <= 8, 'Keep the query close to the path separator');
-  const settings = page.locator('#search-input').getByRole('searchbox', { name: 'Search settings' });
-  await settings.fill('Test');
-  await settings.press('Escape');
-  assert.equal(await settings.inputValue(), '');
+  await checkSearchInput(page);
   const range = page.locator('#range-slider');
   const slider = range.getByRole('slider');
   await slider.press('ArrowRight');
@@ -538,24 +723,7 @@ async function check(page) {
   assert.equal(await slider.inputValue(), value);
   await range.getByRole('tab', { name: 'Disabled' }).click();
   assert(await slider.isDisabled());
-  const form = page.locator('#form-label');
-  const formMetrics = await form.locator('[data-slot="form-label"]').evaluateAll(rows => rows.map(row => {
-    const labelNode = row.querySelector('label > [data-slot="text"]');
-    const label = getComputedStyle(labelNode);
-    const field = getComputedStyle(row.querySelector('input'));
-    const mark = row.querySelector('[data-setting-info], [data-save-status]');
-    const box = row.querySelector('input').getBoundingClientRect();
-    const caption = labelNode.getBoundingClientRect();
-    return {
-      matches: field.fontSize === label.fontSize && field.lineHeight === label.lineHeight,
-      stacked: box.top >= caption.bottom && Math.abs(box.left - caption.left) < 1,
-      inset: mark && box.right - mark.getBoundingClientRect().right,
-    };
-  }));
-  assert(formMetrics.length && formMetrics.every(row => row.matches), 'Match field and label typography');
-  assert(formMetrics.every(row => row.stacked), 'Place every label above its field');
-  const marks = formMetrics.flatMap(row => row.inset === null ? [] : [row.inset]);
-  assert(marks.length && marks.every(inset => inset >= 0 && inset <= 10), 'Align form icons above the right edge');
+  await checkFormLabel(page);
   await checkColourFields(page);
   const palette = await page.locator('#color-picker').getAttribute('data-roles');
   assert(palette.includes('--palette-dialog-hint'));
@@ -648,7 +816,7 @@ try {
         assert.equal(await page.locator('html').getAttribute('data-theme'), theme);
       }
       // Clicking outside a draft closes it. Measure the open examples before the first interaction.
-      if (!only.length) await checkControlHeights(page);
+      if (!only.length || only.includes('Input')) await checkControlHeights(page);
       if (!only.length || only.includes('LevelSlider')) await checkLevelSlider(page);
       await (only.length ? checkSections(page, only) : check(page));
       await checkContrast(page);
@@ -662,7 +830,15 @@ try {
       }
       if (only.includes('Button')) await checkIconPickers(page);
       if (only.includes('Item') || only.includes('ItemGroup')) await checkItems(page);
+      if (only.includes('Checkbox')) await checkCheckbox(page);
+      if (only.includes('Input')) await checkInput(page);
+      if (only.includes('Tabs')) await checkTabs(page);
+      if (only.includes('SearchInput')) await checkSearchInput(page);
+      if (only.includes('FormLabel')) await checkFormLabel(page);
       if (only.includes('Chip')) await checkChip(page);
+      if (only.includes('Select')) await checkPreviews(page);
+      if (only.includes('ModelPriorityEditor')) await checkModelPriority(page);
+      if (only.includes('Alert')) await checkExamples(page);
       assert.deepEqual(errors, []);
       console.log('Checked', device, theme);
       await page.close();

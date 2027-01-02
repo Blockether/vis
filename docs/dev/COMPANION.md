@@ -54,23 +54,31 @@ Script shows the source.
 The example stands beside the component, in `<Name>.example.tsx`:
 
 ```tsx
-import { Example, Row } from '@/design/Example';
+import { useState } from 'react';
+import { Checkbox } from '@/components/Checkbox';
+import { Example, Preview } from '@/design/Example';
+import { useVariants } from '@/design/useVariants';
 import { Button } from './Button';
 
 export const group = 'Controls';
 
 export default function ButtonExample() {
+  const style = useVariants('Default', 'Outline');
+  const [disabled, setDisabled] = useState(false);
   return (
-    <Example component="Button" summary="A press does one thing at once.">
-      <Row label="outline"><Button variant="outline">Retry</Button></Row>
-      <Row label="disabled"><Button variant="outline" disabled>Retry</Button></Row>
+    <Example component="Button" summary="Choose a style and try disabling the button." variants={style}>
+      <Preview controls={<Checkbox checked={disabled} onCheckedChange={setDisabled}>Disabled</Checkbox>}>
+        <Button variant={style.selected === 'Outline' ? 'outline' : 'default'} disabled={disabled}>Retry</Button>
+      </Preview>
     </Example>
   );
 }
 ```
 
-`group` is one of `src/design/groups.ts`. Show the states that ship: disabled, busy, empty, error. Keep state local and
-give data by props. Use `variants` of `Example` for alternative views of one control.
+`group` is one of `src/design/groups.ts`. Show the states that ship, including disabled, busy, empty and error.
+Keep one live example. Use `useVariants` for mutually exclusive modes and `Preview` for independent options.
+Keep the options available when the sample is disabled. Keep state local and pass data through props.
+Use separate rows when the reader needs to compare items side by side.
 
 Run `npm run test:design` in `apps/vis-companion` while the dev web is up. It checks that each component draws,
 that nothing is clipped, that text has 3:1 contrast, that no touch area covers a neighbour, the page itself and

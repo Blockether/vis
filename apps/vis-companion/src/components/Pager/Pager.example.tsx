@@ -1,16 +1,22 @@
 import { useState } from 'react';
-import { Example, Row } from '@/design/Example';
+import { Checkbox } from '@/components/Checkbox';
+import { Example, Preview } from '@/design/Example';
 import { Pager } from './Pager';
 
 export const group = 'Sessions';
 
 export default function PagerExample() {
   const [page, setPage] = useState(2);
+  const [disabled, setDisabled] = useState(false);
+  const total = 12;
   return (
-    <Example component="Pager" summary="Turns the pages of a list. Type a number to go to that page.">
-      <Row label="pages"><Pager page={page} pageCount={12} onPage={setPage} label="example sessions" /></Row>
-      <Row label="last page"><Pager page={3} pageCount={3} onPage={() => {}} label="short list" /></Row>
-      <Row label="disabled"><Pager disabled page={1} pageCount={4} onPage={() => {}} label="loading list" /></Row>
+    <Example component="Pager" summary="Use the arrows or type a page number.">
+      <Preview controls={<>
+        <Checkbox checked={page === total} onCheckedChange={last => setPage(last ? total : 2)}>Last page</Checkbox>
+        <Checkbox checked={disabled} onCheckedChange={setDisabled}>Disabled</Checkbox>
+      </>}>
+        <Pager disabled={disabled} page={page} pageCount={total} onPage={setPage} label="example sessions" />
+      </Preview>
     </Example>
   );
 }

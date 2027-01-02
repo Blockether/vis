@@ -1,13 +1,16 @@
-import { Example, Row } from '@/design/Example';
+import { Example } from '@/design/Example';
+import { useVariants } from '@/design/useVariants';
 import { Skeleton } from './Skeleton';
 
 export const group = 'Feedback';
 
 export default function SkeletonExample() {
+  const mode = useVariants('Text', 'Block');
   return (
-    <Example component="Skeleton" summary="The place of content that loads.">
-      <Row label="text"><div className="w-full"><Skeleton variant="text" lines={3} /></div></Row>
-      <Row label="block"><div className="w-full"><Skeleton variant="block" lines={1} /></div></Row>
+    <Example component="Skeleton" summary="Reserve space for a paragraph or a block while it loads." variants={mode}>
+      <div className="w-full max-w-sm">
+        <Skeleton variant={mode.selected === 'Text' ? 'text' : 'block'} lines={mode.selected === 'Text' ? 3 : 1} />
+      </div>
     </Example>
   );
 }

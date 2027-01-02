@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { Button } from '@/components/Button';
-import { Example, Row } from '@/design/Example';
+import { Example } from '@/design/Example';
+import { useVariants } from '@/design/useVariants';
 import { SessionArchivedBar } from './SessionArchivedBar';
 
 export const group = 'Sessions';
@@ -8,21 +9,18 @@ export const group = 'Sessions';
 const archivedAt = Date.UTC(2026, 10, 24, 9, 30);
 
 export default function SessionArchivedBarExample() {
-  const [isArchived, setArchived] = useState(true);
-  const [error, setError] = useState<string | null>('The machine did not answer. Try again.');
+  const mode = useVariants('Archived', 'Busy', 'Error');
+  const [archived, setArchived] = useState(true);
   return (
-    <Example component="SessionArchivedBar" summary="Stands in the place of the composer while a session is archived.">
-      <Row label="default">
-        {isArchived
-          ? <div className="w-full"><SessionArchivedBar archivedAt={archivedAt} isUnarchiving={false} onUnarchive={() => setArchived(false)} /></div>
-          : <Button onClick={() => setArchived(true)}>Archive again</Button>}
-      </Row>
-      <Row label="busy"><div className="w-full"><SessionArchivedBar archivedAt={archivedAt} isUnarchiving onUnarchive={() => {}} /></div></Row>
-      <Row label="error">
-        <div className="w-full">
-          <SessionArchivedBar archivedAt={archivedAt} isUnarchiving={false} error={error} onUnarchive={() => setError(null)} />
+    <Example component="SessionArchivedBar" summary="Replaces the composer while a session is archived."
+      variants={{ ...mode, onSelect: id => { mode.onSelect(id); setArchived(true); } }}>
+      {archived ? (
+        <div className="w-full min-w-0">
+          <SessionArchivedBar archivedAt={archivedAt} isUnarchiving={mode.selected === 'Busy'}
+            error={mode.selected === 'Error' ? 'The machine did not answer. Try again.' : undefined}
+            onUnarchive={() => setArchived(false)} />
         </div>
-      </Row>
+      ) : <Button onClick={() => setArchived(true)}>Archive again</Button>}
     </Example>
   );
 }

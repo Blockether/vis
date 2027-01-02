@@ -1,27 +1,30 @@
 import { useState } from 'react';
+import { Checkbox } from '@/components/Checkbox';
 import { Input } from '@/components/Input';
-import { Example } from '@/design/Example';
+import { Example, Preview } from '@/design/Example';
+import { useVariants } from '@/design/useVariants';
 import { useSaveStatus } from '@/lib/ui/use-save-status';
 import { FormLabel } from './FormLabel';
 
 export const group = 'Controls';
 
-const examples = [
-  ['Idle', 'Workspace', 'idle'],
-  ['Unsaved', 'Workspace edits', 'dirty'],
-  ['Saving', 'New workspace', 'saving'],
-  ['Save failed', 'Team', 'error'],
-] as const;
-
 export default function FormLabelExample() {
+  const mode = useVariants('Edit', 'Unsaved', 'Saving', 'Failed');
   const [saved, setSaved] = useState('Workspace');
   const [name, setName] = useState(saved);
+  const [optional, setOptional] = useState(true);
+  const [hint, setHint] = useState(true);
   const { status, setStatus } = useSaveStatus();
+  const states = { Edit: status, Unsaved: 'dirty', Saving: 'saving', Failed: 'error' } as const;
   return (
-    <Example component="FormLabel" summary="An asterisk marks optional fields. Edit the first field and leave it to see the save confirmation.">
-      <div className="grid w-full min-w-0 max-w-xl gap-(--layout-md)">
-        <FormLabel label="Display name" optional hint="Shown in the session list." status={status}>
-          <Input value={name} onChange={event => {
+    <Example component="FormLabel" summary="Edit the field and leave it to see the save confirmation. An asterisk marks optional fields." variants={mode}>
+      <Preview controls={<>
+        <Checkbox checked={optional} onCheckedChange={setOptional}>Optional</Checkbox>
+        <Checkbox checked={hint} onCheckedChange={setHint}>Hint</Checkbox>
+      </>}>
+        <FormLabel className="w-full" label="Display name" optional={optional}
+          hint={hint ? 'Shown in the session list.' : undefined} status={states[mode.selected]}>
+          <Input value={name} readOnly={mode.selected !== 'Edit'} onChange={event => {
             setName(event.target.value);
             setStatus(event.target.value === saved ? 'idle' : 'dirty');
           }} onBlur={() => {
@@ -30,12 +33,7 @@ export default function FormLabelExample() {
             setStatus('saved');
           }} />
         </FormLabel>
-        {examples.map(([label, value, state]) => (
-          <FormLabel key={state} label={label} status={state}>
-            <Input value={value} readOnly />
-          </FormLabel>
-        ))}
-      </div>
+      </Preview>
     </Example>
   );
 }

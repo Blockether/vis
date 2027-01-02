@@ -1,27 +1,32 @@
 import { useState } from 'react';
+import { Checkbox } from '@/components/Checkbox';
 import { Switch } from '@/components/Switch';
 import { Text } from '@/components/Text';
-import { Example } from '@/design/Example';
+import { Example, Preview } from '@/design/Example';
 import { SettingsHeader } from './SettingsHeader';
 
 export const group = 'Settings';
 
-const frame = 'settings-view w-full min-w-0 border border-edge';
-const title = (name: string) => <Text variant="band" className="min-w-0 flex-auto truncate">{name}</Text>;
-
 export default function SettingsHeaderExample() {
   const [isOpen, setOpen] = useState(false);
   const [isOn, setOn] = useState(true);
+  const [fold, setFold] = useState(true);
+  const [action, setAction] = useState(true);
   const disclosure = { isOpen, onToggle: () => setOpen(!isOpen), label: isOpen ? 'Hide' : 'Show' };
-  const action = <Switch label="Notifications" checked={isOn} onCheckedChange={setOn} />;
   return (
-    <Example component="SettingsHeader" summary="The heading of a settings block, with a fold or an action.">
-      <div className={frame}>
-        <SettingsHeader>{title('Title only')}</SettingsHeader>
-        <SettingsHeader action={action}>{title('With an action')}</SettingsHeader>
-        <SettingsHeader disclosure={disclosure}>{title('With a fold')}</SettingsHeader>
-        <SettingsHeader disclosure={disclosure} action={action}>{title('With both')}</SettingsHeader>
-      </div>
+    <Example component="SettingsHeader" summary="A settings heading can expand a section and control a separate switch.">
+      <Preview controls={<>
+        <Checkbox checked={fold} onCheckedChange={setFold}>Disclosure</Checkbox>
+        <Checkbox checked={action} onCheckedChange={setAction}>Switch</Checkbox>
+      </>}>
+        <div className="settings-view w-full min-w-0 border border-edge">
+          <SettingsHeader disclosure={fold ? disclosure : undefined}
+            action={action && <Switch label="Notifications" checked={isOn} onCheckedChange={setOn} />}>
+            <Text variant="band" className="min-w-0 flex-auto truncate">Notifications</Text>
+          </SettingsHeader>
+          {fold && isOpen && <div className="settings-expanded"><Text variant="description">Messages and mentions</Text></div>}
+        </div>
+      </Preview>
     </Example>
   );
 }

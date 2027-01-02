@@ -1,22 +1,28 @@
 import { useState } from 'react';
+import { Checkbox } from '@/components/Checkbox';
 import { RangeSlider } from '@/components/RangeSlider';
-import { Example, Field, Row } from '@/design/Example';
+import { Example, Preview } from '@/design/Example';
+import { useVariants } from '@/design/useVariants';
 import { ProgressMeter, ProgressRing } from './ProgressMeter';
 
 export const group = 'Feedback';
 
 export default function ProgressMeterExample() {
+  const mode = useVariants('Bar', 'Ring');
   const [percent, setPercent] = useState(40);
+  const [unknown, setUnknown] = useState(false);
+  const ring = mode.selected === 'Ring';
   return (
-    <Example component="ProgressMeter" summary="Shows how much of the work is done, as a bar or a ring.">
-      <Field label="value">
-        <RangeSlider aria-label="Done" min={0} max={100} value={percent} onChange={event => setPercent(event.target.valueAsNumber)} />
-      </Field>
-      <Field label="bar"><ProgressMeter label="Upload" value={percent / 100} /></Field>
-      <Row label="ring"><ProgressRing value={percent / 100} /><span className="type-ui text-dialog-hint">{percent}%</span></Row>
-      <Field label="empty"><ProgressMeter label="Not started" value={0} /></Field>
-      <Field label="full"><ProgressMeter label="Finished" value={1} /></Field>
-      <Row label="ring, no value"><ProgressRing /></Row>
+    <Example component="ProgressMeter" summary="Adjust progress from empty to full. The ring also accepts an unknown value." variants={mode}>
+      <Preview controls={<>
+        <RangeSlider aria-label="Done" className="min-w-0 flex-1" min={0} max={100} disabled={ring && unknown}
+          value={percent} onChange={event => setPercent(event.target.valueAsNumber)} />
+        {ring && <Checkbox checked={unknown} onCheckedChange={setUnknown}>Unknown</Checkbox>}
+      </>}>
+        {ring ? <ProgressRing value={unknown ? undefined : percent / 100} />
+          : <ProgressMeter label="Upload" value={percent / 100} />}
+        <output className="shrink-0 type-ui text-dialog-hint">{ring && unknown ? 'Unknown' : percent + '%'}</output>
+      </Preview>
     </Example>
   );
 }

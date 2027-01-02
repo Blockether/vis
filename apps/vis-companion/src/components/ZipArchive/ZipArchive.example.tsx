@@ -1,4 +1,5 @@
-import { Example, Row } from '@/design/Example';
+import { Example } from '@/design/Example';
+import { useVariants } from '@/design/useVariants';
 import { storedZip } from '@/lib/zip-harness';
 import { ZipArchive } from './ZipArchive';
 
@@ -17,11 +18,17 @@ const broken = new Blob(['This text is not an archive at all.']);
 const frame = 'w-full min-w-0 overflow-hidden border border-edge px-(--layout-md) sm:px-(--layout-lg)';
 
 export default function ZipArchiveExample() {
+  const mode = useVariants('Files', 'Empty', 'Invalid');
+  const file = {
+    Files: { blob: bundle, name: 'export.zip' },
+    Empty: { blob: empty, name: 'empty.zip' },
+    Invalid: { blob: broken, name: 'broken.zip' },
+  }[mode.selected];
   return (
-    <Example component="ZipArchive" summary="The files of a ZIP archive. Select one to read it, or save it alone.">
-      <Row label="files"><div className={`${frame} pt-(--layout-md)`}><ZipArchive blob={bundle} name="export.zip" /></div></Row>
-      <Row label="empty"><div className={frame}><ZipArchive blob={empty} name="empty.zip" /></div></Row>
-      <Row label="not an archive"><div className={`${frame} py-(--layout-md)`}><ZipArchive blob={broken} name="broken.zip" /></div></Row>
+    <Example component="ZipArchive" summary="The files of a ZIP archive. Select one to read it, or save it alone." variants={mode}>
+      <div className={frame + ' py-(--layout-md)'}>
+        <ZipArchive key={mode.selected} blob={file.blob} name={file.name} />
+      </div>
     </Example>
   );
 }

@@ -1,5 +1,6 @@
 import { useState } from 'react';
-import { Example, Row } from '@/design/Example';
+import { Example } from '@/design/Example';
+import { useVariants } from '@/design/useVariants';
 import type { PluginNetworkRule } from '@/lib/wire.generated';
 import { PluginPermissions } from './PluginPermissions';
 
@@ -11,15 +12,16 @@ const rules: PluginNetworkRule[] = [
 ];
 
 export default function PluginPermissionsExample() {
+  const mode = useVariants('Installed', 'Saving', 'Preview');
   const [grants, set] = useState(['fetch']);
-  return <Example component="PluginPermissions" summary="A gateway owner can allow a single request for each server action.">
-    <Row label="Installed">
-      <PluginPermissions rules={rules} grants={grants} onChange={(name, allowed) =>
-        set(previous => allowed ? [...previous, name] : previous.filter(item => item !== name))} />
-    </Row>
-    <Row label="Saving">
-      <PluginPermissions rules={rules} grants={grants} pending="publish" onChange={() => {}} />
-    </Row>
-    <Row label="Install preview"><PluginPermissions rules={rules} /></Row>
-  </Example>;
+  return (
+    <Example component="PluginPermissions" summary="A gateway owner can allow a single request for each server action." variants={mode}>
+      <div className="w-full min-w-0">
+        {mode.selected === 'Preview' ? <PluginPermissions rules={rules} /> : (
+          <PluginPermissions rules={rules} grants={grants} pending={mode.selected === 'Saving' ? 'publish' : undefined}
+            onChange={(name, allowed) => set(previous => allowed ? [...previous, name] : previous.filter(item => item !== name))} />
+        )}
+      </div>
+    </Example>
+  );
 }

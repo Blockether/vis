@@ -1,4 +1,5 @@
-import { Example, Row } from '@/design/Example';
+import { Example } from '@/design/Example';
+import { useVariants } from '@/design/useVariants';
 import { MarkdownArtifact, type DocumentChrome } from './MarkdownArtifact';
 
 export const group = 'Files and media';
@@ -31,11 +32,15 @@ const frame = (name: string): DocumentChrome => function Frame({ body }) {
 const frames = { note: frame('plan.md'), log: frame('run.log'), broken: frame('lost.md') };
 
 export default function MarkdownArtifactExample() {
+  const mode = useVariants('Markdown', 'Plain text', 'Error');
+  const file = {
+    Markdown: { source: note, chrome: frames.note },
+    'Plain text': { source: log, chrome: frames.log },
+    Error: { source: broken, chrome: frames.broken },
+  }[mode.selected];
   return (
-    <Example component="MarkdownArtifact" summary="Reads a note as a document, inside the frame of its owner.">
-      <Row label="markdown"><MarkdownArtifact source={note} chrome={frames.note} /></Row>
-      <Row label="plain text"><MarkdownArtifact plain source={log} chrome={frames.log} /></Row>
-      <Row label="cannot read"><MarkdownArtifact source={broken} chrome={frames.broken} /></Row>
+    <Example component="MarkdownArtifact" summary="Reads a note as a document, inside the frame of its owner." variants={mode}>
+      <MarkdownArtifact key={mode.selected} plain={mode.selected === 'Plain text'} {...file} />
     </Example>
   );
 }
