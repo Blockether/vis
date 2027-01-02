@@ -103,6 +103,7 @@ enum Driver<'a> {
     Open { page: &'a Tab },
     Switch { previous: &'a str, page: &'a Tab },
     Close { tab: &'a str },
+    ScanSafari { tab: &'a str },
     Scan { tab: &'a str },
 }
 
@@ -111,6 +112,13 @@ struct Adapter {
     directory: std::path::PathBuf,
     child: Child,
     output: BufReader<ChildStdout>,
+}
+
+fn safari_enabled(names: &std::path::Path) -> bool {
+    names
+        .parent()
+        .and_then(std::path::Path::parent)
+        .is_some_and(|root| root.join("safari-x.enabled").is_file())
 }
 
 impl Adapter {
@@ -252,6 +260,12 @@ fn handle(state: &mut State, driver: &mut Adapter, call: ClientCall) -> Outcome<
             let Target { tab } = serde_json::from_value(args).map_err(|_| "Expected tab")?;
             let index = next.index(&tab)?;
             if matches!(method, Method::ScanX) {
+                if cfg!(target_os = "macos")
+                    && next.tabs.get(index).is_some_and(|page| page.profile == "X")
+                    && safari_enabled(&driver.directory)
+                {
+                    return driver.run(Driver::ScanSafari { tab: &tab });
+                }
                 return driver.run(Driver::Scan { tab: &tab });
             }
             driver.run(Driver::Close { tab: &tab })?;
@@ -309,6 +323,24 @@ impl Browser {
         })
     }
 
+    /// Validate the session handle before delegating the fixed search to the Mac host.
+    pub fn shared_scan(&self, call: &ClientCall) -> bool {
+        if !cfg!(target_os = "macos")
+            || safari_enabled(&self.driver.directory)
+            || call.name != "browser.scan_x"
+            || !call.args.is_empty()
+        {
+            return false;
+        }
+        let Ok(Target { tab }) = serde_json::from_value(Any::Object(call.kwargs.clone())) else {
+            return false;
+        };
+        self.state
+            .tabs
+            .iter()
+            .any(|page| page.id == tab && page.profile == "X")
+    }
+
     pub fn execute(&mut self, call: ClientCall) -> ClientCallResult {
         match handle(&mut self.state, &mut self.driver, call) {
             Ok(value) => ClientCallResultSuccess::new(Some(value)).into(),
@@ -324,6 +356,15 @@ impl Browser {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn safari_requires_gateway_opt_in() {
+        let home = tempfile::tempdir().unwrap();
+        let names = home.path().join("session").join("names");
+        assert!(!safari_enabled(&names));
+        std::fs::write(home.path().join("safari-x.enabled"), []).unwrap();
+        assert!(safari_enabled(&names));
+    }
 
     #[test]
     fn switching_retires_the_handle_and_rejects_unknown_profiles() {

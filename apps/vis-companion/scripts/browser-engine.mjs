@@ -1,5 +1,4 @@
 // Private engine adapter. The Rust worker owns handles, profiles and method dispatch.
-import { chromium, firefox, webkit } from 'playwright';
 import { createInterface } from 'node:readline';
 import { join } from 'node:path';
 import { rankXPages, xSearchPlan } from '../src/plugins/x-search.ts';
@@ -8,7 +7,18 @@ const contexts = new Map();
 const pages = new Map();
 const root = process.argv[2];
 
-async function open({ id, profile, engine }) {
+// A handle may switch to the native X store before any page needs an engine.
+function open(spec) {
+  pages.set(spec.id, {spec});
+}
+
+async function materialize(id) {
+  const tab = pages.get(id);
+  if (!tab) throw Error('Unknown page');
+  if (tab.page) return tab.page;
+  const {profile, engine} = tab.spec;
+  if (process.platform === 'darwin' && profile === 'X') throw Error('X requires the gateway browser host');
+  const { chromium, firefox, webkit } = await import('playwright');
   const name = Buffer.from(profile).toString('hex');
   let context = contexts.get(name);
   if (!context) {
@@ -23,13 +33,14 @@ async function open({ id, profile, engine }) {
   }
   const page = await context.newPage();
   page.on('popup', popup => void popup.close());
-  pages.set(id, page);
+  tab.page = page;
+  return page;
 }
 
 async function close(id) {
-  const page = pages.get(id);
-  if (!page) throw Error('Unknown page');
-  await page.close();
+  const tab = pages.get(id);
+  if (!tab) throw Error('Unknown page');
+  await tab.page?.close();
   pages.delete(id);
 }
 
@@ -75,13 +86,20 @@ async function scan(page) {
 
 async function run(command) {
   switch (command.operation) {
-    case 'open': await open(command.page); break;
+    case 'open': open(command.page); break;
     case 'switch':
-      await open(command.page);
+      open(command.page);
       await close(command.previous);
       break;
     case 'close': await close(command.tab); break;
-    case 'scan': return scan(pages.get(command.tab));
+    case 'scan_safari': {
+      if (process.platform !== 'darwin' || pages.get(command.tab)?.spec.profile !== 'X') {
+        throw Error('Expected the gateway X profile');
+      }
+      const { scanSafari } = await import('./safari-x.mjs');
+      return scanSafari();
+    }
+    case 'scan': return scan(await materialize(command.tab));
     default: throw Error('Unknown engine command');
   }
   return null;

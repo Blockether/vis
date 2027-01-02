@@ -25,3 +25,16 @@
   restarts the gateway when it is down or its build changed. It starts Vite only when it is down. Then open `http://127.0.0.1:15273`. Its Vite sends the gateway paths to the gateway.
   `./dev.sh --open` also copies the gateway token and opens Companion and the design system. It runs only on macOS, because launchd owns the jobs.
 - Restart without asking. Then check that `/healthz` shows the current protocol, and report any turns that stopped.
+
+## Background X search on macOS
+
+The local gateway can run the X profile's fixed `browser.scan_x` search in Safari.
+Enable it only for a trusted gateway. Create an empty file named
+`browser/engines/safari-x.enabled` under the gateway's Vis home. Remove it to opt out.
+The setting applies to all sessions with browser access. Keep a Safari window open
+with the intended X account. macOS must allow the gateway to automate Safari.
+
+The adapter opens temporary background tabs in the first Safari window.
+It reads public PL and EN search articles and marks translations.
+It leaves the login in Safari. The password importer does not transfer sessions.
+Search results cover the initial Top pages only. An active or redirected tab is left open.

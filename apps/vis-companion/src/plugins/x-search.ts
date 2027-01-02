@@ -28,9 +28,10 @@ function search(lang: Language) {
   );
 }
 // Only this fixed extractor runs on a public search page. Read a short preview, never a full timeline.
-function extract() {
-  if (location.origin !== 'https://x.com' || location.pathname !== '/search') return [];
-  return Array.from(document.querySelectorAll<HTMLElement>('article[data-testid=tweet]'))
+export function extract(snapshot?: Document) {
+  const page = snapshot ?? document;
+  if (page.location.origin !== 'https://x.com' || page.location.pathname !== '/search') return [];
+  return Array.from(page.querySelectorAll<HTMLElement>('article[data-testid=tweet]'))
     .slice(0, 14)
     .flatMap((a) => {
       const t = a.querySelector<HTMLElement>('[data-testid=tweetText]');
@@ -40,7 +41,8 @@ function extract() {
         !t ||
         !time ||
         !url ||
-        !a.getClientRects().length ||
+        (!snapshot && !a.getClientRects().length) ||
+        a.closest('[hidden],[aria-hidden=true]') ||
         a.querySelector('[data-testid=placementTracking],[data-testid=icon-lock]') ||
         a.closest('[data-testid=placementTracking]')
       )
@@ -48,14 +50,16 @@ function extract() {
       const label = a.querySelector('[data-testid=like],[data-testid=unlike]')?.getAttribute('aria-label');
       const n = label?.match(/^(\d{1,3}(?:[,.\s]\d{3})+|\d+)(?=\s+(?:likes?\b|polubie|polubił|lubię))/i);
       if (!n) return [];
-      const text = t.innerText.replace(/\s+/g, ' ').trim();
+      const text = (snapshot ? t.textContent ?? '' : t.innerText).replace(/\s+/g, ' ').trim();
       const subject = text.match(
         /\b(ChatGPT|OpenAI|Claude|Gemini|GPT[-.\d]*|LLMs?|AI|artificial intelligence|sztuczn\S* inteligencj\S*)\b/i,
       )?.[0];
       if (!subject) return [];
-      const area = /głos|mow[ayę]|voice|speech|tts|audio/i.test(text)
+      const area = /prywatno|telemetr|privacy|tracking|spyware|secrets?|lokalizacj/i.test(text)
+        ? 'privacy'
+        : /głos|\bmow[ayę]\b|voice|speech|\btts\b|audio/i.test(text)
         ? 'voice'
-        : /koszt|token|cost|price|cen[ay]|pricing/i.test(text)
+        : /koszt|token|cost|price|cen[ay]|pricing|\$\d/i.test(text)
           ? 'cost'
           : /agent|narzędzi|tools?/i.test(text)
             ? 'agents'
@@ -78,6 +82,7 @@ function extract() {
     });
 }
 const ideas = {
+  privacy: ['Jak sprawdzić, co aplikacja wysyła poza komputer?', 'What data leaves the device?'],
   voice: [
     'Czy głos startuje szybciej niż kończy się odpowiedź?',
     'Does speech start before the answer finishes?',
