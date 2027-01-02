@@ -25,7 +25,7 @@ function refusal(reason: unknown) {
   const status = reason instanceof GatewayError ? reason.status : undefined;
   if (status === 409) return 'Try again when this session is idle.';
   // The gateway keeps one owner of client extensions for each session.
-  if (status === 403) return 'Another client controls this session. Stop its agent control and try again.';
+  if (status === 403) return 'Another client controls this session. Close its Browser tabs and try again.';
   return 'Could not connect the agent. Try again.';
 }
 

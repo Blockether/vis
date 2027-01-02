@@ -12,6 +12,7 @@ export type Diagnostic = 'snapshot' | 'console' | 'network.list' | 'trace.start'
 type Page = {
   profiles?: BrowserProfiles;
   inspecting: boolean;
+  privatePage: boolean;
   focused: boolean;
   url: string;
   proxy: string | null;
@@ -37,7 +38,7 @@ function destination(page: Page, command: Action) {
 
 export function useBrowserPage(slot: string, native: RefObject<PageHandle | null>, page: Page) {
   const control = useContext(BrowserContext);
-  const tabs = control?.enabled ? control.tabs : null;
+  const tabs = control?.enabled && !page.privatePage ? control.tabs : null;
   // The owner grants code execution for one visible document, independently of tab control.
   const [javascript, setJavascript] = useState(false);
   const grant = useRef(false);

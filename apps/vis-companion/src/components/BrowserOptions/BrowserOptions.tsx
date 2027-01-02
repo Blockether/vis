@@ -4,7 +4,7 @@ import { viewports } from '@/lib/browser-viewport';
 import type { Viewport } from '@/components/PageSurface';
 import type { BrowserHost } from '@/lib/useProfileAction';
 import {
-  AccountKeyIcon, AppIcon, CameraIcon, DeviceIcon, DownloadIcon, MinusIcon, MoreIcon, PlusIcon, PrintIcon,
+  AccountKeyIcon, AppIcon, CameraIcon, CodeIcon, CopyIcon, WebLinkIcon, DeviceIcon, DownloadIcon, MinusIcon, MoreIcon, PlusIcon, PrintIcon,
   RefreshIcon, SearchIcon, SettingsIcon, SignInIcon, TrashIcon, UploadIcon, ZoomIcon,
 } from '@/components/Icons';
 import { Button } from '@/components/Button';
@@ -35,6 +35,9 @@ function Zoom({ zoom, change, ready }: { zoom: number; change: (value: number) =
 }
 
 type Props = {
+  address?: boolean;
+  devtools?: boolean;
+  javascript?: boolean;
   profileName?: string;
   ready: boolean;
   host: BrowserHost;
@@ -47,7 +50,7 @@ type Props = {
   onSelect: (id: string) => void;
 };
 
-export function BrowserOptions({ profileName, ready, host, autofill, zoom, changeZoom, devices, device, choose, onSelect }: Props) {
+export function BrowserOptions({ address, devtools, javascript, profileName, ready, host, autofill, zoom, changeZoom, devices, device, choose, onSelect }: Props) {
   const settings = useContext(OpenBrowserSettings);
   const selected = !devices ? 'off' : device === 'width' ? 'width' : device?.id ?? 'responsive';
   return <DropdownMenu label="Browser options" icon={<MoreIcon />} align="end" spacious onSelect={id => {
@@ -59,6 +62,9 @@ export function BrowserOptions({ profileName, ready, host, autofill, zoom, chang
     if (preset) return choose(preset, true);
     onSelect(id);
   }} items={[
+    { id: 'copy', icon: <CopyIcon />, label: 'Copy URL', disabled: !(address ?? ready) },
+    { id: 'open', icon: <WebLinkIcon />, label: 'Open in browser', disabled: !(address ?? ready) },
+    { id: 'before-find', label: '', isSeparator: true },
     { id: 'find', icon: <SearchIcon />, label: 'Find in page', disabled: !ready },
     { id: 'print', icon: <PrintIcon />, label: 'Print', disabled: !ready },
     { id: 'before-zoom', label: '', isSeparator: true },
@@ -69,6 +75,8 @@ export function BrowserOptions({ profileName, ready, host, autofill, zoom, chang
       ...viewports.map(({ id }) => ({ id, label: id })),
     ].map(row => ({ ...row, indicator: 'radio', checked: selected === row.id })) },
     { id: 'capture', icon: <CameraIcon />, label: 'Take a screenshot', disabled: !ready },
+    ...(devtools ? [{ id: 'devtools', icon: <CodeIcon />, label: 'Open DevTools', disabled: !address }] : []),
+    ...(javascript === undefined ? [] : [{ id: 'javascript', icon: <CodeIcon />, label: javascript ? 'Stop JS' : 'Allow JS' }]),
     { id: 'before-profile', label: '', isSeparator: true },
     { id: 'profiles', icon: <AccountKeyIcon />, label: profileName && host !== 'web' ? 'Browser profiles · ' + profileName : 'Browser profiles' },
     { id: 'import', icon: <UploadIcon />, label: 'Import from browser…' },

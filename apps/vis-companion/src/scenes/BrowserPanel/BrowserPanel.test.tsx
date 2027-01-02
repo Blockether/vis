@@ -380,11 +380,7 @@ it('opens full-panel history and restores the same device preview on close', () 
   click('Close history');
   expect(page()).toBe(first);
   expect(screen.getByRole('combobox', { name: 'Dimensions' })).toHaveTextContent('iPhone SE');
-  click('Page tools');
-  fireEvent.click(screen.getByRole('menuitem', { name: 'New page' }));
-  expect(address()).toBeVisible();
-  expect(screen.queryByRole('combobox', { name: 'Dimensions' })).toBeNull();
-  expect(screen.getByRole('button', { name: 'Toggle device toolbar' })).toBeDisabled();
+  expect(screen.queryByRole('button', { name: 'Page tools' })).toBeNull();
 });
 
 it('does not report a failed page when subresources delay the load event', () => {

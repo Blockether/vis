@@ -91,7 +91,7 @@ function PasswordImport({ call, mac, pending, busy }: {
       <p>Delete the unencrypted export after importing.</p>
     </>}
     <p>Vis encrypts logins on this device for this Space profile. It skips existing logins and non-HTTPS sites.</p>
-    <p className="text-dialog-hint">To fill a login, turn off agent control and choose Passwords and autofill → AutoFill login.</p>
+    <p className="text-dialog-hint">To fill a login, choose Passwords and autofill → AutoFill login.</p>
     {summary && <p role="status">{summary}</p>}
     {error && <p role="alert">{error}</p>}
     <div className="flex flex-wrap justify-center gap-(--layout-sm)">

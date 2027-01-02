@@ -21,7 +21,7 @@ function Guidance({ row }: { row: { label: string; detail: string } }) {
 export function BrowserSettings({ query = '' }: { query?: string }) {
   const [prefs, update] = useBrowserPreferences();
   const levels = zoomLevels.includes(prefs.zoom) ? zoomLevels : [...zoomLevels, prefs.zoom].sort((a, b) => a - b);
-  const controls = (['history', 'agentControl'] as const).filter(key => matches(rows[key], query));
+  const history = rows.history;
   const guidance = [rows.profile, rows.downloads, rows.autofill].filter(row => matches(row, query));
   const showGuide = guidance.map(row => <Guidance key={row.label} row={row} />);
   const search = matches(rows.searchEngine, query);
@@ -45,14 +45,14 @@ export function BrowserSettings({ query = '' }: { query?: string }) {
               value={String(prefs.zoom)} onValueChange={value => update({ zoom: Number(value) })} />
           </FormLabel>
         )}
-        {controls.map(key => (
-          <div key={key} className="pb-(--layout-sm)">
-            <FormLabel className="px-(--layout-gutter) py-(--layout-sm)" label={rows[key].label}>
-              <Switch label={rows[key].label} checked={prefs[key]} onCheckedChange={value => update({ [key]: value })} />
+        {matches(history, query) && (
+          <div className="pb-(--layout-sm)">
+            <FormLabel className="px-(--layout-gutter) py-(--layout-sm)" label={history.label}>
+              <Switch label={history.label} checked={prefs.history} onCheckedChange={value => update({ history: value })} />
             </FormLabel>
-            <Text as="p" variant="description" className="px-(--layout-gutter)">{rows[key].detail}</Text>
+            <Text as="p" variant="description" className="px-(--layout-gutter)">{history.detail}</Text>
           </div>
-        ))}
+        )}
         {query && showGuide}
       </SettingsPanel>
       {!query && (

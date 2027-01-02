@@ -8,12 +8,10 @@ export type BrowserPreferences = {
   searchEngine: 'google' | 'duckduckgo' | 'bing';
   zoom: number;
   history: boolean;
-  /** Shows the per-session permission action. Never grants a lease. */
-  agentControl: boolean;
 };
 
 const key = 'vis.browserPreferences';
-const defaults: BrowserPreferences = { searchEngine: 'google', zoom: 1, history: true, agentControl: true };
+const defaults: BrowserPreferences = { searchEngine: 'google', zoom: 1, history: true };
 const listeners = new Set<() => void>();
 let cached: BrowserPreferences = defaults;
 let source: string | null | undefined;
@@ -35,7 +33,6 @@ function normalize(value: unknown): BrowserPreferences {
     searchEngine: raw?.searchEngine === 'duckduckgo' || raw?.searchEngine === 'bing' ? raw.searchEngine : defaults.searchEngine,
     zoom: Math.min(2, Math.max(0.5, optionalNumber(raw?.zoom) ?? defaults.zoom)),
     history: flag(raw?.history) ?? defaults.history,
-    agentControl: flag(raw?.agentControl) ?? defaults.agentControl,
   };
 }
 

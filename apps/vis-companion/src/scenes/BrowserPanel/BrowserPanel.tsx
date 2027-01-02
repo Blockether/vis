@@ -8,8 +8,8 @@ import { BrowserFind } from '@/components/BrowserFind';
 import { BrowserData, type BrowserSheet } from '@/components/BrowserData';
 import { ClearBrowsingData } from '@/components/ClearBrowsingData';
 import { browserError, useProfileAction } from '@/lib/useProfileAction';
-import { BrowserTools } from '@/components/BrowserTools';
 import { useBrowserPage } from '@/lib/useBrowserPage';
+import { flushSync } from 'react-dom';
 import { useCallback, useContext, useMemo, useEffect, useRef, useState } from 'react';
 import { desktopInvoke, openExternalUrl } from '@/lib/desktop';
 import { record } from '@/lib/unchecked';
@@ -28,12 +28,11 @@ import { PageSurface, type Viewport } from '@/components/PageSurface';
 import { BrowserRegion } from '@/components/BrowserRegion';
 import { DesktopPage, type PageEvent, type PageHandle, type Selection } from '@/components/DesktopPage';
 import {
-  AgentIcon, AppIcon, ArrowOutIcon, CodeIcon, CopyIcon, DeviceIcon, KeyArrowIcon, PlusIcon, RefreshIcon,
+  DeviceIcon, KeyArrowIcon, RefreshIcon,
   SelectIcon, WebLinkIcon,
 } from '@/components/Icons';
 import { Button } from '@/components/Button';
 import { iconSize } from '@/lib/ui/classes';
-import { DropdownMenu } from '@/components/DropdownMenu';
 import { Input } from '@/components/Input';
 
 const engines = {
@@ -103,7 +102,6 @@ function ProfilePage({ slot, active, session, scope, focused = true, profiles }:
   const [notice, notify] = useState('');
   const recent = useBrowserHistory(scope);
   const [showHistory, setShowHistory] = useState(false);
-  const [tools, showTools] = useState(false);
   const [inspectorError, reportInspector] = useState('');
   const field = useRef<HTMLInputElement>(null);
   const native = useRef<PageHandle>(null);
@@ -221,9 +219,9 @@ function ProfilePage({ slot, active, session, scope, focused = true, profiles }:
       { ...selection, number, id: chipKey(), url: page, comment: '' });
   }
 
-  const { control, frame, searchFrame, inspect, disconnect, javascript, allowJavascript, reply } = useBrowserPage(slot, native, {
+  const { control, frame, searchFrame, disconnect, javascript, allowJavascript, reply } = useBrowserPage(slot, native, {
     profiles: invoke ? profiles : undefined,
-    inspecting: tools || finding,
+    inspecting: finding, privatePage,
     focused: active && focused, back: history.pages[history.index - 1], forward: history.pages[history.index + 1],
     url, proxy, loading, error, desktop: !!invoke, obstructed: picking || showHistory || !!sheet || privatePage, go,
   });
@@ -356,14 +354,14 @@ function ProfilePage({ slot, active, session, scope, focused = true, profiles }:
   }
 
   const canFill = !!invoke && ready && active && focused && url.startsWith('https://') && !error
-    && !control?.enabled && !javascript && !tools && !finding && !picking;
+    && !javascript && !finding && !picking;
 
   function menu(id: string) {
     reportInspector('');
     if (id === 'annotate') annotate(!picking);
     if (id === 'autofill' && canFill) {
       // Protect the native page before asking for a login.
-      protect(true);
+      flushSync(() => protect(true));
       void native.current?.perform({ kind: 'autofill' }).then(filled => {
         if (filled === null) return protect(privatePage);
         remember('');
@@ -374,11 +372,6 @@ function ProfilePage({ slot, active, session, scope, focused = true, profiles }:
         reportInspector(browserError(reason));
       });
     }
-    if (id === 'diagnostics') {
-      if (picking) annotate(false);
-      setShowHistory(false);
-      showTools(!tools);
-    }
     if (id === 'find') {
       if (picking) annotate(false);
       find(true);
@@ -386,7 +379,6 @@ function ProfilePage({ slot, active, session, scope, focused = true, profiles }:
     if (id === 'clear') {
       find(false);
       if (picking) annotate(false);
-      showTools(false);
     }
     if (id === 'downloads' || id === 'clear' || id === 'profiles' || id === 'import') setSheet(id);
     if (id === 'passwords' || id === 'autofillSettings') {
@@ -410,7 +402,7 @@ function ProfilePage({ slot, active, session, scope, focused = true, profiles }:
         setTimeout(() => printPage(page), 0);
       }
     }
-    if (id === 'agent-control') control?.toggle();
+    if (id === 'javascript' && control?.enabled && !privatePage) allowJavascript(!javascript);
     if (id === 'history') {
       find(false);
       if (picking) annotate(false);
@@ -427,7 +419,6 @@ function ProfilePage({ slot, active, session, scope, focused = true, profiles }:
       find(false);
       notify('');
       allowDownloads(false);
-      showTools(false);
       setShowHistory(false);
       setFrameSource(null);
       remember('');
@@ -493,7 +484,7 @@ function ProfilePage({ slot, active, session, scope, focused = true, profiles }:
             }
           }} />
         <Button size="icon" variant="plain" aria-label="Annotate" title="Annotate an element or area"
-          aria-pressed={picking} className="@max-sm:hidden aria-pressed:text-accent-ink" disabled={!url || privatePage} onClick={() => menu('annotate')}>
+          aria-pressed={picking} className="aria-pressed:text-accent-ink" disabled={!url || privatePage} onClick={() => menu('annotate')}>
           <SelectIcon />
         </Button>
         <Button size="icon" variant="plain" aria-label="Toggle device toolbar" title="Toggle device toolbar"
@@ -501,16 +492,9 @@ function ProfilePage({ slot, active, session, scope, focused = true, profiles }:
             if (devices) chooseDevice(null);
             showDevices(!devices);
           }}><DeviceIcon /></Button>
-        <DropdownMenu label="Page tools" icon={<CodeIcon />} align="end" onSelect={menu} items={[
-          { id: 'new', icon: <PlusIcon />, label: 'New page' },
-          { id: 'annotate', label: picking ? 'Stop annotating' : 'Annotate', icon: <SelectIcon />, disabled: !url || privatePage },
-          ...(invoke ? [{ id: 'devtools', icon: <CodeIcon />, label: 'Open DevTools', disabled: !url || !focused || showHistory || privatePage }] : []),
-          { id: 'diagnostics', icon: <AppIcon name="activity" />, label: tools ? 'Close page diagnostics' : 'Page diagnostics', disabled: !url || privatePage },
-          ...(control ? [{ id: 'agent-control', icon: <AgentIcon />, label: control.enabled ? 'Stop agent control' : 'Allow agent control', disabled: privatePage && !control.enabled }] : []),
-          { id: 'open', label: 'Open in browser', icon: <ArrowOutIcon />, disabled: !url },
-          { id: 'copy', label: 'Copy URL', icon: <CopyIcon />, disabled: !url },
-        ]} />
-        <BrowserOptions profileName={profiles.current.name} host={host} autofill={canFill} ready={ready} zoom={zoom} changeZoom={setZoom} devices={hasPage && devices} device={device}
+        <BrowserOptions address={!!url} devtools={!!invoke && focused && !privatePage}
+          javascript={control?.enabled && focused && !privatePage && ready ? javascript : undefined}
+          profileName={profiles.current.name} host={host} autofill={canFill} ready={ready} zoom={zoom} changeZoom={setZoom} devices={hasPage && devices} device={device}
           choose={(next, enabled) => { chooseDevice(next); showDevices(enabled); }} onSelect={menu} />
       </form>
       {finding && ready && active && focused && <BrowserFind native={native} searchFrame={searchFrame} close={() => find(false)} />}
@@ -529,14 +513,7 @@ function ProfilePage({ slot, active, session, scope, focused = true, profiles }:
         <Button variant="close" aria-label="Dismiss download" onClick={() => notify('')} />
       </div>}
       {privatePage && <div role="status" className="edge-start edge-end type-ui text-fg">
-        AutoFill protects this tab from agent control. Choose New page to resume.
-      </div>}
-      {control?.enabled && focused && !privatePage && <div className="flex flex-wrap items-center justify-between edge-start edge-end type-ui text-fg">
-        <span role="status">{control.status}</span>
-        {url && !loading && !error && !showHistory && <Button variant="outline" aria-pressed={javascript}
-          title="Let the agent run JavaScript that can read and change data on this page until you leave or reload it."
-          onClick={() => allowJavascript(!javascript)}>{javascript ? 'Stop JS' : 'Allow JS'}</Button>}
-        <Button variant="cancel" onClick={control.toggle}>Stop agent control</Button>
+        AutoFill protects this tab from agent control. Open another Browser tab to resume.
       </div>}
       {inspectorError && <div role="alert" className="edge-start edge-end type-ui text-fg">{inspectorError}</div>}
       {control?.error && focused && <div role="alert" className="edge-start edge-end type-ui text-fg">{control.error}</div>}
@@ -587,8 +564,6 @@ function ProfilePage({ slot, active, session, scope, focused = true, profiles }:
         )}
       </PageSurface>
       {!floating && annotationUI()}
-      {tools && url && active && focused && !showHistory && !picking && !loading &&
-        <BrowserTools key={url} inspect={inspect} onClose={() => showTools(false)} />}
       </div>
       </div>
     </section>

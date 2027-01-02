@@ -280,9 +280,9 @@ export function browserTabs() {
 
 export const BrowserContext = createContext<{
   enabled: boolean;
+  browserOpen: boolean;
   visible: boolean;
-  status: string;
   error: string;
-  toggle(): void;
+  setBrowserOpen(open: boolean): void;
   tabs: ReturnType<typeof browserTabs>;
 } | null>(null);

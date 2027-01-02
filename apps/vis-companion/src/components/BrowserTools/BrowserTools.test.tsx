@@ -14,7 +14,7 @@ function open(session: string) {
   fireEvent.submit(field.closest('form')!);
 }
 function options() {
-  fireEvent.click(screen.getByRole('button', { name: 'Page tools' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Browser options' }));
 }
 
 it('opens native DevTools on the current child, without an agent or a new webview', async () => {
@@ -36,28 +36,14 @@ it('opens native DevTools on the current child, without an agent or a new webvie
   expect(invoke.mock.calls.filter(([name]) => name === 'browser_panel_open')).toHaveLength(1);
 });
 
-it('reads the embedded document in the diagnostics dock without granting agent control', async () => {
-  open('web-inspector');
-  const page = screen.getByTitle('Browser page');
-  fireEvent.load(page);
-  if (!(page instanceof HTMLIFrameElement) || !page.contentWindow) throw new Error('No page.');
-  const connect = vi.spyOn(page.contentWindow, 'postMessage').mockImplementation((_hello, options) => {
-    const port = options?.transfer?.[0];
-    if (!(port instanceof MessagePort)) throw new Error('No port.');
-    port.onmessage = ({ data }) => {
-      if (data.command.kind === 'detach') return port.close();
-      port.postMessage({ kind: 'browser', id: data.id, ok: true, text: data.command.kind === 'snapshot' ? '[e1] button Next' : '[]' });
-    };
-  });
-  options();
-  fireEvent.click(screen.getByText('Page diagnostics'));
+it('renders snapshots and network details in the standalone diagnostics component', async () => {
+  const close = vi.fn();
+  render(<BrowserTools inspect={async kind => kind === 'snapshot' ? '[e1] button Next' : '[]'} onClose={close} />);
   expect(await screen.findByText('[e1] button Next')).toBeVisible();
   fireEvent.click(screen.getByRole('tab', { name: 'Network' }));
   expect(await screen.findByText('No resources recorded.')).toBeVisible();
-  expect(connect).toHaveBeenCalledTimes(1);
   fireEvent.click(screen.getByRole('button', { name: 'Close page diagnostics' }));
-  expect(screen.getByTitle('Browser page')).toBe(page);
-  expect(screen.queryByText('Agent control on')).toBeNull();
+  expect(close).toHaveBeenCalledOnce();
 });
 
 it('distinguishes hidden HTTP statuses from failed requests in a trace', async () => {

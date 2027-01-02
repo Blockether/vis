@@ -13,10 +13,6 @@ export const rows = {
     label: 'Save history',
     detail: 'Keep up to 100 visits per Space on this device. Remove visits in Browser options → History.',
   },
-  agentControl: {
-    label: 'Agent control option',
-    detail: 'Show “Allow agent control” in Page tools. You grant permission separately in each session.',
-  },
   profile: {
     label: 'Space profiles',
     detail: 'Vis for Mac shares saved site data across tabs with the same Spaces and gateway. Sessions without a Space have separate profiles.',
@@ -28,7 +24,7 @@ export const rows = {
   },
   autofill: {
     label: 'Autofill',
-    detail: 'On desktop, choose Browser options → Import from browser to import Safari or Chrome passwords. Use AutoFill login on HTTPS pages with agent control off.',
+    detail: 'On desktop, choose Browser options → Import from browser to import Safari or Chrome passwords. Use AutoFill login on HTTPS pages. AutoFill protects the tab from agent control.',
     terms: 'CSV ZIP Passwords credential exchange',
   },
 };

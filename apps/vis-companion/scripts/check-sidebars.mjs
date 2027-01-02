@@ -213,10 +213,8 @@ export async function checkSidebars(browser, base) {
         assert.ok(bar.aligned && !bar.overflow && bar.height <= (touch ? 45 : 33) && bar.width >= 120,
           'Single Browser row at ' + width + ': ' + JSON.stringify(bar));
         if (width === 320) {
-          await panel.getByRole('button', { name: 'Page tools' }).click();
-          assert.ok(await page.getByRole('menuitem', { name: 'Annotate' }).isDisabled());
-          assert.equal(await page.getByRole('menuitem', { name: 'Comments', exact: true }).count(), 0);
-          await page.keyboard.press('Escape');
+          assert.ok(await panel.getByRole('button', { name: 'Annotate' }).isVisible());
+          assert.equal(await panel.getByRole('button', { name: 'Page tools' }).count(), 0);
           await panel.getByRole('button', { name: 'Browser options' }).click();
           await page.getByRole('menuitem', { name: 'Device toolbar' }).waitFor();
           await page.keyboard.press('Escape');
@@ -304,11 +302,7 @@ async function checkAnnotations(page, panel, base, touch) {
   await click('Browser options');
   await page.getByRole('menuitem', { name: 'Device toolbar' }).click();
   await page.getByRole('menuitemradio', { name: 'Responsive', exact: true }).click();
-  if (await panel.getByRole('button', { name: 'Annotate', exact: true }).isVisible()) await click('Annotate');
-  else {
-    await click('Page tools');
-    await page.getByRole('menuitem', { name: 'Annotate', exact: true }).click();
-  }
+  await click('Annotate');
   await pick('#save');
   const height = () => comment.evaluate(node => node.parentElement.offsetHeight);
   assert.equal(await height(), 28);

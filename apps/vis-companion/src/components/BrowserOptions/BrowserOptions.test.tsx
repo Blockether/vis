@@ -45,7 +45,7 @@ it('selects the address on first press, allows editing and cancels without navig
   expect(screen.getByTitle('Browser page')).toBe(frame);
 });
 
-it.each(['Browser options', 'Page tools'])('gives each %s command a leading row icon', name => {
+it.each(['Browser options'])('gives each %s command a leading row icon', name => {
   open(name);
   fireEvent.click(screen.getByRole('button', { name }));
   const menu = within(screen.getByRole('menu', { name }));
@@ -78,7 +78,7 @@ it('groups Browser commands and adjusts zoom in place without navigating', () =>
     expect(control).toHaveClass('[&_svg]:size-(--icon-row)');
   }
   const commands = within(menu).getAllByRole('menuitem').map(el => el.textContent).filter(Boolean);
-  expect(commands).toEqual(['Find in page', 'Print', 'Device toolbar', 'Take a screenshot',
+  expect(commands).toEqual(['Copy URL', 'Open in browser', 'Find in page', 'Print', 'Device toolbar', 'Take a screenshot',
     'Browser profiles', 'Import from browser…', 'Passwords and autofill', 'Downloads', 'History', 'Clear browsing data', 'Browser settings']);
   item('Zoom in');
   expect(screen.getByText('125%')).toBeVisible();
@@ -369,9 +369,9 @@ it.each(['MacIntel', 'Win32', 'Linux x86_64'])('keeps a protected login separate
   expect(invoke).toHaveBeenCalledWith('browser_panel_update', {
     panel: expect.any(Array), action: { kind: 'autofill', profile: expect.any(Array) },
   });
-  fireEvent.click(screen.getByRole('button', { name: 'Page tools' }));
-  item('New page');
-  expect(screen.queryByText(/AutoFill protects/)).toBeNull();
+  options();
+  expect(screen.queryByRole('menuitem', { name: 'New page' })).toBeNull();
+  expect(screen.queryByRole('menuitem', { name: 'Open DevTools' })).toBeNull();
 });
 
 it.each(['Safari', 'Transfer'])('does not import from %s into an ephemeral profile', async source => {
@@ -423,7 +423,7 @@ it('limits cache deletion to the selected time and drops a previous all-time pas
   expect(invoke).toHaveBeenCalledOnce();
 });
 
-it.each(['Page tools', 'Browser options'])('keeps the page visible behind %s until Escape', async (name) => {
+it.each(['Browser options'])('keeps the page visible behind %s until Escape', async (name) => {
   class Channel { constructor(_handler: (event: PageEvent) => void) {} }
   let image: string | undefined = 'data:image/png;base64,AAAA';
   const invoke = vi.fn(async (_command: string, payload: { action?: { kind: string } }) =>
@@ -452,4 +452,29 @@ it.each(['Page tools', 'Browser options'])('keeps the page visible behind %s unt
   fireEvent.keyDown(screen.getByRole('menu', { name }), { key: 'Escape' });
   await waitFor(() => expect(actions().at(-1)).toBe('place'));
   expect(invoke.mock.calls.filter(([name]) => name === 'browser_panel_open')).toHaveLength(1);
+});
+
+it('keeps one annotation button and puts address actions in Browser options', () => {
+  open('address-actions');
+  expect(screen.queryByRole('button', { name: 'Page tools' })).toBeNull();
+  expect(screen.getByRole('button', { name: 'Annotate' })).toBeVisible();
+  fireEvent.click(screen.getByRole('button', { name: 'Browser options' }));
+  for (const name of ['Copy URL', 'Open in browser']) expect(screen.getByRole('menuitem', { name })).toBeVisible();
+  for (const name of ['New page', 'Annotate', 'Page diagnostics', 'Allow agent control', 'Stop agent control']) {
+    expect(screen.queryByRole('menuitem', { name })).toBeNull();
+  }
+});
+
+it('copies and opens the loaded URL even when the address field has an unsent edit', () => {
+  open('address-source');
+  const writeText = vi.fn().mockResolvedValue(undefined);
+  vi.stubGlobal('navigator', Object.assign(Object.create(navigator), { clipboard: { writeText } }));
+  const outside = vi.spyOn(window, 'open').mockReturnValue(null);
+  fireEvent.change(screen.getByRole('textbox', { name: 'Address' }), { target: { value: 'another.test' } });
+  options();
+  item('Copy URL');
+  expect(writeText).toHaveBeenCalledWith('https://example.org/');
+  options();
+  item('Open in browser');
+  expect(outside).toHaveBeenCalledWith('https://example.org/', '_blank', 'noopener,noreferrer');
 });

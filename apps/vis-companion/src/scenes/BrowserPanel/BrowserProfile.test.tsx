@@ -221,7 +221,7 @@ it('switches named profiles without sharing site data and restores the default',
   await waitFor(() => expect(opened().at(-1)?.profile).toEqual(opened()[1].profile));
 
   const tabs = browserTabs();
-  view.rerender(<BrowserContext.Provider value={{ tabs, enabled: true, visible: true, status: '', error: '', toggle: vi.fn() }}>
+  view.rerender(<BrowserContext.Provider value={{ tabs, enabled: true, visible: true, browserOpen: true, error: '', setBrowserOpen: vi.fn() }}>
     {sidebar('profile-choice', ['named'])}
   </BrowserContext.Provider>);
   const signal = new AbortController().signal;

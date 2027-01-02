@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
-import { useContext, useState } from 'react';
+import { useContext, useLayoutEffect, useState } from 'react';
 import { afterEach, expect, it, vi } from 'vitest';
 import { SessionSidebar } from '@/scenes/SessionSidebar/SessionSidebar';
 import { BrowserSession, BrowserDock } from './BrowserSession';
@@ -57,16 +57,14 @@ function tabId(reply: ClientCallResult) {
   throw new Error('Expected a tab ID. Received ' + JSON.stringify(reply));
 }
 
-function toggle() {
-  fireEvent.click(screen.getByRole('button', { name: 'Page tools' }));
-  fireEvent.click(screen.getByText('Allow agent control'));
+function allowJS() {
+  fireEvent.click(screen.getByRole('button', { name: 'Browser options' }));
+  fireEvent.click(screen.getByRole('menuitem', { name: 'Allow JS' }));
 }
 
 it('reopens the session Browser from a callback and leaves the same page in the panel', async () => {
   const { gateway, send, view } = harness();
-  expect(gateway.calls).toHaveLength(0);
-  toggle();
-  await screen.findByText('Agent control on');
+  await waitFor(() => expect(gateway.to('clientCalls').length).toBeGreaterThan(0));
   const registration = gateway.to('clientExtensions')[0];
   expect(registration.headers.get('X-Vis-Client-Id')).toBe('owner');
   expect(registration.params.sid).toBe('control');
@@ -89,7 +87,6 @@ it('reopens the session Browser from a callback and leaves the same page in the 
 it('releases a refused lease without stealing the current owner', async () => {
   const { gateway } = harness();
   gateway.answer({ clientExtensions: reply(409) });
-  toggle();
   expect(await screen.findByRole('alert')).toHaveTextContent('idle');
   expect(gateway.to('clientRelease')).toHaveLength(1);
   expect(gateway.to('clientCalls')).toHaveLength(0);
@@ -123,8 +120,7 @@ it('addresses one visible native panel and never replays a click on a lost ackno
   vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} });
   vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockReturnValue(new DOMRect(100, 50, 400, 300));
   const { gateway, send } = harness(true);
-  toggle();
-  await screen.findByText('Agent control on');
+  await waitFor(() => expect(gateway.to('clientCalls').length).toBeGreaterThan(0));
   const tab = tabId(await send('browser.tabs.open', { url: 'https://demo.test' }));
   expect(await send('browser.snapshot', { tab })).toMatchObject({ result: 'snapshot' });
   expect(await send('browser.fill', { tab, ref: 't-1', text: 'name' })).toMatchObject({ result: 'fill' });
@@ -147,12 +143,12 @@ it('addresses one visible native panel and never replays a click on a lost ackno
     expect(commands).toEqual(['snapshot', 'fill', 'click']);
   } finally { dialog.remove(); }
   await send('browser.snapshot', { tab });
-  fireEvent.click(screen.getByRole('button', { name: 'Allow JS' }));
+  allowJS();
   const evaluate = (expression: string) => send('browser.evaluate', { tab, expression });
   expect(await evaluate('Promise.reject()')).toMatchObject({ status: 'failure' });
   expect(await evaluate('6 * 7')).toMatchObject({ result: 'evaluate' });
   expect(commands.slice(-3)).toEqual(['snapshot', 'evaluate', 'evaluate']);
-  fireEvent.click(screen.getByRole('button', { name: 'Stop agent control' }));
+  fireEvent(window, new Event('pagehide'));
   await waitFor(() => expect(gateway.to('clientRelease')).toHaveLength(1));
   act(() => notify({ kind: 'browser', id: 'late', ok: true, text: 'late reply' }));
   expect(gateway.to('clientResult')).toHaveLength(11);
@@ -160,9 +156,8 @@ it('addresses one visible native panel and never replays a click on a lost ackno
 
 it('keeps tab identities through manual focus, sidebar hiding, navigation and close', async () => {
   vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} });
-  const { send, resize } = harness();
-  toggle();
-  await screen.findByText('Agent control on');
+  const { gateway, send, resize } = harness();
+  await waitFor(() => expect(gateway.to('clientCalls').length).toBeGreaterThan(0));
   async function visit(name: string, url: string, tab?: string) {
     const reply = send(name, tab ? { tab, url } : { url });
     const frame = await waitFor(() => {
@@ -206,7 +201,12 @@ it('keeps tab identities through manual focus, sidebar hiding, navigation and cl
 
 function Control() {
   const control = useContext(BrowserContext);
-  return <button onClick={control?.toggle}>Control</button>;
+  const setOpen = control?.setBrowserOpen;
+  useLayoutEffect(() => {
+    setOpen?.(true);
+    return () => setOpen?.(false);
+  }, [setOpen]);
+  return null;
 }
 
 // Model two milliseconds per GET or POST. Take the snapshot when the request starts.
@@ -246,7 +246,6 @@ function timedSession() {
     <BrowserSession visible running={running} executing={executing} transport={transport} reveal={vi.fn()}><Control /></BrowserSession>
   );
   const view = render(session(false));
-  fireEvent.click(screen.getByText('Control'));
   return {
     gateway, completed, enqueue, peak: () => peak,
     turn: () => view.rerender(session(true)),
@@ -334,7 +333,12 @@ it.each([false, true])('pagehide releases the lease before navigation (persisted
   expect(poll.init.signal?.aborted).toBe(true);
   fireEvent(window, new PageTransitionEvent('pageshow', { persisted }));
   turn();
-  await advance(30_000);
+  await advance(30);
+  if (persisted) {
+    expect(gateway.to('clientLease')).toHaveLength(2);
+    expect(gateway.to('clientResult')).toHaveLength(1);
+    return;
+  }
   expect(gateway.to('clientResult')).toHaveLength(0);
   expect(gateway.to('clientCalls')).toHaveLength(1);
   expect(gateway.to('clientLease')).toHaveLength(1);
@@ -356,9 +360,8 @@ it('pagehide releases a known lease even while its registration is in flight', a
 });
 
 it('waits immediately after opening a web tab without an extra snapshot', async () => {
-  const { send } = harness(false, 'wait-after-open');
-  toggle();
-  await screen.findByText('Agent control on');
+  const { gateway, send } = harness(false, 'wait-after-open');
+  await waitFor(() => expect(gateway.to('clientCalls').length).toBeGreaterThan(0));
   const opening = send('browser.tabs.open', { url: 'https://wait.test/' });
   const page = await screen.findByTitle('Browser page');
   fireEvent.load(page);
@@ -377,9 +380,8 @@ it('waits immediately after opening a web tab without an extra snapshot', async 
 });
 
 it('allows agent JavaScript only on an approved live document and revokes it on reload', async () => {
-  const { send } = harness(false, 'eval-page');
-  toggle();
-  await screen.findByText('Agent control on');
+  const { gateway, send } = harness(false, 'eval-page');
+  await waitFor(() => expect(gateway.to('clientCalls').length).toBeGreaterThan(0));
   const opening = send('browser.tabs.open', { url: 'https://test-page.test/' });
   const page = await screen.findByTitle('Browser page');
   fireEvent.load(page);
@@ -398,7 +400,7 @@ it('allows agent JavaScript only on an approved live document and revokes it on 
   const evaluate = () => send('browser.evaluate', { tab, expression: '6 * 7' });
   await send('browser.snapshot', { tab });
   expect(await evaluate()).toMatchObject({ status: 'failure', error: { message: expect.stringContaining('Allow JS') } });
-  fireEvent.click(screen.getByRole('button', { name: 'Allow JS' }));
+  allowJS();
   expect(await evaluate()).toMatchObject({ status: 'success', result: '42' });
   fireEvent.load(page);
   await send('browser.snapshot', { tab });
@@ -406,21 +408,35 @@ it('allows agent JavaScript only on an approved live document and revokes it on 
   expect(received).toEqual(['snapshot', 'evaluate', 'snapshot']);
 });
 
-it('releases control immediately and never restores a grant with the preference', async () => {
-  const { gateway } = harness(false, 'settings-disable');
-  toggle();
-  await screen.findByText('Agent control on');
-  const change = (allowed: boolean) => {
-    localStorage.setItem('vis.browserPreferences', JSON.stringify({ agentControl: allowed }));
-    fireEvent(window, new StorageEvent('storage', { key: 'vis.browserPreferences' }));
-  };
+it('releases control when the last Browser tab closes', async () => {
+  const { gateway } = harness(false, 'close-browser');
+  await waitFor(() => expect(gateway.to('clientCalls').length).toBeGreaterThan(0));
+  fireEvent.click(screen.getByRole('button', { name: 'Close Browser tab' }));
+  await waitFor(() => expect(gateway.to('clientRelease')).toHaveLength(1));
+});
+
+it('registers the browser automatically even with an old disabled preference', async () => {
+  localStorage.setItem('vis.browserPreferences', JSON.stringify({ agentControl: false }));
   try {
-    change(false);
+    const { gateway, view } = harness(false, 'auto-control');
+    await waitFor(() => expect(gateway.to('clientExtensions')).toHaveLength(1));
+    expect(screen.queryByText('Stop agent control')).toBeNull();
+    view.unmount();
     await waitFor(() => expect(gateway.to('clientRelease')).toHaveLength(1));
-    expect(screen.queryByText('Agent control on')).toBeNull();
-    change(true);
-    fireEvent.click(screen.getByRole('button', { name: 'Page tools' }));
-    expect(screen.getByText('Allow agent control')).toBeVisible();
-    expect(gateway.to('clientLease')).toHaveLength(1);
   } finally { localStorage.removeItem('vis.browserPreferences'); }
+});
+
+it('retries a busy session and stops retrying after pagehide', async () => {
+  const { gateway, advance } = timedSession();
+  gateway.answer({ clientExtensions: reply(409) });
+  await advance(10);
+  expect(gateway.to('clientRelease')).toHaveLength(1);
+  gateway.answer({ clientExtensions: {} });
+  await advance(5000);
+  expect(gateway.to('clientLease')).toHaveLength(2);
+  expect(gateway.to('clientCalls')).toHaveLength(1);
+  fireEvent(window, new Event('pagehide'));
+  await advance(15_000);
+  expect(gateway.to('clientLease')).toHaveLength(2);
+  expect(gateway.to('clientRelease')).toHaveLength(2);
 });

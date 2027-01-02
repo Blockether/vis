@@ -155,9 +155,8 @@ You can also open **Settings** → **Browser**. These choices apply on this devi
 - Search with Google (default), DuckDuckGo or Bing. Enter a web address to go straight to the site.
 - Set page zoom from 50% to 200% (default 100%). Use **Zoom** in the menu to change just this tab.
 - **Save history** keeps up to 100 visits per Space by default. Turning it off leaves past visits in **History**.
-- Turn off **Agent control option** to stop sharing and hide **Allow agent control**. Turning it back on requires a new grant.
 
-Choose **Hide composer** to hide the input without losing your draft. Choose **Show composer** to bring it back.
+Use **Browser options** → **Copy URL** to copy the current address or **Open in browser** to open it outside Vis.
 Use **Device toolbar** to fit the page to a phone, tablet or desktop. On the web this changes the viewport only.
 In **Find in page**, press Enter for the next match, Shift+Enter for the previous one and Escape to close.
 Web pages need the [site script](#share-a-browser-tab-with-the-agent) for Find.
@@ -198,11 +197,10 @@ Vis encrypts the logins locally. The profile key stays in Mac Keychain, Windows 
 or Linux Secret Service. On Linux, unlock your keyring first. On Mac, **Passwords and autofill**
 also opens the system password manager and settings.
 
-Turn off agent control. If you used page tools, choose **Page tools** → **New page** first.
 Open the login page and choose **Browser options** → **Passwords and autofill** → **AutoFill login**.
 Check the account and site in the system dialog. The scheme, host and port must match the imported site.
 Vis fills one visible username and password form that posts to the same site. You submit it.
-Choose **New page** before sharing the tab again. Other tabs in the same profile can use a signed-in site.
+AutoFill protects this tab from agent control. Open another Browser tab to work with the agent. Other tabs in the same profile can use a signed-in site.
 
 ## Share a Browser tab with the agent
 
@@ -210,14 +208,12 @@ Choose **New page** before sharing the tab again. Other tabs in the same profile
 For example, ask the agent to fill a form, edit a field yourself, then ask it to click **Preview**.
 
 1. As the gateway owner, open **Browser** in an idle session. Only one client can supply tools to the session.
-2. Open **Page tools** and choose **Allow agent control**. Wait for **Agent control on**.
-3. Ask the agent to open a page or use the current tab. Keep the session in front.
-4. Choose **Stop agent control** to disconnect. Closing the sidebar keeps control on. The agent can reopen it.
+2. Vis connects the agent automatically. Ask it to open a page or use the current tab. Keep the session in front.
+3. Close all Browser tabs to disconnect. Closing the sidebar keeps the tabs open. The agent can reopen the sidebar.
 
-If you reload Vis or leave the session, choose **Allow agent control** again.
 Control covers the Browser tabs in this session. The agent can read visible text, fill fields and click controls.
 A click can submit a form. On macOS the agent can also capture the visible page as a PNG up to 2 MiB.
-Stop control before showing sensitive information.
+Use a separate browser for sensitive information.
 
 The desktop app runs page commands in its webview. In the web app, the site must allow embedding and opt in
 to page commands. On a site you maintain, serve a copy of `/vis-browser.js` from the Vis web app.
@@ -226,9 +222,9 @@ Use the exact origin of your Vis app, including the port if needed.
 
 ### Allow JavaScript on one page
 
-Choose **Allow JS** on a trusted page while agent control is on. The agent can run code that reads
+Choose **Browser options** → **Allow JS** on a trusted page while agent control is on. The agent can run code that reads
 and changes data on that page. Choose **Stop JS** to block further scripts. Reloading, navigating,
-switching Browser tabs or stopping agent control also clears permission.
+switching Browser tabs or disconnecting also clears permission.
 
 On macOS, scripts share the page DOM but run in a separate JavaScript world.
 In the web app, the site must also add `data-vis-evaluate` to the script tag above.
@@ -236,18 +232,7 @@ The site's content security policy can still block evaluation.
 
 ### Inspect the page
 
-Open **Page tools** and choose **Page diagnostics**. You can inspect the page without giving the agent control.
-In the web app, diagnostics need the same site script as page commands.
-
-- **Snapshot** shows visible text and the references the agent can use.
-- **Console** counts runtime errors and unhandled promises after the page connects. It shows line numbers when available.
-- **Network** shows up to 36 recent completed requests. The browser may omit timings, transfer sizes or HTTP status.
-  A request can be missing if the page leaves its response unread. An unknown status counts separately
-  from a failed request. The list omits URLs, headers and bodies.
-- In **Trace**, choose **Record trace**, use the page, then choose **Stop recording** to see a summary.
-- **Memory** counts DOM elements and frames. Some engines also report JavaScript heap size.
-
-Choose **Refresh** to read the current values. On desktop, **Page tools** → **Open DevTools**
+On desktop, **Browser options** → **Open DevTools**
 opens the native inspector for the same tab. Use it to inspect markup or debug JavaScript.
 The agent can read error counts and locations without **Allow JS**.
 

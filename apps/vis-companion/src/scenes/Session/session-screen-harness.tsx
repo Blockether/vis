@@ -162,6 +162,13 @@ export function renderSessionScreen({
     attachmentUrl: () => Promise.resolve(null),
     // The model picker listens for quota reads; the release is synchronous.
     onProviderLimits: () => () => {},
+    browser: () => ({
+      connect: async () => 'preview',
+      pending: async () => ({ calls: [] }),
+      release: async () => {},
+      reply: async () => {},
+      publish: async () => 'preview',
+    }),
     ...clientOverrides,
   };
   // The one holder of steps: the real store, as the client has it. Every transcript read goes

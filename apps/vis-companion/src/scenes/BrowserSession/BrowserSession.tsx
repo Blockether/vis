@@ -1,10 +1,11 @@
+import { flushSync } from 'react-dom';
 import { useContext, useEffect, useEffectEvent, useRef, useState, type ReactNode } from 'react';
-import { useBrowserPreferences } from '@/lib/browser-preferences';
 import { ResizablePanel } from '@/components/ResizablePanel';
 import { useSessionActive } from '@/lib/session-active';
 import { parseCall, BrowserContext, type BrowserClient, browserTabs } from '@/lib/browser-control';
 import type { ClientCallResult, ClientCalls } from '@/lib/wire.generated';
 
+const RECONNECT_MS = 5000;
 const FIRST_RECHECK_MS = 8;
 const ACTIVE_POLL_MS = 150;
 const IDLE_POLL_MS = 15_000;
@@ -22,12 +23,15 @@ export function BrowserSession({ transport, running, executing, visible, reveal,
   const active = useSessionActive();
   const [tabs] = useState(browserTabs);
   const wake = useRef<() => void>(() => {});
-  const [prefs] = useBrowserPreferences();
-  const [granted, enable] = useState(false);
-  const enabled = granted && prefs.agentControl;
-  // Restoring the preference must never restore a previous lease.
-  if (!prefs.agentControl && granted) enable(false);
-  const [status, setStatus] = useState('');
+  const [browserOpen, setBrowserOpen] = useState(false);
+  const [restored, restore] = useState(0);
+  useEffect(() => {
+    function resume(event: PageTransitionEvent) { if (event.persisted) restore(value => value + 1); }
+    window.addEventListener('pageshow', resume);
+    return () => window.removeEventListener('pageshow', resume);
+  }, []);
+  const [connected, setConnected] = useState(false);
+  const enabled = browserOpen && active && !!transport;
   const [error, setError] = useState('');
   const nextDelay = useEffectEvent((delay: number) => running ? delay : IDLE_POLL_MS);
   const execute = useEffectEvent(async (call: ClientCalls['calls'][number], signal: AbortSignal): Promise<ClientCallResult> => {
@@ -74,11 +78,6 @@ export function BrowserSession({ transport, running, executing, visible, reveal,
       if (lease) void client.release(lease).catch(() => {});
       lease = undefined;
     }
-    function stop(message: string) {
-      if (signal.aborted) return;
-      setError(message);
-      enable(false);
-    }
     async function poll(id: string) {
       // A turn may start while an idle GET is returning its empty snapshot.
       let woken: boolean;
@@ -106,7 +105,11 @@ export function BrowserSession({ transport, running, executing, visible, reveal,
           delay = FIRST_RECHECK_MS;
           // Recheck the lease and cancellations immediately before the next operation.
         } catch {
-          if (++failures >= 3) return stop('Agent control disconnected. Allow control again to reconnect.');
+          if (signal.aborted) return;
+          if (++failures >= 3) {
+            reconnect();
+            return;
+          }
           break;
         }
       }
@@ -121,35 +124,42 @@ export function BrowserSession({ transport, running, executing, visible, reveal,
       clearTimeout(timer);
       release();
     }
-    function pageHide() {
-      disconnect();
-      // A back/forward cache restore must require fresh permission.
-      setStatus('');
-      enable(false);
+    function reconnect() {
+      if (signal.aborted) return;
+      release();
+      setConnected(false);
+      setError('Browser disconnected. Reconnecting…');
+      timer = setTimeout(connect, RECONNECT_MS);
     }
-    window.addEventListener('pagehide', pageHide);
-    void client.connect(signal).then(id => {
-      lease = id;
-      if (signal.aborted) return release();
-      setStatus('Agent control on');
-      void poll(id);
-    }, reason => {
-      stop(reason?.status === 409
-        ? 'Allow control when this session is idle and free of other client extensions.'
-        : 'Could not enable agent control. Connect as the gateway owner and try again.');
-    });
+    function connect() {
+      if (signal.aborted) return;
+      void client.connect(signal).then(id => {
+        lease = id;
+        if (signal.aborted) return release();
+        failures = 0;
+        setError('');
+        // Bind the workspace before the first pending call can arrive.
+        flushSync(() => setConnected(true));
+        void poll(id);
+      }, reason => {
+        if (signal.aborted) return;
+        setError(reason?.status === 409
+          ? 'Browser will reconnect when this session is idle and free of other client extensions.'
+          : 'Could not connect Browser to the gateway. Retrying…');
+        timer = setTimeout(connect, RECONNECT_MS);
+      });
+    }
+    window.addEventListener('pagehide', disconnect);
+    connect();
     return () => {
-      window.removeEventListener('pagehide', pageHide);
+      window.removeEventListener('pagehide', disconnect);
       disconnect();
+      setConnected(false);
+      setError('');
     };
-  }, [enabled, transport]);
+  }, [enabled, transport, restored]);
 
-  function toggle() {
-    setError('');
-    setStatus(enabled ? '' : 'Connecting agent…');
-    enable(!enabled);
-  }
-  return <BrowserContext.Provider value={transport && prefs.agentControl ? { enabled, visible: visible && active, status, error, toggle, tabs } : null}>
+  return <BrowserContext.Provider value={transport ? { enabled: enabled && connected, browserOpen, visible: visible && active, error, setBrowserOpen, tabs } : null}>
     {children}
   </BrowserContext.Provider>;
 }
@@ -160,7 +170,7 @@ export function BrowserDock({ visible, panelKey, docked = false, children }: {
 }) {
   const control = useContext(BrowserContext);
   const open = visible ?? control?.visible ?? false;
-  if (!open && !control?.enabled) return null;
+  if (!open && !control?.browserOpen) return null;
   // Switching between the phone and desktop layouts must not remount live tabs.
   return <ResizablePanel hidden={!open} panelKey={panelKey} docked={docked}>{children}</ResizablePanel>;
 }

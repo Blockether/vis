@@ -87,6 +87,13 @@ function Workspace({ fileGroup, plugins, storage, scope, sid, kinds: builtins, s
   const previous = useRef(saved.available);
   const shown = visible(tree, kinds) ?? initial(kinds, 'files');
   const list = groups(shown);
+  const hasBrowser = list.some(group => group.tabs.some(tab => tab.kind === 'browser'));
+  const setBrowserOpen = control?.setBrowserOpen;
+  useLayoutEffect(() => {
+    if (!hasBrowser || !setBrowserOpen) return;
+    setBrowserOpen(true);
+    return () => setBrowserOpen(false);
+  }, [hasBrowser, setBrowserOpen]);
   const focused = list.find(group => group.id === focus) ?? list[0];
 
   useLayoutEffect(() => {
