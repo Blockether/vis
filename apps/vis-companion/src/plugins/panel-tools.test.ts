@@ -56,3 +56,10 @@ it('discards late results and closes a grant’s tab when the panel disappears',
   await expect(bridge.run('s', {name:'browser.tabs.open', args:[], kwargs:{}})).rejects.toThrow('denied');
   expect(calls).toEqual(['browser.tabs.open','browser.tabs.close']);
 });
+
+it('waits for the host permission prompt before opening a tab', async () => {
+  const send = vi.fn(async () => { throw Error('unexpected gateway call'); });
+  const bridge = panelTools(gatewayRoutes(send).session('s').tools.browser, 's', () => true, async () => false);
+  await expect(bridge.run('s', {name:'browser.tabs.open', args:[], kwargs:{}})).rejects.toThrow('denied');
+  expect(send).not.toHaveBeenCalled();
+});

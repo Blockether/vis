@@ -10,7 +10,7 @@ export type SearchBrowser = Pick<Browser, 'scan_x'> & {
 };
 
 // The host owns the tab. Never forward a frame's arbitrary method, URL, arguments or tab handle.
-export function panelTools(browser: SearchBrowser, sid: string, active: () => boolean, approve: () => boolean, authorized: () => Promise<boolean> = async () => true) {
+export function panelTools(browser: SearchBrowser, sid: string, active: () => boolean, approve: () => boolean | Promise<boolean>, authorized: () => Promise<boolean> = async () => true) {
   let tab: BrowserTab | undefined;
   let disposed = false;
   let running = false;
@@ -24,7 +24,7 @@ export function panelTools(browser: SearchBrowser, sid: string, active: () => bo
   }
   async function perform({name, kwargs}: SessionToolRequest) {
     if (name === 'browser.tabs.open' && !tab) {
-      allowed ||= approve();
+      allowed ||= await approve();
       if (!allowed) throw denied();
       check();
       try {
