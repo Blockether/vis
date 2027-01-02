@@ -308,11 +308,10 @@ export function DraftEditor({ model }: { model: SessionViewModel }) {
         {showPrediction && (
           <span
             data-suggestion
-            className="pointer-events-none col-start-1 row-start-1 line-clamp-4 break-words py-(--layout-composer-line-padding) pr-(--layout-xs) type-composer text-dialog-hint"
+            className="pointer-events-none col-start-1 row-start-1 flex min-w-0 flex-wrap items-start gap-x-(--layout-xs) py-(--layout-composer-line-padding) pr-(--layout-xs) type-composer text-dialog-hint"
           >
-            {prediction}{' '}
-            {/* One box: inline-block keeps it from breaking over two lines. Touch has no
-            Tab, so the pill itself accepts; a tap on the ghost only focuses the box. */}
+            <span className="line-clamp-3 min-w-0 break-words">{prediction}</span>
+            {/* Keep the action outside the clamp. Touch has no Tab key. */}
             <ButtonBase
               type="button"
               className="app-focus-ring pointer-events-auto inline-block whitespace-nowrap bg-hover px-(--layout-compact) type-composer text-dialog-hint hover:text-dialog-foreground"

@@ -99,6 +99,10 @@ describe('native composer input', () => {
       expect(element).not.toHaveClass('rhythm-row');
     }
     expect(ghost).toHaveClass('pointer-events-none', 'text-dialog-hint', 'col-start-1', 'row-start-1');
+    // Only the text may be clipped. Touch users need the button on the next line.
+    expect(ghost).toHaveClass('flex-wrap');
+    expect(ghost.className).not.toMatch(/line-clamp-/);
+    expect(screen.getByText(suggestion)).toHaveClass('line-clamp-3');
     expect(composer).toHaveClass('col-start-1', 'row-start-1');
     expect(composer.dataset.placeholder).toBe('');
     expect(hint).toHaveClass('inline-block', 'whitespace-nowrap', 'pointer-events-auto');
