@@ -125,6 +125,7 @@ struct Parameter {
 
 /// What a runtime reads about a service. The order of the arguments is their place in a call.
 struct Declaration {
+    sdk_name: &'static str,
     service: Service,
     name: &'static str,
     parameters: &'static [Parameter],
@@ -150,6 +151,14 @@ impl Declaration {
 }
 
 impl Service {
+    /// SDK names are stable across hosts. Native shells have platform-specific names.
+    pub fn from_sdk(name: &str) -> Option<Self> {
+        DECLARATIONS
+            .iter()
+            .find(|row| row.sdk_name == name)
+            .map(|row| row.service)
+    }
+
     /// The service with this name in a frame.
     pub fn named(name: &str) -> Option<Self> {
         let named = |row: &&Declaration| row.name == name;
@@ -340,6 +349,27 @@ pub fn activity_presentation(value: &Value) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn sdk_examples_bind_and_decode() {
+        let cases: std::collections::BTreeMap<String, crate::open::Object> = serde_json::from_str(
+            include_str!("../../../../contract/fixtures/session-tools.json"),
+        )
+        .unwrap();
+        let mut errors = Vec::new();
+        for row in DECLARATIONS {
+            assert_eq!(Service::from_sdk(row.sdk_name), Some(row.service));
+            let mut args = Arguments::from(cases.get(row.sdk_name).unwrap().clone());
+            if matches!(row.service, Service::Doc | Service::Apropos) {
+                args.positional.insert(0, Value::Object(Default::default()));
+            }
+            match args.bind(&row.binding().parameters) {
+                Ok(fields) if SessionCall::read(row.service, fields.clone()).is_ok() => (),
+                other => errors.push((row.name, other.err())),
+            }
+        }
+        assert!(errors.is_empty(), "{errors:?}");
+    }
 
     #[test]
     fn each_service_has_one_declaration_and_shells_only_with_a_shell() {

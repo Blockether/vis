@@ -40,7 +40,15 @@ use vis_tools::worker::runtime::{Runtime, RuntimeFuture, RuntimeWorker};
 
 const CONTROL_LIMIT: Duration = Duration::from_secs(10);
 const STATE_LIMIT: Duration = Duration::from_secs(30);
-const FOREGROUND: Duration = Duration::from_secs(300);
+const FOREGROUND: Duration = Duration::from_millis(vis_contract::services::FOREGROUND_MS);
+
+fn sdk_deadline(name: &str) -> Duration {
+    if name == vis_contract::services::SHELL_WAIT {
+        FOREGROUND + vis_contract::services::shell::WAIT_MAX
+    } else {
+        FOREGROUND
+    }
+}
 static NEXT_GENERATION: AtomicU64 = AtomicU64::new(1);
 
 #[derive(Default)]
@@ -334,7 +342,7 @@ impl Peer {
     pub(in super::super) async fn sdk_tool(
         &self,
         block: CallId,
-        call: vis_contract::extensions::SessionToolRequest,
+        mut call: vis_contract::extensions::SessionToolRequest,
     ) -> Result<Value, vis_gateway_core::ApiError> {
         let missing = || {
             vis_gateway_core::ApiError::new(
@@ -345,6 +353,13 @@ impl Peer {
         };
         let binding = self.binding.lock().clone().ok_or_else(missing)?;
         let bridge = self.relay.current().ok_or_else(missing)?;
+        use vis_contract::services::Service;
+        if let Some(service) = Service::from_sdk(&call.name) {
+            call.name = service.name().into();
+            if matches!(service, Service::Doc | Service::Apropos) {
+                call.args.insert(0, binding.catalog.discovery()?);
+            }
+        }
         let ticket = callbacks::Ticket {
             generation: NEXT_GENERATION.fetch_add(1, Ordering::SeqCst),
             eval: 0,
@@ -360,7 +375,8 @@ impl Peer {
         }));
         let pending = PendingSdk { bridge, ticket };
         let (sender, receiver) = tokio::sync::oneshot::channel();
-        let native = vis_contract::services::Service::named(&call.name).is_some();
+        let deadline = sdk_deadline(&call.name);
+        let native = Service::named(&call.name).is_some();
         pending.bridge.invoke(
             callbacks::Invoke {
                 ticket,
@@ -374,7 +390,7 @@ impl Peer {
             },
             Box::new(SdkReply { sender, native }),
         );
-        tokio::time::timeout(FOREGROUND, receiver)
+        tokio::time::timeout(deadline, receiver)
             .await
             .map_err(|_| {
                 vis_gateway_core::ApiError::new(408, "tool-timeout", "Session tool timed out.")
@@ -782,6 +798,16 @@ mod evaluation_tests {
         assert_eq!(read.message, "ZeroDivisionError: division by zero");
         assert_eq!(json!(read.span), json!({"start": 1, "end": 4}));
         assert_eq!(read.outside.unwrap().text, "def helper(): 1 / 0");
+    }
+
+    #[test]
+    fn sdk_deadline_covers_a_full_shell_wait() {
+        use vis_contract::services::{SHELL_WAIT, shell::WAIT_MAX};
+        assert_eq!(
+            super::sdk_deadline(SHELL_WAIT) - WAIT_MAX,
+            super::FOREGROUND
+        );
+        assert_eq!(super::sdk_deadline("grep"), super::FOREGROUND);
     }
 
     #[test]

@@ -2657,3 +2657,32 @@ def test_tools_never_follow_another_clients_session():
             with create_client(url=url, session="second") as second:
                 assert first.tools.ls() == "/v1/sessions/first/tools"
                 assert second.tools.ls() == "/v1/sessions/second/tools"
+
+
+def test_tool_client_rejects_malformed_browser_tab():
+    def respond(method, path, body):
+        if result := compatible(method, path, body):
+            return result
+        return 200, {"status": "success", "result": {"id": "T", "profile": "X"}}
+
+    with endpoint(respond) as (url, _):
+        with create_client(url=url, session="a") as client:
+            with pytest.raises(ValueError):
+                client.tools.browser.tabs.open()
+
+
+def test_tool_deadlines_allow_the_full_shell_wait():
+    from blockether.vis._session_tools import Tools
+
+    timeouts = []
+
+    def respond(session, *, body, timeout):
+        timeouts.append(timeout)
+        return {"status": "success", "result": None}
+
+    tools = Tools(SimpleNamespace(post_session_tools=respond), "s")
+    tools.shell_wait(handles=[{"id": "test", "token": "fixture"}], timeout=1800)
+    tools.grep(query="marker")
+    wait, search = timeouts
+    assert wait > 1800
+    assert 300 < search < wait

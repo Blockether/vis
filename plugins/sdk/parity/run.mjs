@@ -8,7 +8,7 @@ for (const { name, args, kwargs } of requests) {
   try {
     results.push(await (args.length ? tools.call(name, args, kwargs) : method(kwargs)));
   } catch (error) {
-    results.push({ failure: error.message });
+    results.push(error.status ? { status: error.status, code: error.code } : { failure: error.message });
   }
 }
 console.log(JSON.stringify(results));

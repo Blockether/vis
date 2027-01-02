@@ -26,7 +26,7 @@ pub const STREAM_CHUNK: usize = 64 * 1024;
 /// The most shells of one wait.
 const MAX_HANDLES: usize = 64;
 /// The longest wait of one call.
-const WAIT_MAX: Duration = Duration::from_secs(1_800);
+pub const WAIT_MAX: Duration = Duration::from_secs(super::SHELL_WAIT_SECONDS);
 
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub enum ShellMode {

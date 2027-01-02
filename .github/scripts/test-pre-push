@@ -74,3 +74,9 @@ echo 'fn generated() {}' >table_gen.rs
 commit table_gen.rs
 check
 test "$(wc -l <calls)" -eq 4
+for file in app.generated.ts sdk/_session_tools.py sdk/_client_factory.py plugins/sdk/vis/tools.clj plugins/sdk/vis/client.clj; do
+    mkdir -p "$(dirname "$file")"
+    echo stale >"$file"
+    reject "$file"
+    rm "$file"
+done

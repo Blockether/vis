@@ -1,8 +1,4 @@
-import type { BrowserEngine, JsonValue } from './wire.generated.ts';
-import type { rankXPages } from '../plugins/x-search.ts';
-
-type Tab = { id: string; profile: string; engine: BrowserEngine };
-type Post = ReturnType<typeof rankXPages>[number];
+import type { BrowserTab as Tab, BrowserPost as Post, JsonValue } from './wire.generated.ts';
 
 function tab(value: JsonValue): Tab {
   if (value && typeof value === 'object' && !Array.isArray(value)) {

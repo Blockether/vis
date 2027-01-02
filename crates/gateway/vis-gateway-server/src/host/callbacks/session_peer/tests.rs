@@ -1237,6 +1237,8 @@ async fn session_tools_only_serve_the_local_owner() {
     use vis_contract::extensions::{BrowserMethod, SessionToolRequest};
     use vis_gateway_core::{Header, Request};
     let (gw, _, _) = gateway_with_store(Arc::new(BrowserStore));
+    // A foreground panel has different parameters and return types.
+    register_browser(&gw);
     let list = SessionToolRequest {
         name: format!("browser.{}", BrowserMethod::TabsList.wire()),
         args: vec![],

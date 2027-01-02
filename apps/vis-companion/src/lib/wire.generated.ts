@@ -1660,6 +1660,21 @@ export type BrowserMethod =
 
 export type BrowserEngine = 'webkit' | 'chrome' | 'firefox';
 
+export interface BrowserTab {
+  id: string;
+  profile: string;
+  engine: BrowserEngine;
+}
+
+export interface BrowserPost {
+  lang: 'PL' | 'EN';
+  url: string;
+  title: string;
+  summary: string;
+  published: string;
+  likes: string;
+}
+
 export interface SessionToolRequest {
   name: string;
   args: JsonValue[];
@@ -10183,6 +10198,20 @@ export interface VoiceEventTaskCancellation {
   message: string;
   turn_id?: string;
 }
+
+export type SessionServicesHandle = {
+  id: string;
+  token: string;
+};
+
+/** Wait until the first of some shells ends. */
+export type SessionServicesShellWaitRequest = {
+  handles: SessionServicesHandle[];
+  /** Seconds. */
+  timeout?: number | null;
+  /** A new message of the user ends the wait. */
+  steerable?: boolean;
+};
 
 /** The payload of each session event. */
 export interface EventPayloads {

@@ -19,7 +19,9 @@ struct Catalog {
 struct Tool {
     name: String,
     service: Option<String>,
+    #[serde(default)]
     params: Vec<Param>,
+    arguments: Option<String>,
     doc: Option<String>,
     tag: Option<Tag>,
     result: Option<Output>,
@@ -46,6 +48,7 @@ enum Output {
 #[serde(rename_all = "lowercase")]
 enum Kind {
     Terms,
+    Pages,
     Boolean,
     Number,
     String,
@@ -56,6 +59,7 @@ impl Kind {
         match self {
             Self::Terms => "string | string[]",
             Self::Boolean => "boolean",
+            Self::Pages => "number | null",
             Self::Number => "number",
             Self::String => "string",
             Self::Engine => "BrowserEngine",
@@ -84,6 +88,13 @@ fn word(name: &str) -> bool {
         && name.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'_')
 }
 fn function(row: &Tool) -> String {
+    if let Some(schema) = &row.arguments {
+        return format!(
+            "(kwargs: SessionServices{}) => call('{}', [], kwargs)",
+            class_name(schema),
+            row.name
+        );
+    }
     let mut fields = Vec::new();
     for p in &row.params {
         if p.kind == Mode::Others {
@@ -158,9 +169,50 @@ impl Tree {
     }
 }
 
+/// Keep the positional order of the runtime while reading required keys from the payload.
+fn signature(source: &serde_json::Value, schema: &str) -> io::Result<Vec<Param>> {
+    #[derive(Deserialize)]
+    struct Payload {
+        required: BTreeSet<String>,
+        properties: BTreeMap<String, serde::de::IgnoredAny>,
+    }
+    let order = match schema {
+        "shell_wait_request" => ["handles", "timeout", "steerable"],
+        _ => {
+            return Err(io::Error::other(format!(
+                "Unknown SDK argument schema {schema}"
+            )));
+        }
+    };
+    let shape: Payload = serde_json::from_value(
+        source
+            .pointer(&format!("/$defs/{schema}"))
+            .ok_or_else(|| io::Error::other("Missing argument schema"))?
+            .clone(),
+    )?;
+    if shape.properties.len() != order.len()
+        || !order.iter().all(|key| shape.properties.contains_key(*key))
+    {
+        return Err(io::Error::other(
+            "Update the positional argument order for shell_wait_request",
+        ));
+    }
+    Ok(order
+        .into_iter()
+        .map(|name| Param {
+            name: name.into(),
+            ty: None,
+            kind: if shape.required.contains(name) {
+                Mode::Needs
+            } else {
+                Mode::May
+            },
+        })
+        .collect())
+}
+
 pub(super) fn generate(root: &Path) -> io::Result<Vec<(PathBuf, Vec<u8>)>> {
-    let catalog: Catalog =
-        serde_json::from_value(vis_dev::openapi::read_schema(root, "session-services"))?;
+    let catalog = read_catalog(root)?;
     let schema = vis_dev::openapi::read_schema(root, "gateway");
     let expected: BTreeSet<String> = serde_json::from_value(
         schema
@@ -240,20 +292,7 @@ fn render(catalog: &Catalog, expected: &BTreeSet<String>) -> (String, String) {
         tree.add(name, function(row));
         if let Some(service) = &row.service {
             assert!(word(service) && native.insert(service) && row.tag.is_none());
-            let params = row
-                .params
-                .iter()
-                .map(|p| {
-                    let constructor = match p.kind {
-                        Mode::Needs => "needs",
-                        Mode::May => "may",
-                        Mode::Named => "named",
-                        Mode::Others => "others",
-                    };
-                    format!("{constructor}({:?})", p.name)
-                })
-                .collect::<Vec<_>>()
-                .join(", ");
+            let params = runtime_arguments(row, service);
             let title = match service.as_str() {
                 "Shell" => "SHELL".into(),
                 "ShellOperation" => "SHELL_OPERATION".into(),
@@ -265,7 +304,7 @@ fn render(catalog: &Catalog, expected: &BTreeSet<String>) -> (String, String) {
                 "Grep" => "GREP_DOC".into(),
                 _ => format!("{:?}", row.doc.as_ref().expect("tool doc")),
             };
-            writeln!(rust,"    Declaration {{ service: Service::{service}, name: {title}, parameters: &[{params}], summary: {doc} }},").unwrap();
+            writeln!(rust,"    Declaration {{ sdk_name: {name:?}, service: Service::{service}, name: {title}, parameters: &[{params}], summary: {doc} }},").unwrap();
         } else {
             let method = name.strip_prefix("browser.").expect("unknown tool family");
             methods.insert(method.to_owned());
@@ -289,8 +328,14 @@ fn render(catalog: &Catalog, expected: &BTreeSet<String>) -> (String, String) {
     rust.push_str("];\n");
     rust.push_str(&browser);
     rust.push_str("];\n");
+    writeln!(
+        rust,
+        "pub const FOREGROUND_MS: u64 = {};\npub const SHELL_WAIT_SECONDS: u64 = {};",
+        catalog.client.foreground_ms, catalog.client.wait_seconds
+    )
+    .unwrap();
     let mut ts = String::from(
-        "// Generated by vis-gen.\nimport type { BrowserEngine, JsonValue, SessionToolRequest } from './wire.generated.ts';\nimport { read } from './tool-results.ts';\n\nexport function sessionTools(send: (body: SessionToolRequest) => Promise<JsonValue>) {\n  const call = (name: string, args: JsonValue[] = [], kwargs: SessionToolRequest['kwargs'] = {}) => send({name, args, kwargs});\n  return {\n    call,\n",
+        "// Generated by vis-gen.\nimport type { BrowserEngine, JsonValue, SessionServicesShellWaitRequest, SessionToolRequest } from './wire.generated.ts';\nimport { read } from './tool-results.ts';\n\nexport function sessionTools(send: (body: SessionToolRequest) => Promise<JsonValue>) {\n  const call = (name: string, args: JsonValue[] = [], kwargs: SessionToolRequest['kwargs'] = {}) => send({name, args, kwargs});\n  return {\n    call,\n",
     );
     tree.emit(&mut ts, "    ");
     ts.push_str("  };\n}\n");
@@ -302,6 +347,9 @@ fn render(catalog: &Catalog, expected: &BTreeSet<String>) -> (String, String) {
 struct Client {
     required: Vec<String>,
     optional: Vec<String>,
+    foreground_ms: u64,
+    #[serde(skip)]
+    wait_seconds: u64,
 }
 
 impl Client {
@@ -388,10 +436,13 @@ fn namespace_tools(catalog: &Catalog) -> String {
         reply (vis/gateway-request! gateway :post path
                                     {:body {:name name :args args :kwargs kwargs}})
         data (vis/response-data reply)]
-    (if (and (= 200 (:status reply)) (= "success" (get data "status")))
-      (get data "result")
-      (throw (ex-info (or (get-in data ["error" "message"]) "Tool call failed")
-                      {:status (:status reply) :tool name})))))
+    (let [{:strs [type message is_public]} (get data "error")
+          status (:status reply)]
+      (cond
+        (and (= 200 status) (= "success" (get data "status"))) (get data "result")
+        (= 200 status) (throw (ex-info message {:tool name}))
+        :else (throw (ex-info (if (and (true? is_public) (string? message)) message "Tool call failed")
+                              {:status status :code (or type "http_error") :tool name}))))))
 "#,
     );
     let mut names = BTreeSet::new();
@@ -416,10 +467,11 @@ fn py_type(kind: Option<Kind>) -> &'static str {
     match kind {
         None => "JSONValue",
         Some(Kind::Boolean) => "bool",
-        Some(Kind::Number) => "int | float",
+        Some(Kind::Number) => "int",
+        Some(Kind::Pages) => "int | None",
         Some(Kind::String) => "str",
         Some(Kind::Terms) => "str | list[str]",
-        Some(Kind::Engine) => "Literal[\"webkit\", \"chrome\", \"firefox\"]",
+        Some(Kind::Engine) => "BrowserEngine",
     }
 }
 
@@ -441,12 +493,28 @@ fn typed_tools(catalog: &Catalog) -> String {
         r#"# Generated by vis-gen.
 from __future__ import annotations
 
-from typing import Literal, NotRequired, TypedDict, Unpack
+import builtins
+from typing import NotRequired, TypedDict, Unpack
 
+from blockether.vis import _tool_transport as read
 from blockether.vis._tool_transport import AsyncTransport, Transport
+from blockether.vis._types_generated import (
+    BrowserEngine,
+    BrowserPost,
+    BrowserTab,
+    SessionServicesShellWaitRequest,
+)
 from blockether.vis._wire import JSONValue
 "#,
     );
+    let shell = catalog
+        .tools
+        .iter()
+        .find(|row| row.service.as_deref() == Some("ShellWait"))
+        .expect("ShellWait")
+        .name
+        .as_str();
+    writeln!(out,"\n\ndef tool_timeout(name: str) -> float:\n    wait = {} if name == {shell:?} else 0\n    return {} / 1000 + wait + 10",catalog.client.wait_seconds,catalog.client.foreground_ms).unwrap();
     let mut groups = BTreeMap::<String, Vec<&Tool>>::new();
     for tool in &catalog.tools {
         let path = tool.name.rsplit_once('.').map_or("", |(parent, _)| parent);
@@ -462,7 +530,7 @@ from blockether.vis._wire import JSONValue
 }
 
 fn argument_type(out: &mut String, tool: &Tool) {
-    if tool.params.is_empty() && tool.options.is_empty() {
+    if tool.arguments.is_some() || tool.params.is_empty() && tool.options.is_empty() {
         return;
     }
     writeln!(out, "\n\nclass {}Args(TypedDict):", class_name(&tool.name)).unwrap();
@@ -519,24 +587,75 @@ fn tool_method(out: &mut String, tool: &Tool, mode: &str, wait: &str) {
         (String::new(), "{}")
     } else {
         (
-            format!(", **kwargs: Unpack[{}Args]", class_name(&tool.name)),
+            format!(
+                ", **kwargs: Unpack[{}]",
+                tool.arguments.as_ref().map_or_else(
+                    || format!("{}Args", class_name(&tool.name)),
+                    |schema| format!("SessionServices{}", class_name(schema))
+                )
+            ),
             "kwargs",
         )
     };
-    let signature = format!("    {mode}def {name}(self{params}) -> JSONValue:");
+    let (result, decoder) = match tool.result {
+        None => ("JSONValue", ""),
+        Some(Output::Tabs) => ("builtins.list[BrowserTab]", "tabs"),
+        Some(Output::Tab) => ("BrowserTab", "tab"),
+        Some(Output::Profiles) => ("builtins.list[str]", "profiles"),
+        Some(Output::Empty) => ("None", "empty"),
+        Some(Output::Posts) => ("builtins.list[BrowserPost]", "posts"),
+    };
+    let signature = format!("    {mode}def {name}(self{params}) -> {result}:");
     if signature.len() > 88 {
         writeln!(
             out,
-            "    {mode}def {name}(\n        self{params}\n    ) -> JSONValue:"
+            "    {mode}def {name}(\n        self{params}\n    ) -> {result}:"
         )
         .unwrap();
     } else {
         writeln!(out, "{signature}").unwrap();
     }
-    writeln!(
-        out,
-        "        return {wait}self.call(\"{}\", [], {args})",
-        tool.name
-    )
-    .unwrap();
+    let call = format!("{wait}self.call(\"{}\", [], {args})", tool.name);
+    if decoder.is_empty() {
+        writeln!(out, "        return {call}").unwrap();
+    } else {
+        writeln!(out, "        return read.{decoder}({call})").unwrap();
+    }
+}
+
+fn read_catalog(root: &Path) -> io::Result<Catalog> {
+    let source = vis_dev::openapi::read_schema(root, "session-services");
+    let mut catalog: Catalog = serde_json::from_value(source.clone())?;
+    catalog.client.wait_seconds = source
+        .pointer("/$defs/shell_wait_request/properties/timeout/maximum")
+        .and_then(serde_json::Value::as_u64)
+        .ok_or_else(|| io::Error::other("Missing shell wait upper bound"))?;
+    for tool in &mut catalog.tools {
+        if let Some(schema) = &tool.arguments {
+            tool.params = signature(&source, schema)?;
+        }
+    }
+    Ok(catalog)
+}
+
+fn runtime_arguments(row: &Tool, service: &str) -> String {
+    let params = row
+        .params
+        .iter()
+        .map(|p| {
+            let constructor = match p.kind {
+                Mode::Needs => "needs",
+                Mode::May => "may",
+                Mode::Named => "named",
+                Mode::Others => "others",
+            };
+            format!("{constructor}({:?})", p.name)
+        })
+        .collect::<Vec<_>>()
+        .join(", ");
+    match service {
+        "Doc" => format!("needs(\"facts\"), {params}, may(\"live\")"),
+        "Apropos" => format!("needs(\"facts\"), {params}"),
+        _ => params,
+    }
 }

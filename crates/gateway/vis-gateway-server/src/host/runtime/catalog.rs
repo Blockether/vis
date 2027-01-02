@@ -143,6 +143,26 @@ impl Catalog {
         self.0.values().cloned().collect()
     }
 
+    /// SDK calls have no guest namespace. Describe only this admitted catalog.
+    pub(in crate::host) fn discovery(&self) -> Result<serde_json::Value, ApiError> {
+        #[derive(serde::Serialize)]
+        struct Discovery<'a> {
+            names: Vec<&'a str>,
+            docs: BTreeMap<&'a str, &'a str>,
+        }
+        let docs: BTreeMap<_, _> = self
+            .0
+            .values()
+            .map(|tool| (tool.id.as_str(), tool.doc.as_deref().unwrap_or_default()))
+            .collect();
+        let data = Discovery {
+            names: docs.keys().copied().collect(),
+            docs,
+        };
+        serde_json::to_value(data)
+            .map_err(|_| ApiError::new(500, "internal-error", "Cannot describe the catalog."))
+    }
+
     /// The tools of extensions, MCP servers and the Council. The guide of the runtime has
     /// the built-in ones.
     pub(in crate::host) fn documented(&self) -> impl Iterator<Item = (&str, &str)> {

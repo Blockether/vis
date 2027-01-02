@@ -14760,6 +14760,62 @@
         "firefox"
       ]
     },
+    "browser_tab": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "profile": {
+          "type": "string"
+        },
+        "engine": {
+          "$ref": "#/$defs/browser_engine"
+        }
+      },
+      "required": [
+        "id",
+        "profile",
+        "engine"
+      ]
+    },
+    "browser_post": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "lang": {
+          "type": "string",
+          "enum": [
+            "PL",
+            "EN"
+          ]
+        },
+        "url": {
+          "type": "string"
+        },
+        "title": {
+          "type": "string"
+        },
+        "summary": {
+          "type": "string"
+        },
+        "published": {
+          "type": "string"
+        },
+        "likes": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "lang",
+        "url",
+        "title",
+        "summary",
+        "published",
+        "likes"
+      ]
+    },
     "session_tool_request": {
       "type": "object",
       "additionalProperties": false,

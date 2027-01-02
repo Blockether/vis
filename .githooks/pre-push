@@ -11,6 +11,7 @@ generator_path() {
   case "$1" in
     contract/schema/*|contract/engine/*|crates/tools/vis-dev/*|crates/wire/vis-codec/*|\
     crates/gateway/vis-inference/speech-manifest.json|*/builtins.json|*/models.dev.json|\
+    *.generated.ts|*/_types_generated.py|*/_client_factory.py|*/_session_tools.py|plugins/sdk/vis/*.clj|\
     *.gen.*|*_gen.rs|*/attach_limits.rs|*/contract_data.rs) return 0 ;;
     *) return 1 ;;
   esac

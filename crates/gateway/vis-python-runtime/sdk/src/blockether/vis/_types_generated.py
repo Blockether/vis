@@ -7471,6 +7471,24 @@ class SessionToolRequest(TypedDict):
     kwargs: dict[str, JSONValue]
 
 
+BrowserEngine: TypeAlias = Literal["webkit", "chrome", "firefox"]
+
+
+class BrowserTab(TypedDict):
+    id: str
+    profile: str
+    engine: BrowserEngine
+
+
+class BrowserPost(TypedDict):
+    lang: Literal["PL", "EN"]
+    url: str
+    title: str
+    summary: str
+    published: str
+    likes: str
+
+
 class HookBlock(TypedDict):
     marker: Literal["block"]
     reason: str

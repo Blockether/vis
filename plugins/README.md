@@ -329,10 +329,23 @@ For `vis.client`, put `plugins/sdk` and the installed runtime on the classpath.
 (tools/grep client {:query "marker"})
 ```
 
+Use `shell`, `shell_operation` and `shell_wait` in SDK clients. The gateway
+selects the host shell. Omit the wait timeout to poll once.
+`doc` and `apropos` use the tools available in the session.
+
 Edit `x-vis-client` and `x-vis-session-tools` in `contract/schema/session-services.json`.
-Run `cargo run --bin vis-gen` to update the Rust catalog, constructors and tool methods in all three SDKs. CI replays each entry
-through all three clients against one loopback server and compares requests,
-results and failures. The server tests cover execution separately.
+Run `cargo run --bin vis-gen` to update the Rust catalog, constructors and tool
+methods. Rust and the SDK tests share `contract/fixtures/session-tools.json`.
+The loopback test compares requests, results and errors across all three
+SDKs, including both synchronous and asynchronous clients.
+
+For a live check, use a dedicated idle session with no browser running.
+Put `Vis SDK parity marker` in `marker.txt` at the session root and leave
+`missing-file.txt` absent. Set `VIS_GATEWAY_URL`, `VIS_GATEWAY_TOKEN` and
+`VIS_TEST_SESSION_ID`. Run `sdk/tests/session_tool_parity.py` from its runtime
+directory with the SDK on the import path. Pass the runtime directory
+containing `vis.clj` as the first argument, followed by `--live`.
+The check starts WebKit, compares tabs and profiles, then stops it.
 
 ## Background Vis Browser
 
@@ -352,7 +365,9 @@ try {
 }
 ```
 
-Start once on an idle session. Other clients use `client.tools.browser` directly.
+Start once on an idle session. An open Companion panel alone does not start
+the background browser. SDK calls report `browser_inactive` until it starts.
+Other clients use `client.tools.browser` directly.
 Code running in that session can use `await browser.tabs.list()` and
 `await browser.profiles.use(tab, 'X')`. A switch retires the old handle.
 Use `browser.profiles.create({ profile: name })` to add profiles. Stop releases all tabs

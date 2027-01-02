@@ -1,5 +1,6 @@
 """Replay the same calls through the three public SDKs on one loopback fixture."""
 
+import asyncio
 import json
 import os
 import subprocess
@@ -22,13 +23,11 @@ def run():
     results = {"tab": tab, "tabs": [tab], "profiles": ["X"], "posts": [], "empty": None}
     requests = []
     answers = []
+    cases = json.loads((ROOT / "contract/fixtures/session-tools.json").read_text())
+    assert set(cases) == {row["name"] for row in rows}
     for row in rows:
         name = row["name"]
-        kwargs = {p["name"]: p["name"] for p in row["params"] if p["kind"] == "needs"}
-        if name == "grep":
-            kwargs = {"query": "hello '世界'\n", "context": 1}
-        if name == "browser.start":
-            kwargs = {"engine": "webkit"}
+        kwargs = cases[name]
         requests.append({"name": name, "args": [], "kwargs": kwargs})
         answers.append(results.get(row.get("result"), name))
     requests.extend(
@@ -38,6 +37,8 @@ def run():
         ]
     )
     answers.extend([{"nested": [1, False, None]}, {"failure": "missing tool"}])
+    requests.append({"name": "browser.tabs.list", "args": [], "kwargs": {}})
+    answers.append({"status": 409, "code": "browser_inactive"})
     received = []
 
     def respond(method, path, body):
@@ -45,6 +46,14 @@ def run():
         received.append(json.loads(body))
         value = answers[len(received) - 1]
         if value == answers[-1]:
+            return 409, {
+                "error": {
+                    "type": "browser_inactive",
+                    "message": "Start the browser.",
+                    "is_public": True,
+                }
+            }
+        if value == answers[-2]:
             return 200, {
                 "status": "failure",
                 "error": {"type": "Missing", "message": "missing tool"},
@@ -62,22 +71,41 @@ def run():
             check(label, actual)
 
 
+def invoke(tools, row):
+    if row["args"]:
+        return tools.call(row["name"], row["args"], row["kwargs"])
+    for part in row["name"].split("."):
+        tools = getattr(tools, part)
+    return tools(**row["kwargs"])
+
+
+def failure(error):
+    if isinstance(error, vis.errors.GatewayError):
+        return {"status": error.status, "code": error.code}
+    return {"failure": str(error)}
+
+
+async def async_calls(options, requests):
+    actual = []
+    async with vis.create_async_client(**options) as client:
+        for row in requests:
+            try:
+                actual.append(await invoke(client.tools, row))
+            except RuntimeError as error:
+                actual.append(failure(error))
+    return actual
+
+
 def clients(options, requests):
     actual = []
     with vis.create_client(**options) as client:
         for row in requests:
             try:
-                if row["args"]:
-                    result = client.tools.call(row["name"], row["args"], row["kwargs"])
-                else:
-                    tool = client.tools
-                    for part in row["name"].split("."):
-                        tool = getattr(tool, part)
-                    result = tool(**row["kwargs"])
-                actual.append(result)
+                actual.append(invoke(client.tools, row))
             except RuntimeError as error:
-                actual.append({"failure": str(error)})
+                actual.append(failure(error))
     yield "Python", actual
+    yield "Async Python", asyncio.run(async_calls(options, requests))
     package = Path(sys.argv[1]).resolve()
     assert (package / "vis.clj").is_file(), package
     for label, command in [
@@ -114,22 +142,29 @@ def live():
 
     def compare(rows):
         results = list(clients(options, rows))
-        assert len(results) == 3
+        assert len(results) == 4
         expected = results[0][1]
         for label, answers in results:
             assert answers == expected, label
             print(f"{label}: {len(answers)} live results matched")
         return expected
 
-    hit, file, missing = compare(
+    hit, file, missing, doc, found, shells, inactive = compare(
         [
-            request("grep", query="Vis SDK parity marker"),
+            request("grep", query="Vis SDK parity marker", max_pages=None),
             request("show", path="marker.txt"),
             request("show", path="missing-file.txt"),
+            request("doc", target="grep"),
+            request("apropos", pattern="grep"),
+            request("shell_operation", operation="list"),
+            request("browser.tabs.list"),
         ]
     )
     assert "marker.txt" in hit and "Vis SDK parity marker" in file
     assert "failure" in missing
+    assert "grep" in doc and "grep" in str(found)
+    assert isinstance(shells, list)
+    assert inactive == {"status": 409, "code": "browser_inactive"}
     with vis.create_client(**options) as client:
         browser = client.tools.browser
         browser.start(engine="webkit")

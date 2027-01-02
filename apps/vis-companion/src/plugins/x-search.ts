@@ -1,7 +1,7 @@
+import type { BrowserPost as Post } from '../lib/wire.generated.ts';
 import { record } from '../lib/unchecked.ts';
 
-type Language = 'PL' | 'EN';
-type Post = { lang: Language; url: string; published: string; likes: string; title: string; summary: string };
+type Language = Post['lang'];
 const ageLimit = 72 * 3600000;
 const x = 'https://x.com';
 function search(lang: Language) {

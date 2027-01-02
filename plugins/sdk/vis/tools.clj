@@ -8,10 +8,13 @@
         reply (vis/gateway-request! gateway :post path
                                     {:body {:name name :args args :kwargs kwargs}})
         data (vis/response-data reply)]
-    (if (and (= 200 (:status reply)) (= "success" (get data "status")))
-      (get data "result")
-      (throw (ex-info (or (get-in data ["error" "message"]) "Tool call failed")
-                      {:status (:status reply) :tool name})))))
+    (let [{:strs [type message is_public]} (get data "error")
+          status (:status reply)]
+      (cond
+        (and (= 200 status) (= "success" (get data "status"))) (get data "result")
+        (= 200 status) (throw (ex-info message {:tool name}))
+        :else (throw (ex-info (if (and (true? is_public) (string? message)) message "Tool call failed")
+                              {:status status :code (or type "http_error") :tool name}))))))
 
 (defn ls
   ([client] (ls client {}))
@@ -52,14 +55,14 @@
   ([client] (grep client {}))
   ([client options] (call client "grep" [] options)))
 
-(defn bash
-  ([client options] (call client "bash" [] options)))
+(defn shell
+  ([client options] (call client "shell" [] options)))
 
-(defn bash-operation
-  ([client options] (call client "bash_operation" [] options)))
+(defn shell-operation
+  ([client options] (call client "shell_operation" [] options)))
 
-(defn bash-wait
-  ([client options] (call client "bash_wait" [] options)))
+(defn shell-wait
+  ([client options] (call client "shell_wait" [] options)))
 
 (defn browser-start
   ([client] (browser-start client {}))

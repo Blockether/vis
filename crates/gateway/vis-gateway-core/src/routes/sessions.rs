@@ -1432,13 +1432,11 @@ pub(super) fn session_tool<'a>(
                         .await?,
                 );
             }
-            if registry.binding(sid).is_none() {
-                return Err(client::public(
-                    409,
-                    "browser_inactive",
-                    "Start this session's background browser first.",
-                ));
-            }
+            return Err(client::public(
+                409,
+                "browser_inactive",
+                "Start this session's background browser first.",
+            ));
         }
         let turns = g.services().turns.as_ref();
         let sid = sid.clone();

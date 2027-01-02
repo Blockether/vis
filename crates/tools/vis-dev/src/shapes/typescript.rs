@@ -127,32 +127,38 @@ struct Printer<'a> {
     inlined: RefCell<Vec<At>>,
 }
 
+fn definitions_for_sdk(documents: &Documents, files: &[String]) -> Result<Vec<At>> {
+    let mut result = Vec::new();
+    for file in files {
+        let root = At::new(file, "");
+        if file != GATEWAY && has_shape(documents.value(&root)?) {
+            result.push(root);
+        }
+        result.extend(documents.definitions(file));
+    }
+    for key in ["handle", "shell_wait_request"] {
+        result.push(At::new("session-services", &format!("/$defs/{key}")));
+    }
+    Ok(result)
+}
+
 /// The source of the types file.
 pub(super) fn print(documents: &Documents) -> Result<String> {
     let files = reached(documents)?;
     let mut names = BTreeMap::new();
     let mut owners: BTreeMap<String, At> = BTreeMap::new();
     let mut definitions = Vec::new();
-    for file in &files {
-        let root = At::new(file, "");
-        let is_type = file != GATEWAY && has_shape(documents.value(&root)?);
-        for at in is_type
-            .then_some(root)
-            .into_iter()
-            .chain(documents.definitions(file))
-        {
-            let wrapped = wrapped(documents, &at)?;
-            let name = title(&at);
-            names.insert(at.clone(), name.clone());
-            // A wrapper of a definition with the same name is that definition.
-            if wrapped.is_some_and(|target| title(&target) == name) {
-                continue;
-            }
-            if let Some(other) = owners.insert(name.clone(), at.clone()) {
-                return at.refuse(format_args!("{other} has the name {name} too"));
-            }
-            definitions.push((name, at));
+    for at in definitions_for_sdk(documents, &files)? {
+        let wrapped = wrapped(documents, &at)?;
+        let name = title(&at);
+        names.insert(at.clone(), name.clone());
+        if wrapped.is_some_and(|target| title(&target) == name) {
+            continue;
         }
+        if let Some(other) = owners.insert(name.clone(), at.clone()) {
+            return at.refuse(format_args!("{other} has the name {name} too"));
+        }
+        definitions.push((name, at));
     }
     let printer = Printer {
         documents,
@@ -333,7 +339,9 @@ impl Printer<'_> {
         let schema = self.documents.value(at)?;
         let kind = self.value(at, &[])?;
         doc(out, "", schema.as_object().and_then(note).as_deref());
+        // Closed tool argument objects must be assignable to JSON map values.
         if let Type::Object(fields) = &kind
+            && at.file != "session-services"
             && !fields.is_empty()
         {
             out.push_str(&format!("export interface {name} "));
