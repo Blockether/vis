@@ -256,6 +256,10 @@ opt-level = 2
 [profile.dev.package.fff-fuzzy]
 opt-level = 3
 
+# The file watchers compare the path of each event with all watched folders.
+[profile.dev.package.notify]
+opt-level = 2
+
 # A session open unpacks and reads each stored step and the event journal.
 [profile.dev.package.ruzstd]
 opt-level = 3
