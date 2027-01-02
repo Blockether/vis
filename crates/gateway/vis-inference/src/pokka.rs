@@ -1,6 +1,7 @@
 //! Pokka in the Vis engine: one model speaks many languages, each with its own voice.
 
 use crate::{
+    asr::threads,
     catalog::{Asset, Voice},
     live_language::detect,
     speech::{Worker, wav_with},
@@ -53,10 +54,8 @@ const SWITCH_LETTERS: usize = 20;
 /// The open model. All readings share it, and each sentence borrows a speaker.
 pub(crate) struct Pokka {
     model: Model,
-    /// Speakers on all fast cores, for a sentence that is alone.
-    wide: Mutex<Vec<Speaker>>,
-    /// Speakers on one slot of the cores, for sentences beside each other.
-    narrow: Mutex<Vec<Speaker>>,
+    /// Speakers without a sentence now.
+    speakers: Mutex<Vec<(Crew, Speaker)>>,
     frontend: PokkaFrontend,
     dir: PathBuf,
     /// The voices that spoke since the model opened.
@@ -77,8 +76,7 @@ impl Pokka {
         const CLOSED: &str = "Cannot open the Pokka model";
         Ok(Self {
             model: Model::open(&dir.join(MODEL)).map_err(|_| CLOSED)?,
-            wide: Mutex::default(),
-            narrow: Mutex::default(),
+            speakers: Mutex::default(),
             frontend: PokkaFrontend::from_bundle_dir(dir).map_err(|_| CLOSED)?,
             dir: dir.to_owned(),
             voices: Mutex::default(),
@@ -112,28 +110,29 @@ impl Pokka {
     /// Lend a speaker to `run` and keep it for the next sentence.
     fn with_speaker<T>(
         &self,
-        is_wide: bool,
+        crew: Crew,
         run: impl FnOnce(&mut Speaker) -> Result<T, String>,
     ) -> Result<T, String> {
-        let (pool, threads) = if is_wide {
-            (&self.wide, crate::asr::threads::full())
-        } else {
-            (&self.narrow, crate::asr::threads::beside().1)
+        let kept = {
+            let mut speakers = self.speakers.lock().map_err(|_| FAILED)?;
+            let at = speakers.iter().position(|(kept, _)| *kept == crew);
+            at.map(|at| speakers.swap_remove(at).1)
         };
-        let kept = pool.lock().map_err(|_| FAILED)?.pop();
         let mut speaker = match kept {
             Some(speaker) => speaker,
-            None => Speaker::new(&self.model, threads).map_err(|_| "Cannot open a Pokka voice")?,
+            None => Speaker::new(&self.model, crew.threads())
+                .map_err(|_| "Cannot open a Pokka voice")?,
         };
         let result = run(&mut speaker);
-        pool.lock().map_err(|_| FAILED)?.push(speaker);
+        let mut speakers = self.speakers.lock().map_err(|_| FAILED)?;
+        speakers.push((crew, speaker));
         result
     }
 
     /// Free the speakers that only several sentences at once need.
     pub(crate) fn rest(&self) {
-        if let Ok(mut narrow) = self.narrow.lock() {
-            narrow.clear();
+        if let Ok(mut speakers) = self.speakers.lock() {
+            speakers.retain(|(crew, _)| *crew == Crew::Alone);
         }
     }
 
@@ -153,7 +152,7 @@ impl Pokka {
         };
         let turns = Turns {
             cores,
-            is_wide: true,
+            crew: Crew::Alone,
             need: &|| Need::Ahead,
             cancelled: &|| false,
         };
@@ -189,7 +188,7 @@ impl Pokka {
             // A short sentence can miss its end and go on with invented words.
             silence: short_chunk_silence_samples(text, tokens.len()),
         };
-        self.with_speaker(turns.is_wide, |speaker| {
+        self.with_speaker(turns.crew, |speaker| {
             speak_takes(speaker, line, part.seed, expected, is_live, turns, sink)
         })
     }
@@ -207,6 +206,7 @@ impl Pokka {
     fn say_all(
         &self,
         parts: &[Part],
+        is_live: bool,
         cores: &SpeechCores,
         need: &(dyn Fn(bool) -> Need + Sync),
         cancelled: &(dyn Fn() -> bool + Sync),
@@ -215,14 +215,21 @@ impl Pokka {
         let ahead = Ahead::default();
         let stopped = AtomicBool::new(false);
         // One sentence of the only reading gets all cores. No other one needs them.
-        let is_wide = parts.len() == 1 && cores.share() == cores.slots();
+        let crew = if parts.len() == 1 && cores.share() == cores.slots() {
+            Crew::Alone
+        } else if is_live && threads::heard() != threads::beside() {
+            // With equal counts both kinds of reading share their speakers.
+            Crew::Heard
+        } else {
+            Crew::Beside
+        };
         let is_over = || stopped.load(Ordering::Acquire) || cancelled();
         let speak = || {
             let _worker = AheadWorker(&ahead);
             while let Some((at, part)) = ahead.next(parts, &is_over) {
                 let turns = Turns {
                     cores,
-                    is_wide,
+                    crew,
                     need: &|| need(ahead.is_awaited(at)),
                     cancelled: &is_over,
                 };
@@ -230,7 +237,7 @@ impl Pokka {
             }
         };
         std::thread::scope(|scope| {
-            for _ in 0..cores.share().min(parts.len()) {
+            for _ in 0..cores.share().min(crew.speakers()).min(parts.len()) {
                 ahead.state().workers += 1;
                 scope.spawn(speak);
             }
@@ -303,17 +310,50 @@ fn speak_takes(
     Ok(())
 }
 
+/// Who says a sentence.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Crew {
+    /// One speaker on all fast cores, for a sentence that is alone.
+    Alone,
+    /// Speakers on one slot of the cores each, for sentences beside each other.
+    Beside,
+    /// The same for a person who listens. They only have to stay ahead of the playback.
+    Heard,
+}
+
+impl Crew {
+    fn speakers(self) -> usize {
+        match self {
+            Self::Alone => 1,
+            Self::Beside => threads::beside().0,
+            Self::Heard => threads::heard().0,
+        }
+    }
+
+    /// The threads of each speaker.
+    fn threads(self) -> usize {
+        match self {
+            Self::Alone => threads::full(),
+            Self::Beside => threads::beside().1,
+            Self::Heard => threads::heard().1,
+        }
+    }
+}
+
 /// How a sentence gets its cores.
 struct Turns<'a> {
     cores: &'a SpeechCores,
-    is_wide: bool,
+    crew: Crew,
     need: &'a dyn Fn() -> Need,
     cancelled: &'a dyn Fn() -> bool,
 }
 
 impl<'a> Turns<'a> {
     fn next(&self) -> Option<Turn<'a>> {
-        let slots = if self.is_wide { self.cores.slots() } else { 1 };
+        let slots = match self.crew {
+            Crew::Alone => self.cores.slots(),
+            Crew::Beside | Crew::Heard => 1,
+        };
         self.cores.take((self.need)(), slots, self.cancelled)
     }
 }
@@ -677,10 +717,11 @@ impl Worker {
         };
         let mut rest = parts.as_slice();
         if let Some((first, later)) = rest.split_first().filter(|_| is_live) {
+            // A reading that is alone gets all fast cores.
+            let is_alone = self.cores.share() == self.cores.slots();
             let turns = Turns {
                 cores: &self.cores,
-                // A reading that is alone gets all fast cores.
-                is_wide: self.cores.share() == self.cores.slots(),
+                crew: if is_alone { Crew::Alone } else { Crew::Beside },
                 need: &|| need(true),
                 cancelled,
             };
@@ -696,10 +737,11 @@ impl Worker {
             }
             rest = later;
         }
-        let said = pokka.say_all(rest, &self.cores, &need, cancelled, &mut |part, pcm| {
+        let mut next = |part: &Part, pcm: &[f32]| {
             heard(pcm.len() + PAUSE);
             sink(&part.text, pcm, false) && sink(&part.text, &[0.0; PAUSE], true)
-        });
+        };
+        let said = pokka.say_all(rest, is_live, &self.cores, &need, cancelled, &mut next);
         self.pokka()?;
         said
     }
@@ -785,7 +827,7 @@ impl Worker {
         let mut samples = Vec::new();
         let turns = Turns {
             cores: &self.cores,
-            is_wide: true,
+            crew: Crew::Alone,
             need: &|| Need::First,
             cancelled: &|| false,
         };

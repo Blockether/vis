@@ -26,6 +26,11 @@ pub(crate) fn beside() -> (usize, usize) {
     CORES.beside(logical())
 }
 
+/// The same for the sentences that a person hears while the next ones are made.
+pub(crate) fn heard() -> (usize, usize) {
+    CORES.heard(logical())
+}
+
 static CORES: LazyLock<Counts> = LazyLock::new(|| Counts(vis_inference_c::cores()));
 
 /// The logical CPUs that this process may use. It also knows the CPU limit of a container.
@@ -71,6 +76,18 @@ impl Counts {
         let speakers = (fast / 2).clamp(1, 4);
         (speakers, fast.div_ceil(speakers))
     }
+
+    /// The speakers wait for memory, not for the matrix unit. On an M4 Max, 2 of them with one thread each made 15
+    /// seconds of speech in a second. 4 with 3 threads each made 29, but each second of speech took twice as much CPU
+    /// time. No other kind of CPU was measured.
+    fn heard(&self, logical: usize) -> (usize, usize) {
+        let (speakers, threads) = self.beside(logical);
+        if self.0.matrix {
+            (speakers.min(2), 1)
+        } else {
+            (speakers, threads)
+        }
+    }
 }
 
 #[cfg(test)]
@@ -88,6 +105,15 @@ mod tests {
         assert_eq!(of(8, 8, 16), (4, 2), "8 cores with 2 threads each");
         assert_eq!(of(2, 2, 4), (1, 2), "2 cores with 2 threads each");
         assert_eq!(of(1, 1, 1), (1, 1), "1 core");
+    }
+
+    #[test]
+    fn a_person_hears_fewer_speakers_on_the_matrix_unit() {
+        let of = |fast, all, matrix| Counts(Cores { fast, all, matrix }).heard(all);
+        assert_eq!(of(10, 14, true), (2, 1), "M4 Max");
+        assert_eq!(of(2, 6, true), (2, 1), "an iPhone with 2 fast cores");
+        assert_eq!(of(4, 8, false), (2, 2), "M1");
+        assert_eq!(of(8, 8, false), (4, 2), "8 cores");
     }
 
     #[test]
