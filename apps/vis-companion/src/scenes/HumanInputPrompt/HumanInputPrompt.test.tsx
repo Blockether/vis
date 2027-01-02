@@ -87,6 +87,31 @@ function choiceRow(labels: string[], isCompact: boolean) {
   return onChange;
 }
 
+it('uses the same grouped rows for explicit radio fields and questions, including errors', async () => {
+  const field = { ...choiceField(['Project folder', 'Temporary folder']), description: 'Choose a location.' };
+  const change = vi.fn();
+  for (const selectDisplay of ['radio', undefined] as const) {
+    const row = render(<HumanInputFieldRow field={field} selectDisplay={selectDisplay} values={{ pick: 'project folder' }}
+      errors={{ pick: 'Not available.' }} disabled={false} onChange={change} onSubmit={noop} />);
+    const group = screen.getByRole('radiogroup', { name: 'Workflow' });
+    expect(group).toHaveAttribute('data-slot', 'item-group');
+    expect(group).toHaveAccessibleDescription('Choose a location. Not available.');
+    await userEvent.click(screen.getByRole('radio', { name: 'Temporary folder' }));
+    expect(change).toHaveBeenLastCalledWith('pick', 'temporary folder');
+    row.unmount();
+  }
+});
+
+it('uses checkbox rows for an explicit list with multiple answers', async () => {
+  const change = vi.fn();
+  render(<HumanInputFieldRow field={{ ...choiceField(['Mac', 'Linux']), is_multiple: true }}
+    selectDisplay="radio" values={{ pick: ['linux'] }} errors={{}} disabled={false} onChange={change} onSubmit={noop} />);
+  expect(screen.getByRole('group', { name: 'Workflow' })).toHaveAttribute('data-slot', 'item-group');
+  expect(screen.getByRole('checkbox', { name: 'Linux' })).toBeChecked();
+  await userEvent.click(screen.getByText('Mac'));
+  expect(change.mock.calls).toEqual([['pick', ['mac', 'linux']]]);
+});
+
 describe('one exclusive choice', () => {
   const long = ['Story to SPEC', 'Review a pull request', 'Triage', 'Notes', 'Audit', 'Hello'];
 

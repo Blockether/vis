@@ -10,7 +10,7 @@ it('keeps native form fields in their shared controls', () => {
     walk(parseModule(source, file), node => {
       if (node.type !== 'JSXOpeningElement' || node.name.type !== 'JSXIdentifier') return;
       const tag = node.name.name;
-      if (tag === 'input' && ['RadioGroup', 'RangeSlider'].some(name => file === `src/components/${name}/${name}.tsx`)) return;
+      if (tag === 'input' && file === 'src/components/RangeSlider/RangeSlider.tsx') return;
       if (['input', 'textarea', 'select'].includes(tag) && file !== 'src/components/Input/Input.tsx') {
         duplicates.push(`${file}: ${tag}`);
       }

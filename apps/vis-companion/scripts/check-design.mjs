@@ -105,30 +105,68 @@ async function checkCopySize(page) {
 }
 
 async function checkItems(page) {
-  const single = page.locator('#item [data-preview]').getByRole('checkbox');
-  assert.equal(await single.count(), 1);
-  await single.click();
-  assert(await single.isChecked());
+  const single = page.locator('#item');
   const group = page.locator('#item-group');
-  const item = group.locator('[data-slot="item"]');
+  const variant = (example, name) => example.getByRole('tab', { name, exact: true }).click();
+  const markWidth = row => row.locator('[aria-hidden="true"]').first().evaluate(mark => mark.offsetWidth);
+  const checkWidth = await markWidth(group.getByRole('checkbox', { name: 'Companion', exact: true }));
+  assert.equal(await page.locator('#radio, #radio-group').count(), 0);
+  for (const example of [single, group]) {
+    const box = example.getByRole('checkbox', { name: 'Companion', exact: true });
+    const side = example.getByRole('checkbox', { name: 'Right side' });
+    const disabled = example.getByRole('checkbox', { name: 'Disabled' });
+    const markIsFirst = () => box.evaluate(row => row.querySelector('[aria-hidden="true"]').matches(':first-child'));
+    assert(await box.isChecked());
+    assert(await markIsFirst());
+    await side.click();
+    assert(!(await markIsFirst()));
+    await disabled.click();
+    assert(await box.isDisabled());
+    await disabled.click();
+    await side.click();
+    await box.click();
+    assert(!(await box.isChecked()));
+    await variant(example, 'Switch');
+    const toggle = example.getByRole('switch', { name: /Companion/ });
+    assert(!(await toggle.isChecked()));
+    assert.equal(await toggle.evaluate(node => node.parentElement.offsetHeight), 28, 'Keep the row height when switching controls');
+    await example.getByText('Companion', { exact: true }).click();
+    assert(await toggle.isChecked());
+    await variant(example, 'Checkbox');
+    assert(await box.isChecked());
+  }
+  await variant(single, 'Action');
+  const action = single.locator('[data-preview] [data-slot="item"]');
+  await action.click();
+  assert.equal(await action.getAttribute('aria-pressed'), 'true');
+  await variant(single, 'Checkbox');
+  await group.getByRole('checkbox', { name: 'Gateway', exact: true }).click();
+  assert.equal(await group.getByRole('group', { name: 'Project', exact: true }).getByRole('checkbox', { checked: true }).count(), 2);
+  await variant(group, 'Radio');
+  const item = group.locator('[data-slot="item"][aria-expanded]');
   const projects = group.getByRole('radiogroup', { name: 'Project' });
   assert.equal(await item.count(), 1, 'Show Project inside the ItemGroup example');
-  const frames = await group.locator('[data-preview] button').evaluateAll(rows => rows.map(row => {
+  const frames = await group.locator('[data-preview] [data-slot="item"]').evaluateAll(rows => rows.map(row => {
     const rect = row.getBoundingClientRect();
     const style = getComputedStyle(row);
     return [rect.left, rect.right, rect.height, style.borderLeftWidth, style.paddingLeft];
   }));
   assert.equal(frames.length, 4);
   for (const frame of frames) assert.deepEqual(frame, [frames[0][0], frames[0][1], 28, '1px', frames[0][4]]);
-  await projects.getByText('Gateway', { exact: true }).click();
-  assert.deepEqual(await projects.getByRole('radio', { checked: true }).allTextContents(), ['●Gateway']);
-  await projects.getByRole('radio', { name: 'Gateway' }).press('ArrowDown');
-  assert.deepEqual(await projects.getByRole('radio', { checked: true }).allTextContents(), ['●Contract']);
+  const gateway = projects.getByRole('radio', { name: 'Gateway' });
+  const contract = projects.getByRole('radio', { name: 'Contract' });
+  assert.equal(await markWidth(gateway), checkWidth, 'Keep labels aligned between checkbox and radio rows');
+  await gateway.click();
+  assert(await gateway.isChecked());
+  await gateway.press('ArrowDown');
+  assert(await contract.isChecked());
   assert.match(await item.innerText(), /Contract/);
   await item.click();
   await projects.waitFor({ state: 'hidden' });
   await item.press('Enter');
-  assert(await projects.getByRole('radio', { name: 'Contract' }).isChecked());
+  assert(await contract.isChecked());
+  await variant(group, 'Checkbox');
+  assert(await group.getByRole('checkbox', { name: 'Gateway', exact: true }).isChecked());
 }
 
 async function checkChip(page) {

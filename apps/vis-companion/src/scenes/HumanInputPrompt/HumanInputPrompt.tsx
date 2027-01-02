@@ -14,11 +14,8 @@ import { NativeDateTimeField } from '@/components/Calendar';
 import { Checkbox } from '@/components/Checkbox';
 import { DialogContent, Dialog } from '@/components/Dialog';
 import { Input } from '@/components/Input';
-import { Radio } from '@/components/Radio';
-import { Item } from '@/components/Item';
 import { ItemGroup } from '@/components/ItemGroup';
 import { Select } from '@/components/Select';
-import { RadioGroup } from '@/components/RadioGroup';
 import { ToggleGroup, ToggleGroupItem } from '@/components/ToggleGroup';
 import { COMMAND_ICONS } from '@/lib/ui/command-icons';
 import { keepKeyboard } from '@/lib/keyboard';
@@ -45,7 +42,6 @@ import {
   humanInputRange,
   isInputViewEvent,
   originLabel,
-  toggleHumanInputOption,
   HUMAN_INPUT_SELECT_FOLD_AT,
   type HumanInputField,
   type HumanInputForm,
@@ -223,7 +219,9 @@ function ActiveHumanInput({
   // Do not raise a phone keyboard over the question when it opens.
   useEffect(() => {
     if (window.matchMedia?.('(pointer: coarse)').matches) return;
-    bodyRef.current?.querySelector<HTMLElement>('input, textarea, button')?.focus();
+    bodyRef.current?.querySelector<HTMLElement>(
+      ':is(input, textarea, button):enabled:not([tabindex="-1"], [type="hidden"])',
+    )?.focus();
   }, []);
 
   return (
@@ -418,6 +416,7 @@ function FieldShell({
   error,
   controlId,
   labelInControl = false,
+  group = false,
   isInline = false,
   children,
 }: {
@@ -427,6 +426,7 @@ function FieldShell({
   controlId?: string;
   /** The control already shows the label beside its own mark. */
   labelInControl?: boolean;
+  group?: boolean;
   /** The field is in a compact slot: the label and the description are only for a screen reader. */
   isInline?: boolean;
   children: React.ReactNode;
@@ -435,7 +435,7 @@ function FieldShell({
   return (
     <div className={`min-w-0 ${isInline ? '' : 'space-y-(--layout-xs)'}`}>
       {!labelInControl &&
-        (controlId ? (
+        (controlId && !group ? (
           <label className={labelClass} htmlFor={controlId}>
             {field.label}<RequiredMark field={field} />
           </label>
@@ -464,11 +464,7 @@ function FieldShell({
   );
 }
 
-/**
- * A field row uses a drawn checkbox for inclusive choices and circular marks for
- * exclusive choices, while keeping the values and validation supplied by the engine.
- */
-function SelectFieldRow({ field, controlId, error, disabled, describedBy, isInline, onChange, chosen, picked, selectDisplay }: {
+function SelectFieldRow({ field, controlId, error, disabled, describedBy, isInline, onChange, chosen, picked }: {
   field: HumanInputField;
   controlId: string;
   error?: string;
@@ -478,18 +474,9 @@ function SelectFieldRow({ field, controlId, error, disabled, describedBy, isInli
   onChange: (id: string, value: HumanInputValues[string]) => void;
   chosen: string[];
   picked: string;
-  selectDisplay?: 'menu' | 'radio';
 }) {
   const isMulti = field.is_multiple;
   const options = field.options ?? [];
-  if (selectDisplay === 'radio') {
-    return (
-      <FieldShell field={field} controlId={controlId} error={error}>
-        <RadioGroup id={controlId} label={field.label} options={options} disabled={disabled}
-          describedBy={describedBy} value={isMulti ? chosen : picked} onChange={(next) => onChange(field.id, next)} />
-      </FieldShell>
-    );
-  }
   // In a compact slot every choice is one line that opens a list; the label names it.
   const empty = field.placeholder ?? field.label;
   return (
@@ -539,13 +526,14 @@ function ChoiceField({
   const options = field.options ?? [];
   const isMulti = field.is_multiple;
   const picked = typeof value === 'string' ? value : '';
-  if (isInline || selectDisplay) {
-    return <SelectFieldRow {...{ field, controlId, error, disabled, describedBy, isInline, onChange, chosen, picked, selectDisplay }} />;
+  const list = selectDisplay === 'radio';
+  if (!list && (isInline || selectDisplay === 'menu')) {
+    return <SelectFieldRow {...{ field, controlId, error, disabled, describedBy, isInline, onChange, chosen, picked }} />;
   }
   // Three faces for one exclusive choice. A few short words are a strip of cells.
   // Many choices fold into one line that opens a list, in a view and in a question,
   // so the fields after them and the submit button stay in view. The rest is a list.
-  if (!isMulti && options.length >= HUMAN_INPUT_SELECT_FOLD_AT) {
+  if (!list && !isMulti && options.length >= HUMAN_INPUT_SELECT_FOLD_AT) {
     return (
       <FieldShell field={field} controlId={controlId} {...(error ? { error } : {})}>
         <Select
@@ -561,7 +549,7 @@ function ChoiceField({
       </FieldShell>
     );
   }
-  if (!isMulti && isShortChoice(options)) {
+  if (!list && !isMulti && isShortChoice(options)) {
     return (
       <FieldShell field={field} {...(error ? { error } : {})}>
         <ToggleGroup
@@ -579,22 +567,16 @@ function ChoiceField({
       </FieldShell>
     );
   }
-  const selected = new Set(chosen);
   return (
-    <FieldShell field={field} {...(error ? { error } : {})}>
-      <ItemGroup role={isMulti ? 'group' : 'radiogroup'} aria-label={field.label}>
-        {options.map((option) => {
-          const on = isMulti ? selected.has(option.value) : value === option.value;
-          const control = isMulti ? (
-            <Checkbox checked={on} disabled={disabled} onCheckedChange={() =>
-              onChange(field.id, toggleHumanInputOption(field, { [field.id]: chosen }, option.value))
-            } />
-          ) : (
-            <Radio checked={on} disabled={disabled} onCheckedChange={() => onChange(field.id, option.value)} />
-          );
-          return <Item key={option.value} leading={control}>{option.label}</Item>;
-        })}
-      </ItemGroup>
+    <FieldShell field={field} group controlId={controlId} error={error}>
+      <ItemGroup id={controlId} options={options} disabled={disabled}
+        aria-label={field.label} aria-describedby={describedBy} aria-invalid={error ? true : undefined}
+        aria-required={!isMulti && field.is_required ? true : undefined}
+        {...(isMulti ? {
+          type: 'multiple', value: chosen, onValueChange: (next: string[]) => onChange(field.id, next),
+        } : {
+          type: 'single', value: picked, onValueChange: (next: string) => onChange(field.id, next),
+        })} />
     </FieldShell>
   );
 }

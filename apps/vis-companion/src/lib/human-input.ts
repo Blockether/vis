@@ -435,19 +435,6 @@ export function initialHumanInputValues(request: HumanInputRequest): HumanInputV
   );
 }
 
-/** Toggle one option of a multiple choice, preserving the request's option order. */
-export function toggleHumanInputOption(
-  field: HumanInputField,
-  values: HumanInputValues,
-  option: string,
-): string[] {
-  const current = values[field.id];
-  const chosen = new Set(Array.isArray(current) ? current : []);
-  if (chosen.has(option)) chosen.delete(option);
-  else chosen.add(option);
-  return (field.options ?? []).map((row) => row.value).filter((value) => chosen.has(value));
-}
-
 /** True for lifecycle events owned by the input capability. */
 export function isInputViewEvent(event: SseEvent): event is InputViewEvent {
   return isViewEvent(event) && event.kind === 'input';

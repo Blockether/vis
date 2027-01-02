@@ -16,12 +16,12 @@ import {
   humanInputOtpDigits,
   initialHumanInputValues,
   isInputViewEvent,
-  toggleHumanInputOption,
   type HumanInputField,
   type HumanInputRequest,
 } from './human-input';
 import { sseEvent, inputOpened, viewClosed } from '../test-events';
 import { inputRequest } from '../test-wire';
+import { updateSelection } from './ui/choice';
 
 it('reads the canonical SDK input View and its field values', async () => {
   const { default: canonical } = await import(
@@ -286,14 +286,14 @@ describe('decorations', () => {
   });
 });
 
-describe('toggleHumanInputOption', () => {
+describe('multiple choice selection', () => {
   it('adds, removes, and keeps the request option order', () => {
     const request = parsed();
     const tags = request.nodes.find((field) => field.id === 'tags');
-    if (!tags) throw new Error('fixture must have a multiple select field');
-    expect(toggleHumanInputOption(tags, { tags: [] }, 'b')).toEqual(['b']);
-    expect(toggleHumanInputOption(tags, { tags: ['b'] }, 'a')).toEqual(['a', 'b']);
-    expect(toggleHumanInputOption(tags, { tags: ['a', 'b'] }, 'a')).toEqual(['b']);
+    if (!tags?.options) throw new Error('fixture must have a multiple select field');
+    expect(updateSelection(tags.options, new Set(), 'b', true)).toEqual(['b']);
+    expect(updateSelection(tags.options, new Set(['b']), 'a', true)).toEqual(['a', 'b']);
+    expect(updateSelection(tags.options, new Set(['a', 'b']), 'a', false)).toEqual(['b']);
   });
 });
 

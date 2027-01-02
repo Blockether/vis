@@ -4,7 +4,6 @@ import userEvent from '@testing-library/user-event';
 import { describe, expect, it, vi } from 'vitest';
 import { Checkbox } from '@/components/Checkbox';
 import { Switch } from '@/components/Switch';
-import { Radio } from '@/components/Radio';
 import { ItemGroup } from '@/components/ItemGroup';
 import { Item, ItemConfirm } from './Item';
 
@@ -60,21 +59,20 @@ it('frames regular rows like choices only inside a group', () => {
     <Item>Outside</Item>
     <ItemGroup>
       <Item>Project</Item>
-      <Item leading={<Radio checked={false} />}>Companion</Item>
+      <Item leading={<Checkbox checked={false} />}>Companion</Item>
     </ItemGroup>
   </>);
   const header = screen.getByRole('button', { name: 'Project' });
   expect(header).toHaveClass('border', 'border-field-edge');
-  expect(header.className).toEqual(screen.getByRole('radio').className);
+  expect(header.className).toEqual(screen.getByRole('checkbox').className);
   expect(screen.getByRole('button', { name: 'Outside' })).not.toHaveClass('border');
 });
 
 it('keeps the radio mark and accessible state in sync', () => {
   render(
-    <ItemGroup role="radiogroup" aria-label="Project">
-      <Item leading={<Radio checked />}>Companion</Item>
-      <Item leading={<Radio checked={false} />}>Gateway</Item>
-    </ItemGroup>,
+    <ItemGroup type="single" aria-label="Project" options={[
+      { value: 'app', label: 'Companion' }, { value: 'host', label: 'Gateway' },
+    ]} value="app" onValueChange={vi.fn()} />,
   );
   const selected = screen.getByRole('radio', { name: 'Companion' });
   const other = screen.getByRole('radio', { name: 'Gateway' });

@@ -208,6 +208,20 @@ function harness(request: HumanInputRequest) {
   };
 }
 
+it('starts keyboard navigation at the selected radio row', async () => {
+  const gateway = harness({
+    ...HUMAN_INPUT_REQUESTS.approve,
+    nodes: [{
+      id: 'where', name: 'where', type: 'select', label: 'Location', is_required: true, default: 'temp',
+      options: [{ label: 'Project folder', value: 'project' }, { label: 'Temporary folder', value: 'temp' }],
+    }],
+  });
+  render(<HumanInputPrompt client={gateway.client} subscriptions={gateway.subscriptions} sid="s-selected" />);
+  const selected = await screen.findByRole('radio', { name: 'Temporary folder' });
+  expect(selected).toBeChecked();
+  expect(selected).toHaveFocus();
+});
+
 describe('an answer survives a trip out of the app', () => {
   const request = HUMAN_INPUT_REQUESTS.otp;
   const notifyInput = () => screen.getByLabelText('Notify on failure') as HTMLInputElement;

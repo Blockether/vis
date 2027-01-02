@@ -13,7 +13,6 @@ import { cn } from '@/lib/utils';
 import { ButtonBase } from '@/components/Button';
 import { iconControlClass } from '@/lib/ui/classes';
 import { Checkbox } from '@/components/Checkbox';
-import { Radio } from '@/components/Radio';
 import { Switch } from '@/components/Switch';
 import { ChoiceLayout, IsGroupedItem, IsNestedChoice } from './item-context';
 import { Text } from '@/components/Text';
@@ -38,7 +37,7 @@ export const Item = forwardRef<HTMLButtonElement, ButtonHTMLAttributes<HTMLButto
 }>(function Item({ as: layout, independent, asChild = false, leading, trailing, children, selected, variant, size, inset, className, ...props }, ref) {
   const grouped = useContext(IsGroupedItem);
   const controls = [leading, trailing].filter(node =>
-    isValidElement(node) && (node.type === Checkbox || node.type === Radio || node.type === Switch));
+    isValidElement(node) && (node.type === Checkbox || node.type === Switch));
   const choice = controls.length === 1 ? controls[0] : null;
   if (isValidElement<{ checked: boolean | 'indeterminate' }>(choice) && choice.type !== Switch) {
     const frame = cn(itemChoiceVariants({ checked: choice.props.checked !== false }), className);
@@ -58,8 +57,13 @@ export const Item = forwardRef<HTMLButtonElement, ButtonHTMLAttributes<HTMLButto
     return <label className={cn(inset && itemInsets[inset], className)}>{leading}{children}{trailing}</label>;
   }
   if (layout === 'div' || controls.length > 0) {
+    const framed = !layout && (variant === 'outline' || (grouped && !variant));
     return (
-      <div data-slot="item-layout" className={cn(!layout && 'flex min-w-0 items-center justify-between gap-(--layout-gap)', inset && itemInsets[inset], className)}
+      <div data-slot="item-layout" className={cn(
+        !layout && 'flex min-w-0 items-center justify-between gap-(--layout-gap)',
+        framed && [itemChoiceVariants({ checked: !!selected }), 'row-reach py-0'],
+        inset && itemInsets[inset], className,
+      )}
         onClick={independent || controls.length > 1 ? undefined : event => {
           if (event.defaultPrevented || !(event.target instanceof Element) || !event.currentTarget.contains(event.target)) return;
           // Adjacent actions and popovers must not change the setting.
