@@ -1093,7 +1093,9 @@ def check_operator(local: Installation, remote: RemoteCli) -> None:
     # markers cross the PTY; no CLI diagnostics or data are recorded.
     env = dict(local.env, PATH=f"{local.vis.parent}:{local.env['PATH']}")
     script = """
-from blockether.vis import Client, errors
+import asyncio
+
+from blockether.vis import AsyncClient, Client, errors
 
 
 def denied(call):
@@ -1104,26 +1106,40 @@ def denied(call):
     raise AssertionError("unexpected SDK access")
 
 
-def populated(client):
-    rows = client.routes.get_projects()["projects"]
+def populated(projects):
+    rows = projects["projects"]
     return next(row for row in rows if row["name"] == "Personal")["session_count"] > 0
+
+
+async def check_async_routing():
+    async with await AsyncClient.operator() as local:
+        assert populated(await local.routes.get_projects())
+    async with await AsyncClient.remote("office") as remote:
+        assert not populated(await remote.routes.get_projects())
 
 
 denied(Client.operator)
 denied(lambda: Client.remote("office"))
 input("DENIED")
 with Client.operator() as local:
-    assert populated(local)
+    assert populated(local.routes.get_projects())
     denied(local.routes.get_sessions)
     denied(lambda: Client.remote("office"))
     input("LOCAL_OK")
     with Client.remote("office") as remote:
-        assert not populated(remote)
+        assert not populated(remote.routes.get_projects())
         input("REMOTE_OK")
         denied(remote.routes.get_projects)
-        assert populated(local)
+        denied(lambda: Client.remote("office"))
+        assert populated(local.routes.get_projects())
+        input("REVOKED")
+        denied(remote.routes.get_projects)
+        assert populated(local.routes.get_projects())
         with Client.remote("office") as fresh:
-            assert not populated(fresh)
+            assert not populated(fresh.routes.get_projects())
+            input("REGRANTED")
+            assert not populated(fresh.routes.get_projects())
+            asyncio.run(check_async_routing())
 print("SDK_OK")
 """
     with terminal(Path(sys.executable), ["-I", "-B", "-c", script], env) as child:
@@ -1136,13 +1152,20 @@ print("SDK_OK")
         child.expect_exact("REMOTE_OK")
         revoke = remote.cli("sdk", "revoke", "projects-read")
         require(revoke.returncode == 0, "REMOTE SDK revoke failed")
+        child.sendline("")
+        child.expect_exact("REVOKED")
         remote.status()
         grant_sdk(local, "--gateway", "office")
+        child.sendline("")
+        child.expect_exact("REGRANTED")
+        remote.logout()
         child.sendline("")
         child.expect_exact("SDK_OK")
         child.expect_exact(pexpect.EOF)
         child.close()
         require(child.exitstatus == 0, "operator SDK failed")
+    remote.refused("SDK access signed the REMOTE CLI back in")
+    remote.login()
 
 
 def check_voice(owner: Browser) -> None:
