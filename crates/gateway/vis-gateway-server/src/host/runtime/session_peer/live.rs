@@ -804,8 +804,8 @@ mod evaluation_tests {
     fn sdk_deadline_covers_a_full_shell_wait() {
         use vis_contract::services::{SHELL_WAIT, shell::WAIT_MAX};
         assert_eq!(
-            super::sdk_deadline(SHELL_WAIT) - WAIT_MAX,
-            super::FOREGROUND
+            super::sdk_deadline(SHELL_WAIT).checked_sub(WAIT_MAX),
+            Some(super::FOREGROUND)
         );
         assert_eq!(super::sdk_deadline("grep"), super::FOREGROUND);
     }

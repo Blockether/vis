@@ -359,7 +359,7 @@ mod tests {
         let mut errors = Vec::new();
         for row in DECLARATIONS {
             assert_eq!(Service::from_sdk(row.sdk_name), Some(row.service));
-            let mut args = Arguments::from(cases.get(row.sdk_name).unwrap().clone());
+            let mut args = Arguments::from(cases[row.sdk_name].clone());
             if matches!(row.service, Service::Doc | Service::Apropos) {
                 args.positional.insert(0, Value::Object(Default::default()));
             }
