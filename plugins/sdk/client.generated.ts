@@ -4,7 +4,6 @@ import { connect } from './transport.ts';
 export type ClientOptions = {
   url: string;
   token?: string;
-  session?: string;
   fetch?: typeof globalThis.fetch;
 };
 

@@ -2,7 +2,7 @@
 import type { BrowserEngine, JsonValue, SessionServicesShellWaitRequest, SessionToolRequest } from './wire.generated.ts';
 import { read } from './tool-results.ts';
 
-export function sessionTools(send: (body: SessionToolRequest) => Promise<JsonValue>) {
+function sessionTools(send: (body: SessionToolRequest) => Promise<JsonValue>) {
   const call = (name: string, args: JsonValue[] = [], kwargs: SessionToolRequest['kwargs'] = {}) => send({name, args, kwargs});
   return {
     call,
@@ -36,5 +36,12 @@ export function sessionTools(send: (body: SessionToolRequest) => Promise<JsonVal
         open: () => call('browser.tabs.open', [], {}).then(read.tab),
       },
     },
+  };
+}
+
+export function sessionScope(send: (sid: string, body: SessionToolRequest) => Promise<JsonValue>) {
+  return (sid: string) => {
+    if (typeof sid !== 'string' || !/^[A-Za-z0-9_-]+$/.test(sid)) throw new TypeError('Invalid session');
+    return { tools: sessionTools(body => send(sid, body)) };
   };
 }

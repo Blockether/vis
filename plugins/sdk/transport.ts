@@ -33,7 +33,7 @@ async function failure(response: Response, token?: string) {
 }
 
 /** For trusted gateway clients. A plugin view receives state and dispatch from its host. */
-export function connect({ url, token, session, fetch: transmit = globalThis.fetch }: ClientOptions) {
+export function connect({ url, token, fetch: transmit = globalThis.fetch }: ClientOptions) {
   const base = new URL(url);
   if (!['http:', 'https:'].includes(base.protocol) || base.username || base.password || base.search || base.hash) {
     throw new TypeError('Expected an HTTP(S) gateway URL.');
@@ -55,5 +55,5 @@ export function connect({ url, token, session, fetch: transmit = globalThis.fetc
     if (!response.ok) throw await failure(response, token);
     return response.json();
   }
-  return gatewayRoutes(send, { session });
+  return gatewayRoutes(send);
 }

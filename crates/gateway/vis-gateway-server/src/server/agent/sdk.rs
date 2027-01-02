@@ -1,4 +1,4 @@
-//! Grants belong to this unlocked agent, not to CLI login state or a Python process.
+//! This unlocked agent owns grants independently of CLI login and SDK process lifetime.
 use super::remote::{Reply, text};
 use crate::local_agent::sdk::{Action, GrantId};
 use hyper::{

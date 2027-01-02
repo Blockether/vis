@@ -2,10 +2,14 @@
 (ns vis.client
   (:require [vis :as vis]))
 
-(defn create-client [{:keys [url token session]}]
-  (when (and (some? session) (not (and (string? session) (re-matches #"[A-Za-z0-9_-]+" session))))
-    (throw (ex-info "Invalid session" {})))
-  {:session session
-   :gateway (vis/gateway url {:headers (cond-> {"x-vis-protocol" "26"
+(defn create-client [{:keys [url token] :as options}]
+  (when (contains? options :session)
+    (throw (ex-info "Select a session after creating the client" {})))
+  {:gateway (vis/gateway url {:headers (cond-> {"x-vis-protocol" "26"
                                                 "x-vis-min-gateway-protocol" "26"}
                                        token (assoc "authorization" (str "Bearer " token)))})})
+
+(defn session [client sid]
+  (when-not (and (string? sid) (re-matches #"[A-Za-z0-9_-]+" sid))
+    (throw (ex-info "Invalid session" {})))
+  (assoc client :session sid))

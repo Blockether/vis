@@ -42,8 +42,8 @@ it('distinguishes gateway failures and only displays public details', async () =
     const fetch = async () => Response.json({
       error: { type: 'browser_inactive', is_public, message: 'Start the browser.' },
     }, { status: 409 });
-    const client = createVisClient({ url: 'https://gateway.test', session: 's', fetch });
-    await expect(client.tools.browser.tabs.list()).rejects.toMatchObject({
+    const client = createVisClient({ url: 'https://gateway.test', fetch });
+    await expect(client.session('s').tools.browser.tabs.list()).rejects.toMatchObject({
       status: 409, code: 'browser_inactive',
       message: is_public ? 'Start the browser.' : 'Vis gateway returned HTTP 409',
     });

@@ -304,12 +304,13 @@ shared properties. They need a rebuild if they depend on removed overrides witho
 
 ## Session tools
 
-Bind a trusted client to an idle session. Each call uses the owner's existing
-permissions. A tool can still be unavailable in the selected runtime.
+Connect once. Select an idle session when you need its tools. Each selection
+keeps its own session ID and shares the connection. Calls use the owner's
+permissions and the tools available in that session.
 
 ```ts
-const client = createVisClient({ url, token, session: sid });
-const { tools } = client;
+const client = createVisClient({ url, token });
+const { tools } = client.session(sid);
 await tools.grep({ query: 'marker' });
 await tools.show({ path: 'README.md' });
 await tools.call('board.read', ['42'], { preview: true });
@@ -317,16 +318,16 @@ await tools.call('board.read', ['42'], { preview: true });
 
 ```py
 from blockether import vis
-with vis.create_client(url=url, token=token, session=sid) as client:
-    client.tools.grep(query="marker")
+with vis.create_client(url=url, token=token) as client:
+    client.session(sid).tools.grep(query="marker")
 ```
 
 For `vis.client`, put `plugins/sdk` and the installed runtime on the classpath.
 
 ```clj
 (require '[vis.client :as vis] '[vis.tools :as tools])
-(def client (vis/create-client {:url url :token token :session sid}))
-(tools/grep client {:query "marker"})
+(def client (vis/create-client {:url url :token token}))
+(tools/grep (vis/session client sid) {:query "marker"})
 ```
 
 Use `shell`, `shell_operation` and `shell_wait` in SDK clients. The gateway
@@ -346,6 +347,8 @@ Put `Vis SDK parity marker` in `marker.txt` at the session root and leave
 directory with the SDK on the import path. Pass the runtime directory
 containing `vis.clj` as the first argument, followed by `--live`.
 The check starts WebKit, compares tabs and profiles, then stops it.
+Set `VIS_TEST_SECOND_SESSION_ID` to another idle session without a browser
+to check that the same client sees the tab only in the first session.
 
 ## Background Vis Browser
 
@@ -353,7 +356,7 @@ Use the same session ID in Companion and in a trusted SDK host. A sandboxed
 panel dispatches a request to its host. It never needs a gateway token.
 
 ```ts
-const { browser } = client.tools;
+const { browser } = client.session(sid).tools;
 await browser.start({ engine: 'webkit' });
 const first = await browser.tabs.open();
 const tab = await browser.profiles.use({ tab: first.id, profile: 'X' });
@@ -367,7 +370,7 @@ try {
 
 Start once on an idle session. An open Companion panel alone does not start
 the background browser. SDK calls report `browser_inactive` until it starts.
-Other clients use `client.tools.browser` directly.
+Other clients use `client.session(sid).tools.browser` directly.
 Code running in that session can use `await browser.tabs.list()` and
 `await browser.profiles.use(tab, 'X')`. A switch retires the old handle.
 Use `browser.profiles.create({ profile: name })` to add profiles. Stop releases all tabs

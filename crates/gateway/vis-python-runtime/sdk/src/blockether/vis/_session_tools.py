@@ -2,6 +2,8 @@
 from __future__ import annotations
 
 import builtins
+import re
+from dataclasses import dataclass
 from typing import NotRequired, TypedDict, Unpack
 
 from blockether.vis import _tool_transport as read
@@ -13,6 +15,11 @@ from blockether.vis._types_generated import (
     SessionServicesShellWaitRequest,
 )
 from blockether.vis._wire import JSONValue
+
+
+def check_session(sid: str) -> None:
+    if not isinstance(sid, str) or not re.fullmatch(r"[A-Za-z0-9_-]+", sid):
+        raise ValueError("Invalid session")
 
 
 def tool_timeout(name: str) -> float:
@@ -223,6 +230,11 @@ class BrowserTabsTools(Transport):
         return read.empty(self.call("browser.tabs.close", [], kwargs))
 
 
+@dataclass(frozen=True)
+class SessionScope:
+    tools: Tools
+
+
 class AsyncTools(AsyncTransport):
     @property
     def browser(self) -> AsyncBrowserTools:
@@ -321,3 +333,8 @@ class AsyncBrowserTabsTools(AsyncTransport):
 
     async def close(self, **kwargs: Unpack[BrowserTabsCloseArgs]) -> None:
         return read.empty(await self.call("browser.tabs.close", [], kwargs))
+
+
+@dataclass(frozen=True)
+class AsyncSessionScope:
+    tools: AsyncTools

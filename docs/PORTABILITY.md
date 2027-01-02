@@ -167,7 +167,7 @@ only. It does not isolate mutually untrusted scripts under one account.
 Keep the executable and agent inaccessible to model runtimes.
 
 Use `Client.operator()` or `Client.remote("office")`. The SDK runs the CLI
-without a shell. Only a non-secret grant ID and project data reach Python.
+without a shell. Only a non-secret grant ID and project data reach the SDK client.
 Closing the client releases its handle. Revoke with `vis sdk revoke projects-read`
 or `vis --gateway office sdk revoke projects-read`. CLI access continues.
 Restarting LOCAL clears grants. Regranting requires a new SDK client.

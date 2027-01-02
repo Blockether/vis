@@ -41,8 +41,11 @@ def run():
     answers.append({"status": 409, "code": "browser_inactive"})
     received = []
 
+    sessions = [SID if i % 2 == 0 else "second" for i in range(len(requests))]
+
     def respond(method, path, body):
-        assert (method, path) == ("POST", f"/v1/sessions/{SID}/tools")
+        sid = sessions[len(received)]
+        assert (method, path) == ("POST", f"/v1/sessions/{sid}/tools")
         received.append(json.loads(body))
         value = answers[len(received) - 1]
         if value == answers[-1]:
@@ -67,7 +70,7 @@ def run():
         received.clear()
 
     with endpoint(respond, handshake=True) as (url, _):
-        for label, actual in clients({"url": url, "session": SID}, requests):
+        for label, actual in clients({"url": url}, requests, sessions):
             check(label, actual)
 
 
@@ -85,27 +88,27 @@ def failure(error):
     return {"failure": str(error)}
 
 
-async def async_calls(options, requests):
+async def async_calls(options, requests, sessions):
     actual = []
     async with vis.create_async_client(**options) as client:
-        for row in requests:
+        for row, sid in zip(requests, sessions, strict=True):
             try:
-                actual.append(await invoke(client.tools, row))
+                actual.append(await invoke(client.session(sid).tools, row))
             except RuntimeError as error:
                 actual.append(failure(error))
     return actual
 
 
-def clients(options, requests):
+def clients(options, requests, sessions):
     actual = []
     with vis.create_client(**options) as client:
-        for row in requests:
+        for row, sid in zip(requests, sessions, strict=True):
             try:
-                actual.append(invoke(client.tools, row))
+                actual.append(invoke(client.session(sid).tools, row))
             except RuntimeError as error:
                 actual.append(failure(error))
     yield "Python", actual
-    yield "Async Python", asyncio.run(async_calls(options, requests))
+    yield "Async Python", asyncio.run(async_calls(options, requests, sessions))
     package = Path(sys.argv[1]).resolve()
     assert (package / "vis.clj").is_file(), package
     for label, command in [
@@ -123,7 +126,9 @@ def clients(options, requests):
         output = subprocess.check_output(
             command,
             text=True,
-            input=json.dumps({"options": options, "requests": requests}),
+            input=json.dumps(
+                {"options": options, "requests": requests, "sessions": sessions}
+            ),
             timeout=40,
         )
         yield label, json.loads(output)
@@ -134,14 +139,14 @@ def live():
     options = {
         "url": os.environ["VIS_GATEWAY_URL"],
         "token": os.environ["VIS_GATEWAY_TOKEN"],
-        "session": os.environ["VIS_TEST_SESSION_ID"],
     }
+    sid = os.environ["VIS_TEST_SESSION_ID"]
 
     def request(name, **kwargs):
         return {"name": name, "kwargs": kwargs, "args": []}
 
     def compare(rows):
-        results = list(clients(options, rows))
+        results = list(clients(options, rows, [sid] * len(rows)))
         assert len(results) == 4
         expected = results[0][1]
         for label, answers in results:
@@ -166,7 +171,7 @@ def live():
     assert isinstance(shells, list)
     assert inactive == {"status": 409, "code": "browser_inactive"}
     with vis.create_client(**options) as client:
-        browser = client.tools.browser
+        browser = client.session(sid).tools.browser
         browser.start(engine="webkit")
         try:
             tab = browser.tabs.open()
@@ -174,6 +179,12 @@ def live():
                 [request("browser.tabs.list"), request("browser.profiles.list")]
             )
             assert tab in tabs and tab["profile"] in profiles
+            if other := os.environ.get("VIS_TEST_SECOND_SESSION_ID"):
+                assert other != sid
+                checks = [request("browser.tabs.list")] * 3
+                for label, results in clients(options, checks, [sid, other, sid]):
+                    assert results == [tabs, inactive, tabs], label
+                    print(f"{label}: two sessions isolated on one client")
         finally:
             browser.stop()
 

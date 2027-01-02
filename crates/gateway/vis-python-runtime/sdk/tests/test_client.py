@@ -2635,28 +2635,38 @@ def test_bound_tools_send_data_and_preserve_host_errors():
         return 200, {"status": "success", "result": "line"}
 
     async def parallel(url):
-        async with create_async_client(url=url, session="session-a") as client:
-            assert await client.tools.grep(query="hello", context=1) == "line"
+        async with create_async_client(url=url) as client:
+            assert (
+                await client.session("session-a").tools.grep(query="hello", context=1)
+                == "line"
+            )
 
     with endpoint(respond) as (url, _):
-        with create_client(url=url, session="session-a") as client:
-            assert client.tools.grep(query="hello", context=1) == "line"
+        with create_client(url=url) as client:
+            assert (
+                client.session("session-a").tools.grep(query="hello", context=1)
+                == "line"
+            )
             with pytest.raises(RuntimeError, match="offline"):
-                client.tools.browser.tabs.list()
+                client.session("session-a").tools.browser.tabs.list()
         asyncio.run(parallel(url))
 
 
-def test_tools_never_follow_another_clients_session():
+def test_session_scopes_share_a_client_without_retargeting_tools():
     def respond(method, path, body):
         if result := compatible(method, path, body):
             return result
         return 200, {"status": "success", "result": path}
 
     with endpoint(respond) as (url, _):
-        with create_client(url=url, session="first") as first:
-            with create_client(url=url, session="second") as second:
-                assert first.tools.ls() == "/v1/sessions/first/tools"
-                assert second.tools.ls() == "/v1/sessions/second/tools"
+        with create_client(url=url) as client:
+            first = client.session("first")
+            second = client.session("second")
+            assert first.tools.ls() == "/v1/sessions/first/tools"
+            assert second.tools.ls() == "/v1/sessions/second/tools"
+            with pytest.raises(ValueError):
+                client.session("../invalid")
+            assert first.tools.ls() == "/v1/sessions/first/tools"
 
 
 def test_tool_client_rejects_malformed_browser_tab():
@@ -2666,9 +2676,9 @@ def test_tool_client_rejects_malformed_browser_tab():
         return 200, {"status": "success", "result": {"id": "T", "profile": "X"}}
 
     with endpoint(respond) as (url, _):
-        with create_client(url=url, session="a") as client:
+        with create_client(url=url) as client:
             with pytest.raises(ValueError):
-                client.tools.browser.tabs.open()
+                client.session("a").tools.browser.tabs.open()
 
 
 def test_tool_deadlines_allow_the_full_shell_wait():

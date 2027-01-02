@@ -5,7 +5,6 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, cast
 
-from blockether.vis import errors
 from blockether.vis._contracts import validate
 from blockether.vis._wire import JSONValue, Keywords
 
@@ -70,13 +69,11 @@ def _result(reply: ClientCallResult) -> JSONValue:
 @dataclass(frozen=True)
 class Transport:
     routes: Routes
-    session: str | None
+    session: str
 
     def call(self, name: str, args: list[JSONValue], kwargs: Keywords) -> JSONValue:
         from blockether.vis._session_tools import tool_timeout
 
-        if not self.session:
-            raise errors.NoSession("Missing session")
         return _result(
             self.routes.post_session_tools(
                 self.session, body=_body(name, args, kwargs), timeout=tool_timeout(name)
@@ -87,15 +84,13 @@ class Transport:
 @dataclass(frozen=True)
 class AsyncTransport:
     routes: AsyncRoutes
-    session: str | None
+    session: str
 
     async def call(
         self, name: str, args: list[JSONValue], kwargs: Keywords
     ) -> JSONValue:
         from blockether.vis._session_tools import tool_timeout
 
-        if not self.session:
-            raise errors.NoSession("Missing session")
         return _result(
             await self.routes.post_session_tools(
                 self.session, body=_body(name, args, kwargs), timeout=tool_timeout(name)

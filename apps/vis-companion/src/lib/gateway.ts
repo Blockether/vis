@@ -2329,12 +2329,8 @@ export class GatewayClient {
     return (await this.requestFull<T>(method, path, body, signal, undefined, urgent)).data as T;
   }
 
-  private sdkFor(session?: string) {
-    return gatewayRoutes(<T>(method: string, path: string, body?: unknown, signal?: AbortSignal) =>
-      this.request<T>(method, path, body, signal), { session });
-  }
-
-  private readonly sdk = this.sdkFor();
+  private readonly sdk = gatewayRoutes(<T>(method: string, path: string, body?: unknown, signal?: AbortSignal) =>
+    this.request<T>(method, path, body, signal));
 
   plugins(signal?: AbortSignal): Promise<PluginCatalog> {
     return this.sdk.plugins(signal);
@@ -2349,7 +2345,7 @@ export class GatewayClient {
   }
 
   tools(sid: string) {
-    return this.sdkFor(sid).tools;
+    return this.sdk.session(sid).tools;
   }
 
   browser(sid: string) {

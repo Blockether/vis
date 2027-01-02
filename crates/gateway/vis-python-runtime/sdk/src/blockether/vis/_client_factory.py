@@ -8,15 +8,13 @@ def create_client(
     *,
     url: str,
     token: str | None = None,
-    session: str | None = None,
 ) -> Client:
-    return Client.gateway(url=url, token=token, session=session)
+    return Client.gateway(url=url, token=token)
 
 
 def create_async_client(
     *,
     url: str,
     token: str | None = None,
-    session: str | None = None,
 ) -> AsyncClient:
-    return AsyncClient.gateway(url=url, token=token, session=session)
+    return AsyncClient.gateway(url=url, token=token)

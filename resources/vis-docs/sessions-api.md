@@ -21,23 +21,24 @@ Run the examples inside the client context. Get a saved session with `Session.ge
 
 ## Call session tools
 
-A client keeps the session you pass at creation. Use an idle session owned by the gateway owner.
+Connect once and select an idle session owned by the gateway owner. Selecting another session leaves earlier tool handles unchanged.
 
 ```py
 from blockether import vis
 
-with vis.create_client(url=url, token=token, session=sid) as client:
-    matches = client.tools.grep(query="marker")
-    text = client.tools.show(path="README.md")
+with vis.create_client(url=url, token=token) as client:
+    tools = client.session(sid).tools
+    matches = tools.grep(query="marker")
+    text = tools.show(path="README.md")
 ```
 
-Use `vis.create_async_client(url=url, token=token, session=sid)` with
+Use `vis.create_async_client(url=url, token=token)` with
 `async with` and await each tool call. Both constructors take a gateway URL.
-Supply the token when the gateway requires one. Without a session, tool
-calls raise `errors.NoSession`. Start the browser with
-`client.tools.browser.start(engine="webkit")` before listing background tabs.
+Supply the token when the gateway requires one. Select the session before using tools.
+Start the browser with
+`tools.browser.start(engine="webkit")` before listing background tabs.
 For extension tools, pass the name, arguments and options to
-`client.tools.call("board.read", ["42"], {"preview": True})`.
+`tools.call("board.read", ["42"], {"preview": True})`.
 
 ## Live voice sessions
 
