@@ -9,28 +9,14 @@ use vis_crypto::{
     genesis::{Genesis, Kind},
 };
 
-/// The same bound applies to a record on the wire.
-pub const MAX: usize = 65536;
+pub use vis_identity_client::MAX_EVIDENCE as MAX;
 
 #[derive(Debug)]
 pub struct Evidence(LocalFiles);
 
 /// Decode `[document, identity proof, recovery proof]` and verify all of it.
 pub fn verify(kind: Kind, bytes: &[u8]) -> Result<Genesis, StoreError> {
-    if bytes.len() > MAX {
-        return Err(Corrupt);
-    }
-    let [document, identity, recovery]: [String; 3] =
-        serde_json::from_slice(bytes).map_err(|_| Corrupt)?;
-    let id = IdentityId::from_genesis(document.as_bytes()).map_err(|_| Corrupt)?;
-    Genesis::verify(
-        kind,
-        id,
-        document.as_bytes(),
-        identity.as_bytes(),
-        recovery.as_bytes(),
-    )
-    .map_err(|_| Corrupt)
+    vis_identity_client::verify_genesis(kind, bytes).map_err(|_| Corrupt)
 }
 
 fn name(id: &[u8; 32], kind: &str) -> Result<CString, StoreError> {

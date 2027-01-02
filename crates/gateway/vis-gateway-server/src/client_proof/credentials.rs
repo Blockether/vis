@@ -12,15 +12,7 @@ use vis_codec::etag::sha256;
 use vis_store_sqlite::credentials::{Approval, Client, Credentials};
 use zeroize::Zeroizing;
 
-#[derive(serde::Serialize)]
-pub(super) struct Terms {
-    pub(super) client_purpose: enrollment::ClientPurpose,
-    pub(super) epochs: [u64; 3],
-    pub(super) generation: u64,
-    pub(super) human: [u8; 32],
-    pub(super) refresh: bool,
-    pub(super) surface: enrollment::Surface,
-}
+use vis_contract::identity::proof::Credential as CredentialTerms;
 
 const ACCESS_MS: u64 = 5 * 60 * 1000;
 const REFRESH_MS: u64 = 24 * 60 * 60 * 1000;
@@ -67,7 +59,7 @@ pub fn restore_approval(
     registry: &impl Registry,
 ) -> Result<enrollment::Registration, Invalid> {
     let saved = db.approval(client(target)?).map_err(|_| Invalid)?;
-    let row = target.check(parties, registry)?;
+    let row = enrollment::check(target, parties, registry)?;
     if approval(&row) != saved {
         return Err(Invalid);
     }
@@ -435,7 +427,7 @@ impl Exchange {
             gateway: target.gateway,
             action: Action::Authenticate,
         };
-        let terms = Terms {
+        let terms = CredentialTerms {
             client_purpose: target.client_purpose,
             epochs: pins.epochs,
             generation,

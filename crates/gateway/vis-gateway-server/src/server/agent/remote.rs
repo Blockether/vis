@@ -5,10 +5,7 @@ use super::{
     sdk,
 };
 use crate::{
-    client_proof::{
-        native::{NativeClient, remote::Channel},
-        portal::unhex,
-    },
+    client_proof::{native::remote::Channel, portal::unhex},
     endpoint::RemoteEndpoint,
     identity_files::protection::host::password::local::cli::RemoteVault,
     local_agent::{
@@ -24,6 +21,7 @@ use hyper::{
 };
 use std::{collections::BTreeMap, net::SocketAddr, sync::Arc};
 use tokio::sync::{Mutex, mpsc, oneshot, watch};
+use vis_identity_client::NativeClient;
 use zeroize::Zeroizing;
 
 type Payload = UnsyncBoxBody<Bytes, hyper::Error>;
@@ -222,7 +220,7 @@ fn run(
             continue;
         };
         if matches!(operation, Operation::Login) {
-            let ok = client.0.check().is_ok();
+            let ok = client.0.status().is_ok();
             access.login_checked(ok);
             if ok {
                 let _ = reply.send(ResultKind::Ok);
@@ -343,9 +341,14 @@ impl Pool {
                 return None;
             }
             drop(table);
-            Channel::new(address)
-                .enroll(target, &keys, &evidence, *offer.secret)
-                .ok()
+            vis_identity_client::enroll(
+                &mut Channel::new(address),
+                target,
+                &keys,
+                &evidence,
+                *offer.secret,
+            )
+            .ok()
         })
         .await
         .ok()??;

@@ -3,7 +3,7 @@ mod remote;
 mod sdk;
 use super::{Gateway, Header, IdentityConnection, Peer, TokioIo, answer, identity, ingress, voice};
 use crate::{
-    client_proof::native::NativeClient,
+    client_proof::portal::Bearer,
     local_agent::{
         Device, Listener,
         sdk::{Action as SdkAction, PREFIX as SDK_PREFIX, PROJECTS_ROUTE},
@@ -13,6 +13,7 @@ use hyper::{Request, body::Incoming, service::service_fn};
 use std::{net::SocketAddr, sync::Arc, time::Duration};
 use tokio::{sync::watch, task::JoinSet};
 
+use vis_identity_client::NativeClient;
 struct Session<'a>(NativeClient<'a, identity::LocalChannel>);
 impl Drop for Session<'_> {
     fn drop(&mut self) {
@@ -105,7 +106,7 @@ pub(super) async fn serve(
                     client
                 }
             };
-            let Ok(bearer) = client.0.bearer() else {
+            let Some(bearer) = client.0.authorization().ok().and_then(Bearer::parse) else {
                 return;
             };
             let Ok(policy) = super::identity_policy(address) else {
@@ -123,7 +124,7 @@ pub(super) async fn serve(
         if !waiting {
             println!(
                 "LOCAL test admission generation {}",
-                session.as_ref().unwrap().0.test_generation()
+                session.as_ref().unwrap().0.generation().unwrap()
             );
         }
         let Some(socket) = socket else { continue };

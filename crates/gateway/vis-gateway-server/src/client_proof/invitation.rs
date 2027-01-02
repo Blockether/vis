@@ -34,13 +34,7 @@ impl Mode {
     }
 }
 
-#[derive(serde::Serialize)]
-pub(super) struct Terms {
-    enrollment: enrollment::Terms,
-    expires_at: u64,
-    link: String,
-    pinned_human: Option<[u8; 32]>,
-}
+use vis_contract::identity::proof::Invitation as InvitationTerms;
 
 struct Offer {
     gateway: IdentityId,
@@ -153,7 +147,7 @@ impl Invitation {
         let expires_at = millis(offer.issued.checked_add(LIFETIME).ok_or(Invalid)?)?;
         let enrollment =
             Enrollment::issue_bound(target, client_nonce, parties, registry, |enrollment| {
-                super::Terms::Invitation(Terms {
+                super::Terms::Invitation(InvitationTerms {
                     enrollment,
                     expires_at,
                     link: offer.link.clone(),

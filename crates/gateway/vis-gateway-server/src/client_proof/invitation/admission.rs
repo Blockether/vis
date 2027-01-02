@@ -182,7 +182,7 @@ impl Review {
         if *owner.as_bytes() != self.offer.scope.owner || policy.active(t.human)? {
             return Err(Invalid);
         }
-        let record = t.check(parties, policy)?;
+        let record = crate::client_proof::enrollment::check(t, parties, policy)?;
         let prior = &self.applicant.record;
         if record.gateway_epoch != prior.gateway_epoch
             || record.human_epoch != prior.human_epoch

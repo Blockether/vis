@@ -5,122 +5,15 @@ use super::{
 };
 use std::collections::BTreeMap;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Deserialize, serde::Serialize)]
-#[serde(rename_all = "lowercase")]
-pub enum Surface {
-    Browser,
-    Tui,
-    Native,
-}
-
-/// Approved use, not a signature domain, a grant or an identity kind.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Deserialize, serde::Serialize)]
-#[serde(rename_all = "lowercase")]
-pub enum ClientPurpose {
-    Interactive,
-    Automation,
-    Service,
-}
-
-/// The host pins both axes independently of the peer and submitted proofs.
-/// Neither attests the runtime. A different use requires a new enrollment.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct Target {
-    pub gateway: IdentityId,
-    pub human: IdentityId,
-    pub client: IdentityId,
-    pub surface: Surface,
-    pub client_purpose: ClientPurpose,
-}
+use vis_contract::identity::proof::Enrollment as EnrollmentTerms;
+pub use vis_contract::identity::proof::{ClientPurpose, Surface};
+pub use vis_identity_client::Target;
 
 #[derive(Debug)]
 pub struct Parties<'a> {
     pub gateway: &'a History,
     pub human: &'a History,
     pub client: &'a History,
-}
-
-#[derive(serde::Deserialize, serde::Serialize)]
-#[serde(deny_unknown_fields)]
-pub(super) struct Terms {
-    client_nonce: [u8; 32],
-    client_purpose: ClientPurpose,
-    gateway_epoch: u64,
-    human: [u8; 32],
-    human_epoch: u64,
-    surface: Surface,
-}
-
-impl Terms {
-    pub(super) fn new(
-        target: Target,
-        client_nonce: [u8; 32],
-        gateway_epoch: u64,
-        human_epoch: u64,
-    ) -> Self {
-        Self {
-            client_nonce,
-            client_purpose: target.client_purpose,
-            gateway_epoch,
-            human: *target.human.as_bytes(),
-            human_epoch,
-            surface: target.surface,
-        }
-    }
-}
-
-/// Accept only timing, nonce and peer epoch metadata from the reply. Rebuild the
-/// same signed document the site issues, with every identity and intent pinned.
-pub(super) fn validate_native_document(
-    target: Target,
-    client_nonce: [u8; 32],
-    document: &[u8],
-    now_ms: u64,
-) -> Result<(), Invalid> {
-    #[derive(serde::Deserialize)]
-    struct Input {
-        enrollment: Terms,
-        issued_at: u64,
-        nonce: [u8; 32],
-    }
-
-    if document.len() > 2048
-        || target.surface != Surface::Native
-        || target.client_purpose != ClientPurpose::Interactive
-    {
-        return Err(Invalid);
-    }
-    let Input {
-        enrollment,
-        issued_at,
-        nonce,
-    } = serde_json::from_slice(document).map_err(|_| Invalid)?;
-    let expires_at = issued_at
-        .checked_add(u64::try_from(super::LIFETIME.as_millis()).map_err(|_| Invalid)?)
-        .ok_or(Invalid)?;
-    if !(issued_at..expires_at).contains(&now_ms) {
-        return Err(Invalid);
-    }
-    let terms = Terms::new(
-        target,
-        client_nonce,
-        enrollment.gateway_epoch,
-        enrollment.human_epoch,
-    );
-    let expected = super::Body {
-        action: Action::Enroll,
-        client: target.client.as_bytes(),
-        terms: Some(super::Terms::Enrollment(terms)),
-        epoch: 0,
-        expires_at,
-        gateway: target.gateway.as_bytes(),
-        issued_at,
-        nonce,
-    };
-    if vis_codec::json::to_vec(&expected).map_err(|_| Invalid)? != document {
-        return Err(Invalid);
-    }
-    Ok(())
 }
 
 /// One serialized, rollback-protected host transaction per gateway. Keep
@@ -146,51 +39,49 @@ pub struct Registration {
     pub components: BTreeMap<[u8; 32], IdentityId>,
 }
 
-impl Target {
-    fn audience(self) -> Audience {
-        Audience {
-            gateway: self.gateway,
-            action: Action::Enroll,
-        }
+fn audience(target: Target) -> Audience {
+    Audience {
+        gateway: target.gateway,
+        action: Action::Enroll,
     }
+}
 
-    pub(super) fn check(
-        self,
-        parties: &Parties<'_>,
-        registry: &impl Registry,
-    ) -> Result<Registration, Invalid> {
-        if self.gateway != registry.gateway() || registry.registered(self.client)? {
+pub(super) fn check(
+    target: Target,
+    parties: &Parties<'_>,
+    registry: &impl Registry,
+) -> Result<Registration, Invalid> {
+    if target.gateway != registry.gateway() || registry.registered(target.client)? {
+        return Err(Invalid);
+    }
+    let mut components = BTreeMap::new();
+    let mut pin = |history: &History, id, kind| {
+        if history.kind() != kind || history.id() != id {
             return Err(Invalid);
         }
-        let mut components = BTreeMap::new();
-        let mut pin = |history: &History, id, kind| {
-            if history.kind() != kind || history.id() != id {
+        let (epoch, _) = history.active(registry).ok_or(Invalid)?;
+        for key in history.key_fingerprints() {
+            if components.insert(key, id).is_some()
+                || registry.key_owner(key)?.is_some_and(|owner| owner != id)
+            {
                 return Err(Invalid);
             }
-            let (epoch, _) = history.active(registry).ok_or(Invalid)?;
-            for key in history.key_fingerprints() {
-                if components.insert(key, id).is_some()
-                    || registry.key_owner(key)?.is_some_and(|owner| owner != id)
-                {
-                    return Err(Invalid);
-                }
-            }
-            Ok(epoch)
-        };
-        Ok(Registration {
-            target: self,
-            gateway_epoch: pin(parties.gateway, self.gateway, Kind::Gateway)?,
-            human_epoch: pin(parties.human, self.human, Kind::Human)?,
-            client_epoch: pin(parties.client, self.client, Kind::Client)?,
-            client_head: parties
-                .client
-                .heads()
-                .try_into()
-                .map(|[head]: [_; 1]| head)
-                .map_err(|_| Invalid)?,
-            components,
-        })
-    }
+        }
+        Ok(epoch)
+    };
+    Ok(Registration {
+        target,
+        gateway_epoch: pin(parties.gateway, target.gateway, Kind::Gateway)?,
+        human_epoch: pin(parties.human, target.human, Kind::Human)?,
+        client_epoch: pin(parties.client, target.client, Kind::Client)?,
+        client_head: parties
+            .client
+            .heads()
+            .try_into()
+            .map(|[head]: [_; 1]| head)
+            .map_err(|_| Invalid)?,
+        components,
+    })
 }
 
 #[derive(Debug)]
@@ -223,16 +114,16 @@ impl Enrollment {
         client_nonce: [u8; 32],
         parties: &Parties<'_>,
         registry: &impl Registry,
-        bind: impl FnOnce(Terms) -> super::Terms,
+        bind: impl FnOnce(EnrollmentTerms) -> super::Terms,
     ) -> Result<Self, Invalid> {
         let Registration {
             gateway_epoch,
             human_epoch,
             ..
-        } = target.check(parties, registry)?;
-        let terms = Terms::new(target, client_nonce, gateway_epoch, human_epoch);
+        } = check(target, parties, registry)?;
+        let terms = target.enrollment(client_nonce, gateway_epoch, human_epoch);
         let challenge = Challenge::issue_bound(
-            target.audience(),
+            audience(target),
             parties.client,
             registry,
             Some(bind(terms)),
@@ -291,7 +182,7 @@ impl Enrollment {
         proof: &[u8],
     ) -> Result<(), Invalid> {
         self.challenge
-            .check(self.target.audience(), parties.client, registry, proof)
+            .check(audience(self.target), parties.client, registry, proof)
     }
 
     pub(super) fn verify(
@@ -305,13 +196,13 @@ impl Enrollment {
         if expected != self.target {
             return Err(Invalid);
         }
-        let record = expected.check(parties, registry)?;
+        let record = check(expected, parties, registry)?;
         if record.gateway_epoch != self.gateway_epoch || record.human_epoch != self.human_epoch {
             return Err(Invalid);
         }
         self.check_human(parties, registry, human_proof)?;
         self.challenge
-            .verify(expected.audience(), parties.client, registry, client_proof)?;
+            .verify(audience(expected), parties.client, registry, client_proof)?;
         Ok(record)
     }
 }

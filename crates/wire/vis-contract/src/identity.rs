@@ -1,4 +1,5 @@
 //! The wire contract of the identity portal. `vis-gen` writes the login types.
+pub mod proof;
 
 pub use crate::routes_gen::{
     V1_IDENTITY_LOGIN_BEGIN_PATH as LOGIN_BEGIN_PATH,

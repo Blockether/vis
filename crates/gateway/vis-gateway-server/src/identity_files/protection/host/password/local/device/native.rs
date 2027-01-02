@@ -2,9 +2,10 @@
 use super::*;
 use crate::client_proof::{
     enrollment::Surface,
-    native::{NativeClient, Pinned},
+    native::{Launcher, agent::Agent},
 };
 use vis_crypto::jws::Invalid;
+use vis_identity_client::{NativeClient, Pinned};
 
 use super::super::cli::Channel;
 
@@ -190,7 +191,7 @@ fn active_cli_session_respects_expiry_and_revocation() {
             .unwrap();
             assert_ne!(status(&mut expired).code, 0);
             assert!(expired.renew().is_err());
-            assert!(expired.bearer().is_err());
+            assert!(expired.authorization().is_err());
             event.set(Some(Event::Access));
             let mut active = NativeClient::login(
                 Fixture {
@@ -209,7 +210,7 @@ fn active_cli_session_respects_expiry_and_revocation() {
             event.set(Some(Event::Revoke));
             assert_ne!(status(&mut active).code, 0);
             assert!(active.renew().is_err());
-            assert!(active.bearer().is_err());
+            assert!(active.authorization().is_err());
             Ok(())
         })
         .unwrap();
@@ -231,12 +232,12 @@ impl<T: Pinned> Pinned for LostRenewal<T> {
 }
 
 fn status(client: &mut NativeClient<'_, impl Pinned>) -> vis_cli::Output {
-    client.command(["gateway", "status"].map(str::to_owned))
+    Launcher(client).command(["gateway", "status"].map(str::to_owned))
 }
 
 fn check_agent(client: &mut NativeClient<'_, impl Pinned>, args: &[&str], allowed: bool) {
     let expected = allowed.then(|| status(client));
-    let (agent, mut endpoint) = client.fixture_agent().unwrap();
+    let (agent, mut endpoint) = Agent::fixture_agent(client).unwrap();
     std::thread::scope(|scope| {
         let cli = scope.spawn(move || {
             let output = endpoint.command(args.iter().map(|arg| (*arg).to_owned()));
@@ -277,11 +278,11 @@ fn check_child(client: &mut NativeClient<'_, impl Pinned>, home: &std::path::Pat
             let _ = wait.recv();
         });
         assert!(
-            matches!(client.agent(), Err(e) if e.kind() == std::io::ErrorKind::PermissionDenied)
+            matches!(Agent::open(client), Err(e) if e.kind() == std::io::ErrorKind::PermissionDenied)
         );
         send.send(()).unwrap();
     });
-    let (agent, endpoint) = client.fixture_agent().unwrap();
+    let (agent, endpoint) = Agent::fixture_agent(client).unwrap();
     let child = Command::new(std::env::current_exe().unwrap())
         .env_clear()
         .env("HOME", home)
@@ -337,7 +338,7 @@ fn native_owner_cli_uses_only_the_approved_surface_after_restart() {
                 ["--gateway-token", "forbidden", "gateway", "status"],
             ] {
                 check_agent(&mut client, &args, false);
-                let output = client.command(args.map(str::to_owned));
+                let output = Launcher(&mut client).command(args.map(str::to_owned));
                 assert_ne!(output.code, 0);
                 assert!(!output.stderr.contains("forbidden"));
             }

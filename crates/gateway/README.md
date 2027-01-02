@@ -4,6 +4,7 @@
 | --- | --- |
 | [`vis-gateway-core`](vis-gateway-core/) | Gateway routes and I/O ports |
 | [`vis-gateway-server`](vis-gateway-server/) | Native gateway and executable entry points |
+| [`vis-identity-client`](vis-identity-client/) | Pinned Native device pairing, login, renewal and logout. The host supplies the channel and keys. |
 | [`vis-config`](vis-config/) | Configuration and settings |
 | [`vis-engine`](vis-engine/) | Turn and prompt state |
 | [`vis-events`](vis-events/) | Event streams and replay, in memory. |

@@ -4,7 +4,7 @@ use super::{
     Conflict, Custodian::Gateway, LocalFiles, Operation, Provider, Slot, StoreError, Zeroizing,
 };
 use crate::client_proof::{
-    native::{NativeClient, Pinned},
+    native::Launcher,
     portal::{Bearer, Reply},
     site::{Installation as SiteInstallation, Site},
 };
@@ -15,6 +15,7 @@ use crate::identity_files::{
 };
 use std::{cell::Cell, ffi::CStr};
 use vis_crypto::jws::Invalid;
+use vis_identity_client::{NativeClient, Pinned};
 
 mod remote;
 pub(crate) use remote::RemoteVault;
@@ -114,7 +115,7 @@ impl Runtime<'_, '_> {
         let mut client =
             NativeClient::login(Channel(self.site), device.target, [0; 3], &device.keys)
                 .map_err(|_| Conflict)?;
-        let result = client.command(["gateway", "status"].map(str::to_owned));
+        let result = Launcher(&mut client).command(["gateway", "status"].map(str::to_owned));
         client.logout().map_err(|_| Conflict)?;
         (result.code == 0).then_some(result).ok_or(Conflict)
     }

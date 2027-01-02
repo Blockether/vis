@@ -48,13 +48,7 @@ pub(crate) fn unhex<const N: usize>(text: &str) -> Option<[u8; N]> {
     Some(out)
 }
 
-pub(crate) fn hex(bytes: &[u8]) -> String {
-    use std::fmt::Write;
-    bytes.iter().fold(String::new(), |mut out, byte| {
-        let _ = write!(out, "{byte:02x}");
-        out
-    })
-}
+pub(crate) use vis_codec::etag::hex;
 
 impl Bearer {
     pub(crate) fn parse(header: &str) -> Option<Self> {
@@ -172,27 +166,12 @@ struct ListedDevice {
     document: String,
 }
 
-pub(crate) const DEVICE_BEGIN: &str = "/v1/identity/device/begin";
-pub(crate) const DEVICE_FINISH: &str = "/v1/identity/device/finish";
+use vis_contract::identity::proof::{BeginDevice, DEVICE_BEGIN, DEVICE_FINISH, DeviceApproval};
 const DEVICE_BEGIN_OPERATION: &str = identity_operation(DEVICE_BEGIN);
 const DEVICE_FINISH_OPERATION: &str = identity_operation(DEVICE_FINISH);
 
 const fn identity_operation(path: &'static str) -> &'static str {
     path.split_at("/v1/identity/".len()).1
-}
-
-#[derive(Deserialize, Serialize)]
-#[serde(deny_unknown_fields)]
-pub(crate) struct BeginDevice<S> {
-    pub(crate) secret: S,
-    pub(crate) client: S,
-    pub(crate) nonce: [u8; 32],
-}
-
-#[derive(Deserialize, Serialize)]
-#[serde(deny_unknown_fields)]
-pub(crate) struct DeviceApproval {
-    pub(crate) number: String,
 }
 
 #[derive(Deserialize)]

@@ -1,0 +1,19 @@
+[package]
+name = "vis-identity-client"
+description = "Pinned native identity enrollment and sessions. The host supplies transport and keys."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+vis-codec = { path = "../../wire/vis-codec" }
+vis-contract = { path = "../../wire/vis-contract" }
+vis-crypto = { path = "../../wire/vis-crypto" }
+getrandom = "=0.3.4"
+serde = { version = "=1.0.230", features = ["derive"] }
+serde_json = "=1.0.157"
+zeroize = { version = "=1.9.2", default-features = false, features = ["alloc"] }
+
+[lints]
+workspace = true

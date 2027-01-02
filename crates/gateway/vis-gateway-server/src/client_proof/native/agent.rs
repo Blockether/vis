@@ -30,31 +30,27 @@ impl std::fmt::Debug for Endpoint {
     }
 }
 
-impl<'key, T: Pinned> NativeClient<'key, T> {
+impl<'a, 'key, T: Pinned> Agent<'a, 'key, T> {
     /// Only a dedicated trusted launcher may request a child channel. On macOS
     /// call before starting threads and without signal handlers that spawn children.
-    pub fn agent(&mut self) -> io::Result<(Agent<'_, 'key, T>, Endpoint)> {
+    pub fn open(client: &'a mut NativeClient<'key, T>) -> io::Result<(Self, Endpoint)> {
         #[cfg(target_os = "macos")]
         require_single_thread()?;
-        self.channel_pair()
+        Self::channel_pair(client)
     }
 
     // The test harness itself is multithreaded. Exercise the protocol separately
     // from the launcher precondition, using only the isolated test device.
     #[cfg(test)]
-    pub(crate) fn fixture_agent(&mut self) -> io::Result<(Agent<'_, 'key, T>, Endpoint)> {
-        self.channel_pair()
+    pub(crate) fn fixture_agent(
+        client: &'a mut NativeClient<'key, T>,
+    ) -> io::Result<(Self, Endpoint)> {
+        Self::channel_pair(client)
     }
 
-    fn channel_pair(&mut self) -> io::Result<(Agent<'_, 'key, T>, Endpoint)> {
+    fn channel_pair(client: &'a mut NativeClient<'key, T>) -> io::Result<(Self, Endpoint)> {
         let (socket, peer) = private_pair()?;
-        Ok((
-            Agent {
-                client: self,
-                socket,
-            },
-            Endpoint(Some(peer)),
-        ))
+        Ok((Agent { client, socket }, Endpoint(Some(peer))))
     }
 }
 
@@ -212,11 +208,10 @@ fn status(mut socket: UnixStream) -> io::Result<Output> {
         .split_first_chunk::<32>()
         .ok_or(io::ErrorKind::InvalidData)?;
     let device = tail.first_chunk::<32>().ok_or(io::ErrorKind::InvalidData)?;
-    Ok(super::Status {
+    Ok(super::output(super::Status {
         gateway: *gateway,
         device: *device,
-    }
-    .output())
+    }))
 }
 
 impl Endpoint {

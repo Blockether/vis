@@ -292,7 +292,7 @@ impl From<Bearer> for Login {
 }
 
 pub(super) struct LocalChannel;
-impl crate::client_proof::native::Pinned for LocalChannel {
+impl vis_identity_client::Pinned for LocalChannel {
     fn post(
         &mut self,
         path: &'static str,

@@ -11,7 +11,7 @@ fn admitted(
     live: &impl Policy,
 ) -> Result<Registration, Invalid> {
     let target = browser(p);
-    let record = target.check(p, live)?;
+    let record = crate::client_proof::enrollment::check(target, p, live)?;
     if !matches!(decision.outcome, Outcome::Guest | Outcome::Member)
         || decision.scope.gateway != *target.gateway.as_bytes()
         || decision.human != *target.human.as_bytes()

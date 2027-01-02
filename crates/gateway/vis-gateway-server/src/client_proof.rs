@@ -13,7 +13,9 @@ pub(crate) mod site;
 pub mod sse;
 #[cfg(any(target_arch = "aarch64", target_arch = "x86_64"))]
 pub mod worker;
-use std::time::{Duration, Instant, SystemTime};
+#[cfg(test)]
+use std::time::Duration;
+use std::time::{Instant, SystemTime};
 use vis_crypto::{
     IdentityId,
     genesis::{
@@ -23,14 +25,9 @@ use vis_crypto::{
     jws::{Context, Invalid, Purpose},
 };
 
-const LIFETIME: Duration = Duration::from_secs(60);
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize)]
-#[serde(rename_all = "lowercase")]
-pub enum Action {
-    Enroll,
-    Authenticate,
-}
+pub use vis_contract::identity::proof::Action;
+use vis_contract::identity::proof::{Body, LIFETIME, Terms};
+use vis_identity_client::millis;
 
 /// The host supplies its pinned gateway ID and intended action, not the peer.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -54,29 +51,6 @@ impl std::fmt::Debug for Challenge {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.write_str("Challenge(..)")
     }
-}
-
-#[derive(serde::Serialize)]
-#[serde(rename_all = "lowercase")]
-enum Terms {
-    Credential(credentials::Terms),
-    Enrollment(enrollment::Terms),
-    // Flattened between client and epoch in the signed document.
-    #[serde(rename = "client_invitation")]
-    Invitation(invitation::Terms),
-}
-
-#[derive(serde::Serialize)]
-struct Body<'a> {
-    action: Action,
-    client: &'a [u8; 32],
-    #[serde(flatten)]
-    terms: Option<Terms>,
-    epoch: u64,
-    expires_at: u64,
-    gateway: &'a [u8; 32],
-    issued_at: u64,
-    nonce: [u8; 32],
 }
 
 impl Challenge {
@@ -170,14 +144,6 @@ impl Challenge {
         keys.verify(context, &pending.document, proof)?;
         pending.fresh(Instant::now(), SystemTime::now())
     }
-}
-
-fn millis(time: SystemTime) -> Result<u64, Invalid> {
-    let value = time
-        .duration_since(SystemTime::UNIX_EPOCH)
-        .map_err(|_| Invalid)?
-        .as_millis();
-    u64::try_from(value).map_err(|_| Invalid)
 }
 
 impl Pending {

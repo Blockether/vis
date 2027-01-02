@@ -5,6 +5,7 @@
 | `core-foundation` | Own Keychain query values and results | Existing locked crate, small macOS wrappers |
 | `security-framework-sys` | Store device-local wrapping keys without prompts | Existing locked bindings to the macOS system framework |
 | `vis-crypto` | Verify local bootstrap identities | Optional; adds both signature backends and JSON proofs on Unix |
+| `vis-identity-client` | Native enrollment and sessions | Optional Unix bootstrap. Moves existing code and reuses the same dependencies |
 | `vis-transport` | Verify HTTPS for REMOTE CLI enrollment and requests | Optional Unix bootstrap. Reuses the existing Rustls and platform verifier stack |
 | `rcgen`, `tokio-rustls` | Ephemeral certificates and the streaming TLS proxy fixture | Test only. Already locked for vis-llm. No shipped size increase |
 | `image` | Scale model input and normalize MCP favicons | Existing locked crate; PNG, JPEG, GIF and WebP plus ICO and its BMP decoder |

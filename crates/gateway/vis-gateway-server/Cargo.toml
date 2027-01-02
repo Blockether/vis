@@ -8,7 +8,7 @@ publish.workspace = true
 
 [features]
 turn-fixture = []
-identity-bootstrap = ["dep:argon2", "dep:vis-transport", "dep:vis-crypto", "vis-store-sqlite/authority"]
+identity-bootstrap = ["dep:argon2", "dep:vis-transport", "dep:vis-crypto", "dep:vis-identity-client", "vis-store-sqlite/authority"]
 
 [[bin]]
 name = "vis"
@@ -63,6 +63,7 @@ rcgen = { version = "=0.14.10", default-features = false, features = ["pem", "ri
 argon2 = { version = "=0.6.0", default-features = false, features = ["zeroize"], optional = true }
 vis-transport = { path = "../vis-transport", optional = true }
 vis-crypto = { path = "../../wire/vis-crypto", optional = true }
+vis-identity-client = { path = "../vis-identity-client", optional = true }
 zeroize = { version = "=1.9.2", default-features = false, features = ["alloc"] }
 libc = "=0.2.191"
 vis-policy = { path = "../vis-policy" }

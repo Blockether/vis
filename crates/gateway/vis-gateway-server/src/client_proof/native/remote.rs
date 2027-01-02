@@ -1,28 +1,18 @@
 //! Single-origin HTTP exchanges for paired REMOTE devices.
 
-use super::{
-    ClientPurpose, Context, Invalid, NativeClient, Pinned, Purpose, SigningPair, Surface, Target,
-    Zeroizing, hex, millis,
-};
-use crate::{
-    endpoint::{Endpoint, RemoteEndpoint},
-    identity_files::bootstrap::verify_genesis,
-};
+use crate::endpoint::{Endpoint, RemoteEndpoint};
 use http_body_util::Full;
 use hyper::{Request, StatusCode, body::Bytes, client::conn::http1, header::HeaderValue};
-use std::time::{Duration, SystemTime};
+use std::time::Duration;
 use tokio::net::TcpStream;
 use vis_contract::identity::{
-    LOGIN_BEGIN_PATH, LOGIN_FINISH_PATH, LOGIN_RENEW_PATH, LOGOUT_PATH, LoginChallenge,
-    LoginFinish, SESSION_PATH,
+    LOGIN_BEGIN_PATH, LOGIN_FINISH_PATH, LOGIN_RENEW_PATH, LOGOUT_PATH, SESSION_PATH,
+    proof::{DEVICE_BEGIN, DEVICE_FINISH},
 };
-use vis_crypto::genesis::Kind;
+use vis_crypto::jws::Invalid;
 use vis_gateway_core::Header;
-
-use crate::client_proof::{
-    enrollment::validate_native_document,
-    portal::{BeginDevice, DEVICE_BEGIN, DEVICE_FINISH, DeviceApproval},
-};
+use vis_identity_client::Pinned;
+use zeroize::Zeroizing;
 
 const TIMEOUT: Duration = Duration::from_secs(5);
 const MAX_REQUEST: usize = 384 * 1024;
@@ -82,16 +72,6 @@ pub(crate) struct Channel(RemoteEndpoint);
 impl Channel {
     pub(crate) fn new(address: RemoteEndpoint) -> Self {
         Self(address)
-    }
-
-    pub(crate) fn enroll(
-        &mut self,
-        target: Target,
-        keys: &SigningPair,
-        evidence: &[u8],
-        secret: [u8; 32],
-    ) -> Result<String, Invalid> {
-        enroll(self, target, keys, evidence, secret)
     }
 }
 
@@ -163,93 +143,13 @@ async fn send(address: &RemoteEndpoint, request: Request<Full<Bytes>>) -> Result
         .to_vec())
 }
 
-impl<T: Pinned> NativeClient<'_, T> {
-    pub(crate) fn authorization(&self) -> Result<&str, Invalid> {
-        self.access
-            .as_ref()
-            .map(|access| access.header.as_str())
-            .ok_or(Invalid)
-    }
-
-    pub(crate) fn check(&mut self) -> Result<(), Invalid> {
-        self.status().map(|_| ())
-    }
-}
-
-fn enroll(
-    channel: &mut impl Pinned,
-    target: Target,
-    keys: &SigningPair,
-    evidence: &[u8],
-    secret: [u8; 32],
-) -> Result<String, Invalid> {
-    let secret = Zeroizing::new(secret);
-    if target.surface != Surface::Native
-        || target.client_purpose != ClientPurpose::Interactive
-        || target.human == target.client
-        || target.gateway == target.human
-        || target.gateway == target.client
-    {
-        return Err(Invalid);
-    }
-    let genesis = verify_genesis(Kind::Client, evidence).map_err(|_| Invalid)?;
-    let public = keys.public_keys()?;
-    if genesis.id() != target.client
-        || genesis.identity().ed.fingerprint() != public.ed.fingerprint()
-        || genesis.identity().ml.fingerprint() != public.ml.fingerprint()
-    {
-        return Err(Invalid);
-    }
-    let code = Zeroizing::new(hex(secret.as_ref()));
-    let mut nonce = [0; 32];
-    getrandom::fill(&mut nonce).map_err(|_| Invalid)?;
-    let begin = Zeroizing::new(
-        vis_codec::json::to_vec(&BeginDevice {
-            secret: code.as_str(),
-            client: std::str::from_utf8(evidence).map_err(|_| Invalid)?,
-            nonce,
-        })
-        .map_err(|_| Invalid)?,
-    );
-    let reply = channel.post(DEVICE_BEGIN, None, &begin)?;
-    let LoginChallenge { attempt, document } =
-        serde_json::from_slice(&reply).map_err(|_| Invalid)?;
-    validate_native_document(
-        target,
-        nonce,
-        document.as_bytes(),
-        millis(SystemTime::now())?,
-    )?;
-    let proof = keys.sign(
-        Context {
-            signer: target.client,
-            epoch: 0,
-            purpose: Purpose::ClientProof,
-        },
-        document.as_bytes(),
-    )?;
-    let finish = vis_codec::json::to_vec(&LoginFinish {
-        attempt,
-        proof: String::from_utf8(proof).map_err(|_| Invalid)?,
-    })
-    .map_err(|_| Invalid)?;
-    let reply = channel.post(DEVICE_FINISH, None, &finish)?;
-    let DeviceApproval { number } = serde_json::from_slice(&reply).map_err(|_| Invalid)?;
-    if number.len() != 6 || !number.bytes().all(|byte| byte.is_ascii_digit()) {
-        return Err(Invalid);
-    }
-    Ok(number)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::client_proof::{Action, Body, LIFETIME, Terms, enrollment};
     use std::{
         io::{Read, Write},
         net::TcpListener,
     };
-    use vis_crypto::IdentityId;
 
     #[test]
     fn remote_channel_only_allows_plaintext_on_nonzero_loopback() {
@@ -324,239 +224,5 @@ mod tests {
         assert_eq!(reply("200 OK", b"{}"), Ok(b"{}".to_vec()));
         assert_eq!(reply("307 Temporary Redirect", b"{}"), Err(Invalid));
         assert_eq!(reply("200 OK", &vec![b' '; MAX_BODY + 1]), Err(Invalid));
-    }
-
-    struct Fixture {
-        keys: SigningPair,
-        evidence: Vec<u8>,
-        target: Target,
-    }
-
-    impl Fixture {
-        fn new() -> Self {
-            use crate::client_proof::tests::pair;
-            use vis_crypto::genesis::body;
-
-            let keys = pair(19);
-            let recovery = pair(40);
-            let document = body(
-                Kind::Client,
-                &keys.public_keys().unwrap(),
-                &recovery.public_keys().unwrap(),
-            )
-            .unwrap();
-            let client = IdentityId::from_genesis(&document).unwrap();
-            let sign = |pair: &SigningPair, purpose| {
-                pair.sign(
-                    Context {
-                        signer: client,
-                        epoch: 0,
-                        purpose,
-                    },
-                    &document,
-                )
-                .unwrap()
-            };
-            let evidence = vis_codec::json::to_vec(
-                &[
-                    document.as_slice(),
-                    &sign(&keys, Purpose::Genesis),
-                    &sign(&recovery, Purpose::GenesisRecovery),
-                ]
-                .map(|bytes| std::str::from_utf8(bytes).unwrap()),
-            )
-            .unwrap();
-            Self {
-                keys,
-                evidence,
-                target: Target {
-                    gateway: IdentityId::from_digest([61; 32]),
-                    human: IdentityId::from_digest([62; 32]),
-                    client,
-                    surface: Surface::Native,
-                    client_purpose: ClientPurpose::Interactive,
-                },
-            }
-        }
-    }
-
-    type Change = fn(&mut Body<'_>, &mut Target, &mut [u8; 32]);
-
-    struct Exchange<'a> {
-        fixture: &'a Fixture,
-        sent: Option<LoginChallenge>,
-        finished: bool,
-        change: Change,
-        number: &'static str,
-    }
-
-    impl Pinned for Exchange<'_> {
-        fn post(
-            &mut self,
-            path: &'static str,
-            authorization: Option<&str>,
-            body: &[u8],
-        ) -> Result<Vec<u8>, Invalid> {
-            assert!(authorization.is_none());
-            let fixture = self.fixture;
-            match path {
-                DEVICE_BEGIN => {
-                    assert!(self.sent.is_none());
-                    let BeginDevice::<String> {
-                        client,
-                        nonce,
-                        secret,
-                    } = serde_json::from_slice(body).unwrap();
-                    assert_eq!(client.as_bytes(), fixture.evidence);
-                    assert_eq!(secret, hex(&[44; 32]));
-                    let issued_at = millis(SystemTime::now()).unwrap();
-                    let window = u64::try_from(LIFETIME.as_millis()).unwrap();
-                    let mut document = Body {
-                        action: Action::Enroll,
-                        client: fixture.target.client.as_bytes(),
-                        terms: None,
-                        epoch: 0,
-                        expires_at: issued_at + window,
-                        gateway: fixture.target.gateway.as_bytes(),
-                        issued_at,
-                        nonce: [32; 32],
-                    };
-                    let mut target = fixture.target;
-                    let mut nonce = nonce;
-                    (self.change)(&mut document, &mut target, &mut nonce);
-                    document.terms = Some(Terms::Enrollment(enrollment::Terms::new(
-                        target, nonce, 0, 0,
-                    )));
-                    let sent = LoginChallenge {
-                        attempt: [23; 32],
-                        document: vis_codec::json::to_string(&document).unwrap(),
-                    };
-                    let response = vis_codec::json::to_vec(&sent).unwrap();
-                    self.sent = Some(sent);
-                    Ok(response)
-                }
-                DEVICE_FINISH => {
-                    assert!(!self.finished);
-                    self.finished = true;
-                    let sent = self.sent.as_ref().unwrap();
-                    let LoginFinish { attempt, proof } = serde_json::from_slice(body).unwrap();
-                    assert_eq!(attempt, sent.attempt);
-                    fixture
-                        .keys
-                        .public_keys()
-                        .unwrap()
-                        .verify(
-                            Context {
-                                signer: fixture.target.client,
-                                epoch: 0,
-                                purpose: Purpose::ClientProof,
-                            },
-                            sent.document.as_bytes(),
-                            proof.as_bytes(),
-                        )
-                        .unwrap();
-                    Ok(vis_codec::json::to_vec(&DeviceApproval {
-                        number: self.number.into(),
-                    })
-                    .unwrap())
-                }
-                _ => panic!("Unexpected enrollment operation"),
-            }
-        }
-    }
-
-    #[test]
-    fn remote_channel_enrolls_and_checks_the_approval_number() {
-        let fixture = Fixture::new();
-        for number in ["012345", "12345", "１２３４５６"] {
-            let mut channel = Exchange {
-                fixture: &fixture,
-                sent: None,
-                finished: false,
-                change: |_, _, _| {},
-                number,
-            };
-            let result = enroll(
-                &mut channel,
-                fixture.target,
-                &fixture.keys,
-                &fixture.evidence,
-                [44; 32],
-            );
-            assert_eq!(
-                result,
-                if number == "012345" {
-                    Ok(number.into())
-                } else {
-                    Err(Invalid)
-                }
-            );
-            assert!(channel.finished);
-        }
-    }
-
-    #[test]
-    fn remote_channel_never_signs_tampered_enrollment() {
-        let fixture = Fixture::new();
-        let changes: [Change; 9] = [
-            |doc, _, _| doc.gateway = &[7; 32],
-            |doc, _, _| doc.client = &[8; 32],
-            |_, target, _| target.human = IdentityId::from_digest([9; 32]),
-            |_, _, nonce| nonce[0] ^= 1,
-            |_, target, _| target.client_purpose = ClientPurpose::Automation,
-            |_, target, _| target.surface = Surface::Browser,
-            |doc, _, _| doc.epoch = 1,
-            |doc, _, _| doc.expires_at += 1,
-            |doc, _, _| {
-                let window = u64::try_from(LIFETIME.as_millis()).unwrap();
-                doc.issued_at -= window;
-                doc.expires_at -= window;
-            },
-        ];
-        for change in changes {
-            let mut channel = Exchange {
-                fixture: &fixture,
-                sent: None,
-                finished: false,
-                change,
-                number: "012345",
-            };
-            assert_eq!(
-                enroll(
-                    &mut channel,
-                    fixture.target,
-                    &fixture.keys,
-                    &fixture.evidence,
-                    [44; 32]
-                ),
-                Err(Invalid)
-            );
-            assert!(channel.sent.is_some());
-            assert!(!channel.finished);
-        }
-    }
-
-    #[test]
-    fn remote_channel_rejects_mismatched_evidence_before_posting() {
-        let fixture = Fixture::new();
-        let wrong_keys = crate::client_proof::tests::pair(50);
-        let mut channel = Exchange {
-            fixture: &fixture,
-            sent: None,
-            finished: false,
-            change: |_, _, _| {},
-            number: "012345",
-        };
-        assert_eq!(
-            enroll(
-                &mut channel,
-                fixture.target,
-                &wrong_keys,
-                &fixture.evidence,
-                [44; 32]
-            ),
-            Err(Invalid)
-        );
-        assert!(channel.sent.is_none());
     }
 }
