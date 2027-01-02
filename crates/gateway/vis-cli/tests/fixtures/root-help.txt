@@ -46,6 +46,7 @@ COMMANDS
   decisions       Install and inspect pinned decision models.
   plugin          Install and manage plugins.
   gateway         Start, inspect, or stop the long-lived gateway daemon.
+  sdk             Authorize operator SDK access in a protected LOCAL installation.
   mcp             Configure MCP servers.
   runtime         Manage installed runtime packages.
 

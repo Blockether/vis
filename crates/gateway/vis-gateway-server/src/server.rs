@@ -1703,7 +1703,10 @@ async fn admit(
             .map_or_else(identity_login_required, into_http));
         }
         ingress::Entry::Unauthorized if http.native.is_none() => {
-            return Err(identity_login_required());
+            if !voice::Upgrade::identity_candidate(&raw) {
+                return Err(identity_login_required());
+            }
+            None
         }
         ingress::Entry::Health => None,
         ingress::Entry::Data | ingress::Entry::Unauthorized => {
@@ -1729,9 +1732,27 @@ async fn admit(
 ))]
 struct AccessContext {
     legacy: bool,
+    media: bool,
     login: Option<(identity::Login, crate::client_proof::portal::Entrant)>,
     since: Instant,
 }
+
+#[cfg(all(
+    feature = "identity-bootstrap",
+    any(target_os = "macos", target_os = "linux")
+))]
+impl AccessContext {
+    fn voice_access(&self) -> voice::Access {
+        use crate::client_proof::portal::Entrant;
+        match (&self.login, self.legacy, self.media) {
+            (_, true, _) => voice::Access::Legacy,
+            (None, false, true) => voice::Access::Ticket,
+            (Some((login, Entrant::Owner)), false, _) => voice::Access::Owner(login.clone()),
+            _ => voice::Access::Denied,
+        }
+    }
+}
+
 #[cfg(all(
     feature = "identity-bootstrap",
     any(target_os = "macos", target_os = "linux")
@@ -1818,12 +1839,14 @@ async fn handle_data(
         feature = "identity-bootstrap",
         any(target_os = "macos", target_os = "linux")
     ))]
-    let (request, login, since, recheck) = {
+    let (request, login, since, recheck, voice_access) = {
         let mut request = request;
+        let voice_access = access.voice_access();
         let AccessContext {
             legacy,
             login,
             since,
+            ..
         } = access;
         if !legacy {
             request = apply_login(request, &login).await;
@@ -1832,7 +1855,7 @@ async fn handle_data(
         let recheck = login
             .clone()
             .map(|(login, entrant)| Box::pin(login.matches_admission(entrant)) as LoginCheck);
-        (request, login, since, recheck)
+        (request, login, since, recheck, voice_access)
     };
     #[cfg(not(all(
         feature = "identity-bootstrap",
@@ -1849,7 +1872,7 @@ async fn handle_data(
         feature = "identity-bootstrap",
         any(target_os = "macos", target_os = "linux")
     ))]
-    let response = identity::with_folders(response);
+    let response = identity::with_folders(voice::with_access(voice_access, response));
     let response = response.await;
     #[cfg(all(
         feature = "identity-bootstrap",
@@ -1924,6 +1947,7 @@ async fn answer(
         ))]
         AccessContext {
             legacy,
+            media: upgrade.is_some(),
             login,
             since,
         },

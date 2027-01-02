@@ -1,4 +1,4 @@
-//! Exercise the real event route behind a non-buffering TLS terminator.
+//! Exercise real streaming routes behind a non-buffering TLS terminator.
 use std::{sync::Arc, time::Duration};
 use tokio::{
     io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader},
@@ -10,6 +10,7 @@ use tokio_rustls::{
     client::TlsStream,
     rustls::{ClientConfig, RootCertStore, ServerConfig, pki_types::PrivatePkcs8KeyDer},
 };
+use vis_contract::voice::DictationStart;
 use vis_transport::tls::{Connector, Protocol};
 
 struct Proxy {
@@ -51,7 +52,7 @@ impl Proxy {
 
     async fn open(
         &self,
-        path: &str,
+        target: &str,
         headers: &str,
         status: u16,
     ) -> (BufReader<TlsStream<TcpStream>>, tokio::task::JoinHandle<()>) {
@@ -73,7 +74,7 @@ impl Proxy {
             .await
             .unwrap();
         let request = format!(
-            "GET {path} HTTP/1.1\r\nhost: localhost\r\norigin: https://localhost\r\nx-vis-protocol: 26\r\n{headers}\r\n"
+            "{target} HTTP/1.1\r\nhost: localhost\r\norigin: https://localhost\r\nx-vis-protocol: 26\r\n{headers}\r\n"
         );
         socket.write_all(request.as_bytes()).await.unwrap();
         let mut body = BufReader::new(socket);
@@ -86,7 +87,7 @@ impl Proxy {
             "unexpected response status: {:?}",
             head.lines().next()
         );
-        if status == 200 {
+        if status == 200 && headers.contains("accept: text/event-stream") {
             assert!(head.contains("text/event-stream"));
             // Demand a complete SSE frame before cancellation or expiry.
             let mut frame = Vec::new();
@@ -109,7 +110,21 @@ impl Proxy {
                 .unwrap();
             assert!(event.starts_with("id: ") && event.contains("\ndata:"));
         }
+        if status == 101 {
+            assert!(head.contains("sec-websocket-protocol: vis-voice.v1\r\n"));
+            assert!(head.contains("sec-websocket-accept: s3pPLMBiTxaQ9kYGzzhZRbK+xOo=\r\n"));
+        }
         (body, pump)
+    }
+
+    async fn start_dictation(&self, sid: &str, login: &str) -> DictationStart {
+        let target = format!("POST /v1/sessions/{sid}/voice/dictation");
+        let (mut body, pump) = self.open(&target, login, 201).await;
+        let mut bytes = Vec::new();
+        body.read_to_end(&mut bytes).await.unwrap();
+        drop(body);
+        pump.await.unwrap();
+        serde_json::from_slice(&bytes).unwrap()
     }
 }
 
@@ -126,7 +141,7 @@ async fn tls_event_stream_cancels_reconnects_and_ends_with_login() {
             .unwrap()
     );
     let read = |file| std::fs::read_to_string(child.1.join(file)).unwrap();
-    let path = format!("/v1/events?sids={}:0", read("session"));
+    let path = format!("GET /v1/events?sids={}:0", read("session"));
     let headers = format!(
         "accept: text/event-stream\r\nconnection: close\r\nauthorization: Vis-Identity {}.{}\r\n",
         "1".repeat(64),
@@ -134,7 +149,7 @@ async fn tls_event_stream_cancels_reconnects_and_ends_with_login() {
     );
     timeout(Duration::from_secs(20), async {
         let proxy = Proxy::new(read("backend").parse().unwrap()).await;
-        let media = format!("/v1/sessions/{}/voice/live/1/media", read("session"));
+        let media = format!("GET /v1/sessions/{}/voice/live/1/media", read("session"));
         let upgrade = "connection: upgrade\r\nupgrade: websocket\r\nsec-websocket-protocol: vis-voice.v1\r\nsec-websocket-version: 13\r\nsec-websocket-key: dGhlIHNhbXBsZSBub25jZQ==\r\n";
         let (refused, pump) = proxy.open(&media, upgrade, 401).await;
         drop(refused);
@@ -155,4 +170,64 @@ async fn tls_event_stream_cancels_reconnects_and_ends_with_login() {
     })
     .await
     .unwrap();
+}
+
+#[tokio::test]
+async fn tls_voice_uses_a_one_use_ticket_and_closes_with_its_login() {
+    let (child, mut lines) = super::fixture("proxy");
+    let ready = tokio::task::spawn_blocking(move || {
+        lines.any(|line| line.unwrap().contains("listening on https://localhost"))
+    });
+    assert!(
+        timeout(Duration::from_secs(30), ready)
+            .await
+            .unwrap()
+            .unwrap()
+    );
+    let read = |file| std::fs::read_to_string(child.1.join(file)).unwrap();
+    let sid = read("session");
+    let login = format!(
+        "content-length: 0\r\nconnection: close\r\nauthorization: Vis-Identity {}.{}\r\n",
+        "1".repeat(64),
+        "2".repeat(128),
+    );
+    timeout(Duration::from_secs(12), async {
+        let proxy = Proxy::new(read("backend").parse().unwrap()).await;
+        let opened = proxy.start_dictation(&sid, &login).await;
+        let pending = proxy.start_dictation(&sid, &login).await;
+        let media = format!("GET {}", opened.media_path);
+        let upgrade = |ticket| format!("connection: upgrade\r\nupgrade: websocket\r\nsec-websocket-protocol: vis-voice.v1, vis-ticket.{ticket}\r\nsec-websocket-version: 13\r\nsec-websocket-key: dGhlIHNhbXBsZSBub25jZQ==\r\n");
+        let refused = [
+            (media.as_str(), upgrade("invalid")),
+            (&format!("{media}?ignored=1"), upgrade(&opened.ticket)),
+            (&media.replace(&sid, &read("parent")), upgrade(&opened.ticket)),
+            (&format!("GET {}", pending.media_path), upgrade(&opened.ticket)),
+        ];
+        for (target, headers) in refused {
+            let (denied, pump) = proxy.open(target, &headers, 401).await;
+            drop(denied);
+            pump.await.unwrap();
+        }
+        let headers = upgrade(&opened.ticket);
+        let (mut ws, pump) = proxy.open(&media, &headers, 101).await;
+        // A masked empty ping must reach the media worker and produce a pong.
+        ws.write_all(&[0x89, 0x80, 1, 2, 3, 4]).await.unwrap();
+        let mut frame = [0; 2];
+        ws.read_exact(&mut frame).await.unwrap();
+        assert_eq!(frame, [0x8a, 0]);
+        let (duplicate, replay) = proxy.open(&media, &headers, 401).await;
+        drop(duplicate);
+        replay.await.unwrap();
+        std::fs::write(child.1.join("ended"), "").unwrap();
+        let (stale, unused) = proxy.open(
+            &format!("GET {}", pending.media_path), &upgrade(&pending.ticket), 401,
+        ).await;
+        drop(stale);
+        unused.await.unwrap();
+        let mut tail = Vec::new();
+        ws.read_to_end(&mut tail).await.unwrap();
+        assert!(tail.is_empty(), "media resumed after revocation");
+        drop(ws);
+        pump.await.unwrap();
+    }).await.unwrap();
 }

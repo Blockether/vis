@@ -64,6 +64,7 @@ export const ROUTES = {
   listSpaces: 'GET /v1/spaces',
   liveViewLog: 'GET /v1/sessions/:sid/views/live/:view-id/log',
   liveVoiceCapabilities: 'GET /v1/voice/live/capabilities',
+  startDictation: 'POST /v1/sessions/:sid/voice/dictation',
   liveVoiceSnapshot: 'GET /v1/sessions/:sid/voice/live/:vid',
   loadDecisionModel: 'POST /v1/decisions/models/:model-ref/load',
   loadSpeechModel: 'POST /v1/speech/model',

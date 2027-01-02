@@ -1,6 +1,9 @@
 //! The verified LOCAL socket is the only entry. Never accept a destination on
 //! a data request. Each paired name has its own generation and logout state.
-use super::super::{Body, Header, WireBody};
+use super::{
+    super::{Body, Header, WireBody},
+    sdk,
+};
 use crate::{
     client_proof::{
         native::{NativeClient, remote::Channel},
@@ -8,7 +11,10 @@ use crate::{
     },
     endpoint::RemoteEndpoint,
     identity_files::protection::host::password::local::cli::RemoteVault,
-    local_agent::valid_alias,
+    local_agent::{
+        sdk::{Action as SdkAction, PROJECTS_ROUTE},
+        valid_alias,
+    },
 };
 use http_body_util::{BodyExt, Limited, combinators::UnsyncBoxBody};
 use hyper::{
@@ -21,11 +27,11 @@ use tokio::sync::{Mutex, mpsc, oneshot, watch};
 use zeroize::Zeroizing;
 
 type Payload = UnsyncBoxBody<Bytes, hyper::Error>;
-type Reply = Response<Payload>;
+pub(super) type Reply = Response<Payload>;
 pub(super) fn local(response: Response<WireBody>) -> Reply {
     response.map(|body| body.map_err(|never| match never {}).boxed_unsync())
 }
-fn text(value: String) -> Reply {
+pub(super) fn text(value: String) -> Reply {
     let mut reply = Response::new(WireBody::from(Body::Bytes(value.into_bytes())));
     reply
         .headers_mut()
@@ -98,7 +104,34 @@ enum Operation {
     Login,
     Logout,
     Authorize,
+    AuthorizeSdk,
 }
+#[derive(Clone, Copy)]
+enum Access {
+    Ready,
+    SignedOut,
+    Expired,
+}
+
+impl Access {
+    fn begin(&mut self, operation: &Operation) -> bool {
+        match operation {
+            // Only a successful explicit login can leave Expired. Even a failed
+            // connection attempt or subsequent logout must keep both paths closed.
+            Operation::Login => *self = Self::Expired,
+            Operation::Logout if matches!(self, Self::Expired) => {}
+            Operation::Logout => *self = Self::SignedOut,
+            Operation::Authorize => return matches!(self, Self::Ready),
+            Operation::AuthorizeSdk => return !matches!(self, Self::Expired),
+        }
+        true
+    }
+
+    fn login_checked(&mut self, ok: bool) {
+        *self = if ok { Self::Ready } else { Self::Expired };
+    }
+}
+
 enum ResultKind {
     Ok,
     Authorized(Permit),
@@ -123,7 +156,9 @@ impl Seat {
         let slot = self.commands.try_reserve().ok()?;
         match operation {
             Operation::Logout => self.admission.send_replace(()),
-            Operation::Authorize => updates.send(Some(self.admission.subscribe())).ok()?,
+            Operation::Authorize | Operation::AuthorizeSdk => {
+                updates.send(Some(self.admission.subscribe())).ok()?
+            }
             Operation::Login => (),
         }
         let (reply, rx) = oneshot::channel();
@@ -148,14 +183,16 @@ fn run(
     keys: vis_crypto::jws::SigningPair,
 ) {
     let mut session: Option<Session<'_>> = None;
-    let mut closed = false;
+    let mut access = Access::Ready;
     while let Some(Command { operation, reply }) = commands.blocking_recv() {
         if reply.is_closed() && !matches!(operation, Operation::Logout) {
             continue;
         }
+        if !access.begin(&operation) {
+            continue;
+        }
         match operation {
             Operation::Logout => {
-                closed = true;
                 if session
                     .take()
                     .is_none_or(|mut client| client.0.logout().is_ok())
@@ -164,17 +201,14 @@ fn run(
                 }
                 continue;
             }
-            Operation::Login => {
-                session = None;
-                closed = false;
-            }
-            Operation::Authorize if closed => continue,
-            Operation::Authorize => {}
+            Operation::Login => session = None,
+            Operation::Authorize | Operation::AuthorizeSdk => {}
         }
         if let Some(client) = session.as_mut() {
             if client.0.renew().is_err() {
                 session = None;
-                closed = true;
+                // Both consumers use this generation. Never silently sign back in.
+                access = Access::Expired;
                 continue;
             }
         } else {
@@ -188,11 +222,12 @@ fn run(
             continue;
         };
         if matches!(operation, Operation::Login) {
-            if client.0.check().is_ok() {
+            let ok = client.0.check().is_ok();
+            access.login_checked(ok);
+            if ok {
                 let _ = reply.send(ResultKind::Ok);
             } else {
                 session = None;
-                closed = true;
             }
             continue;
         }
@@ -243,6 +278,7 @@ async fn pairing_reserves_only_the_edited_alias() {
 }
 
 pub(super) struct Pool {
+    pub(super) sdk: sdk::Grants,
     pairings: Pairings,
     vault: Arc<RemoteVault>,
     seats: Arc<Mutex<BTreeMap<String, Seat>>>,
@@ -250,6 +286,7 @@ pub(super) struct Pool {
 impl Pool {
     pub(super) fn new(vault: RemoteVault) -> Self {
         Self {
+            sdk: sdk::Grants::default(),
             vault: Arc::new(vault),
             seats: Arc::default(),
             pairings: Pairings::default(),
@@ -314,11 +351,70 @@ impl Pool {
         .ok()??;
         Some(text(number))
     }
+    async fn handle_sdk(
+        &self,
+        mut req: Request<Incoming>,
+        name: String,
+        action: SdkAction,
+        updates: &Updates,
+        revoke: &mpsc::UnboundedSender<watch::Receiver<()>>,
+    ) -> Option<Reply> {
+        if !sdk::bodyless(&req) {
+            return None;
+        }
+        let alias = Some(name.clone());
+        if matches!(action, SdkAction::Check | SdkAction::Revoke) {
+            return self.sdk.control(alias, action);
+        }
+        // Forget cannot replace an alias between grant/admission and selecting its seat.
+        let reservation = self.pairings.lock(&name).await.lock_owned().await;
+        if let SdkAction::ProjectsList(id) = action {
+            revoke.send(self.sdk.admit(&alias, id)?).ok()?;
+            *req.uri_mut() = Uri::from_static(PROJECTS_ROUTE);
+            let (address, pending) = self
+                .enqueue(&name, Operation::AuthorizeSdk, updates)
+                .await?;
+            drop(reservation);
+            let ResultKind::Authorized(permit) = pending.await.ok()? else {
+                return None;
+            };
+            return forward(req, address, permit).await;
+        }
+        let vault = self.vault.clone();
+        // A scope cannot be granted for an alias that has no stored verified destination.
+        let reservation = tokio::task::spawn_blocking(move || {
+            vault.load(&name).ok()?;
+            Some(reservation)
+        })
+        .await
+        .ok()??;
+        let reply = self.sdk.control(alias, action);
+        drop(reservation);
+        reply
+    }
+
+    async fn forget(&self, alias: String) -> Option<Reply> {
+        let vault = self.vault.clone();
+        let reservation = self.pairings.lock(&alias).await.lock_owned().await;
+        self.sdk.revoke(&Some(alias.clone()))?;
+        let mut seats = self.seats.clone().lock_owned().await;
+        tokio::task::spawn_blocking(move || {
+            let _reservation = reservation;
+            seats.remove(&alias);
+            vault.forget(&alias)
+        })
+        .await
+        .ok()?
+        .ok()?;
+        Some(text("ok".into()))
+    }
+
     pub(super) async fn handle(
         &self,
         mut req: Request<Incoming>,
         local: SocketAddr,
         updates: &Updates,
+        revoke: &mpsc::UnboundedSender<watch::Receiver<()>>,
     ) -> Option<Reply> {
         let route = req
             .uri()
@@ -330,6 +426,10 @@ impl Pool {
             return None;
         }
         let path = route.strip_prefix(name)?;
+        if let Some(action) = SdkAction::parse(req.method(), path) {
+            let name = name.to_owned();
+            return self.handle_sdk(req, name, action, updates, revoke).await;
+        }
         if path == "/pair" && req.method() == Method::POST {
             let name = name.to_owned();
             let bytes = Limited::new(req.into_body(), 512)
@@ -341,19 +441,7 @@ impl Pool {
             return self.pair(name, offer).await;
         }
         if path == "/forget" && req.method() == Method::POST {
-            let alias = name.to_owned();
-            let vault = self.vault.clone();
-            let reservation = self.pairings.lock(&alias).await.lock_owned().await;
-            let mut seats = self.seats.clone().lock_owned().await;
-            tokio::task::spawn_blocking(move || {
-                let _reservation = reservation;
-                seats.remove(&alias);
-                vault.forget(&alias)
-            })
-            .await
-            .ok()?
-            .ok()?;
-            return Some(text("ok".into()));
+            return self.forget(name.to_owned()).await;
         }
         let action = action(req.method(), path)?;
         let alias = name.to_owned();
@@ -444,9 +532,14 @@ mod tests {
                     let updates = updates.clone();
                     async move {
                         assert!(
-                            pool.handle(request, "127.0.0.1:1".parse().unwrap(), &updates)
-                                .await
-                                .is_none()
+                            pool.handle(
+                                request,
+                                "127.0.0.1:1".parse().unwrap(),
+                                &updates,
+                                &mpsc::unbounded_channel().0
+                            )
+                            .await
+                            .is_none()
                         );
                         Ok::<_, std::convert::Infallible>(hyper::Response::new(Full::new(
                             Bytes::new(),
@@ -514,6 +607,186 @@ mod tests {
         .await
         .unwrap();
     }
+    async fn sdk_exchange(
+        pool: Arc<Pool>,
+        method: Method,
+        path: String,
+        body: &'static [u8],
+    ) -> (hyper::StatusCode, Bytes) {
+        use http_body_util::Full;
+        let (client, server) = tokio::io::duplex(8192);
+        let task = tokio::spawn(async move {
+            let svc = hyper::service::service_fn(|request| {
+                let pool = pool.clone();
+                async move {
+                    let (updates, _events) = mpsc::unbounded_channel();
+                    let (revoke, _sdk_uses) = mpsc::unbounded_channel();
+                    let reply = pool
+                        .handle(request, "127.0.0.1:1".parse().unwrap(), &updates, &revoke)
+                        .await
+                        .unwrap_or_else(|| local(super::super::super::identity_login_required()));
+                    Ok::<_, std::convert::Infallible>(reply)
+                }
+            });
+            hyper::server::conn::http1::Builder::new()
+                .keep_alive(false)
+                .serve_connection(hyper_util::rt::TokioIo::new(server), svc)
+                .await
+                .unwrap();
+        });
+        let request = Request::builder()
+            .method(method)
+            .uri(path)
+            .header(header::HOST, "localhost")
+            .body(Full::new(Bytes::from_static(body)))
+            .unwrap();
+        let (response, driver) =
+            crate::client::send_http(client, request, &hyper::client::conn::http1::Builder::new())
+                .await
+                .unwrap();
+        let status = response.status();
+        let body = response.into_body().collect().await.unwrap().to_bytes();
+        driver.await.unwrap().unwrap();
+        task.await.unwrap();
+        (status, body)
+    }
+
+    #[tokio::test]
+    async fn sdk_remote_requires_grant_and_forwards_only_projects_without_revoking_cli() {
+        use crate::local_agent::sdk::{CHECK, GRANT, GrantId, REVOKE};
+        use hyper::StatusCode;
+        use tokio::{
+            io::{AsyncBufReadExt, AsyncWriteExt, BufReader},
+            net::TcpListener,
+        };
+
+        let (_scratch, vault) = RemoteVault::for_test();
+        let upstream = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = RemoteEndpoint::Loopback(upstream.local_addr().unwrap());
+        vault.create("office", &address, [1; 32], [2; 32]).unwrap();
+        let pool = Arc::new(Pool::new(vault));
+        let call = |method, path: &str, body| {
+            sdk_exchange(pool.clone(), method, format!("/remote/office{path}"), body)
+        };
+        assert_eq!(
+            call(Method::GET, CHECK, b"").await.0,
+            StatusCode::UNAUTHORIZED
+        );
+        assert_eq!(
+            call(Method::POST, GRANT, b"not allowed").await.0,
+            StatusCode::UNAUTHORIZED
+        );
+        assert_eq!(call(Method::POST, GRANT, b"").await.0, StatusCode::OK);
+        let (status, grant) = call(Method::GET, CHECK, b"").await;
+        assert_eq!(status, StatusCode::OK);
+        let data = GrantId::parse(std::str::from_utf8(&grant).unwrap().trim_end())
+            .unwrap()
+            .projects_path();
+        assert_eq!(
+            call(Method::GET, &format!("{data}?root=/etc"), b"").await.0,
+            StatusCode::UNAUTHORIZED
+        );
+        assert_eq!(
+            sdk_exchange(
+                pool.clone(),
+                Method::GET,
+                format!("/remote/home{data}"),
+                b""
+            )
+            .await
+            .0,
+            StatusCode::UNAUTHORIZED
+        );
+
+        let (commands, mut rx) = mpsc::channel(2);
+        pool.seats.lock().await.insert(
+            "office".into(),
+            Seat {
+                address: address.clone(),
+                commands,
+                admission: watch::channel(()).0,
+            },
+        );
+        let mut expected = async |sdk| {
+            let command: Command = rx.recv().await.unwrap();
+            if sdk {
+                assert!(matches!(command.operation, Operation::AuthorizeSdk));
+            } else {
+                assert!(matches!(command.operation, Operation::Authorize));
+            }
+            let (done, drain) = oneshot::channel();
+            assert!(
+                command
+                    .reply
+                    .send(ResultKind::Authorized(Permit {
+                        header: HeaderValue::from_static("test-only"),
+                        done,
+                    }))
+                    .is_ok()
+            );
+            let mut socket = BufReader::new(upstream.accept().await.unwrap().0);
+            let mut first = String::new();
+            socket.read_line(&mut first).await.unwrap();
+            assert_eq!(first, "GET /v1/projects HTTP/1.1\r\n");
+            loop {
+                let mut header = String::new();
+                assert_ne!(socket.read_line(&mut header).await.unwrap(), 0);
+                if header == "\r\n" {
+                    break;
+                }
+            }
+            socket.get_mut().write_all(b"HTTP/1.1 200 OK\r\ncontent-length: 15\r\nconnection: close\r\n\r\n{\"projects\":[]}").await.unwrap();
+            drop(socket);
+            assert!(drain.await.is_err());
+        };
+        tokio::time::timeout(std::time::Duration::from_secs(8), async {
+            let ((status, body), ()) = tokio::join!(call(Method::GET, &data, b""), expected(true));
+            assert_eq!(status, StatusCode::OK);
+            assert_eq!(body, Bytes::from_static(br#"{"projects":[]}"#));
+            assert_eq!(call(Method::POST, REVOKE, b"").await.0, StatusCode::OK);
+            assert_eq!(
+                call(Method::GET, &data, b"").await.0,
+                StatusCode::UNAUTHORIZED
+            );
+            let ((status, _), ()) =
+                tokio::join!(call(Method::GET, PROJECTS_ROUTE, b""), expected(false));
+            assert_eq!(status, StatusCode::OK);
+            assert_eq!(call(Method::POST, GRANT, b"").await.0, StatusCode::OK);
+            assert_eq!(call(Method::POST, "/forget", b"").await.0, StatusCode::OK);
+            pool.vault
+                .create("office", &address, [3; 32], [4; 32])
+                .unwrap();
+            assert_eq!(
+                call(Method::GET, CHECK, b"").await.0,
+                StatusCode::UNAUTHORIZED
+            );
+        })
+        .await
+        .unwrap();
+    }
+
+    #[test]
+    fn failed_sdk_renewal_requires_explicit_login() {
+        let mut access = Access::Ready;
+        assert!(access.begin(&Operation::Logout));
+        assert!(access.begin(&Operation::AuthorizeSdk));
+        assert!(!access.begin(&Operation::Authorize));
+        access = Access::Expired;
+        for action in [Operation::Logout, Operation::Login, Operation::Logout] {
+            assert!(access.begin(&action));
+            // No successful login check was received.
+            assert!(!access.begin(&Operation::Authorize));
+            assert!(!access.begin(&Operation::AuthorizeSdk));
+        }
+        assert!(access.begin(&Operation::Login));
+        access.login_checked(true);
+        assert!(access.begin(&Operation::Authorize));
+        assert!(access.begin(&Operation::AuthorizeSdk));
+        assert!(access.begin(&Operation::Login));
+        access.login_checked(false);
+        assert!(!access.begin(&Operation::Authorize));
+    }
+
     #[tokio::test]
     async fn logout_cancels_the_alias_stream_even_if_the_caller_disconnects() {
         let (commands, mut rx) = mpsc::channel(16);

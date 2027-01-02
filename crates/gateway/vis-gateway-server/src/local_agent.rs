@@ -1,5 +1,6 @@
 //! One LOCAL installation, one private endpoint. The socket never carries a ticket.
 mod peer;
+pub(crate) mod sdk;
 use crate::client_proof::enrollment::Target;
 use std::{
     fs, io,

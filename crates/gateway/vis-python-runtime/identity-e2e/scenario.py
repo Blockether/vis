@@ -329,7 +329,8 @@ class ChatRequest(TypedDict, total=False):
 class PythonProbe:
     """Accept only the CPython result from this turn's own tool invocation."""
 
-    def __init__(self) -> None:
+    def __init__(self, agent_path: Path) -> None:
+        self.agent_path = str(agent_path)
         self.lock = Lock()
         self.prompt = ""
         self.reply = ""
@@ -391,7 +392,23 @@ class PythonProbe:
             "the provider was not offered the expected Python tool",
         )
         self.called = True
-        code = f'import sys; print({self.call_id!r} + ":" + sys.implementation.name + ":" + str(6 * 7))'
+        code = f"""import os, shutil, sys
+if shutil.which("vis") or os.path.exists({self.agent_path!r}):
+    raise RuntimeError("operator resources visible to worker")
+try:
+    from blockether.vis import Client, errors
+except ModuleNotFoundError as missing:
+    if missing.name not in ("blockether", "blockether.vis"):
+        raise
+else:
+    try:
+        Client.operator()
+    except (errors.PermissionDenied, errors.TransportError):
+        pass
+    else:
+        raise RuntimeError("worker received operator grant")
+print({self.call_id!r} + ":" + sys.implementation.name + ":" + str(6 * 7))
+"""
         return {
             "tool_calls": [
                 {
@@ -521,9 +538,7 @@ def verify_sdk_and_cli(fixture: pexpect.spawn, installation: Installation) -> No
         raise Failure(f"SDK fixture exited during authentication ({site})") from None
 
 
-def start_personal_turn(
-    browser: Browser, probe: PythonProbe, prompt: str, reply: str
-) -> None:
+def new_personal_session(browser: Browser) -> None:
     browser.run("press", "Escape")
 
     def new_session() -> bool:
@@ -537,6 +552,12 @@ def start_personal_turn(
 
     wait_for(new_session, "missing Personal session action")
     wait_for(lambda: browser.selector(COMPOSER), "new session composer did not appear")
+
+
+def start_personal_turn(
+    browser: Browser, probe: PythonProbe, prompt: str, reply: str
+) -> None:
+    new_personal_session(browser)
     probe.start(prompt, reply)
     browser.run("click", COMPOSER)
     browser.run("type", COMPOSER, prompt)
@@ -726,7 +747,8 @@ def scenario(
             "Authenticate CLI and SDK over HTTP and verify SDK rotation over HTTPS"
         ):
             verify_sdk_and_cli(fixture, installation)
-        with stage("Run the owner's model turn with CPython"):
+        with stage("Grant operator SDK access but deny it to jailed CPython"):
+            grant_sdk(installation)
             start_personal_turn(owner, probe, PROMPT, OWNER_REPLY)
             owner.screenshot("owner-turn.png")
             owner.no_http_failures()
@@ -1056,6 +1078,108 @@ def approve_cli(owner: Browser, remote: RemoteCli) -> None:
     owner.button("Back to People")
 
 
+def grant_sdk(local: Installation, *gateway: str) -> None:
+    args = [*gateway, "sdk", "grant", "projects-read"]
+    with terminal(local.vis, args, local.env) as child:
+        child.expect_exact("Type GRANT to confirm: ")
+        child.sendline("GRANT")
+        child.expect_exact(pexpect.EOF)
+        child.close()
+        require(child.exitstatus == 0, "operator did not grant SDK access")
+
+
+def check_operator(local: Installation, remote: RemoteCli) -> None:
+    # Keep one Python client alive across revoke and regrant. Only stage
+    # markers cross the PTY; no CLI diagnostics or data are recorded.
+    env = dict(local.env, PATH=f"{local.vis.parent}:{local.env['PATH']}")
+    script = """
+from blockether.vis import Client, errors
+
+
+def denied(call):
+    try:
+        call()
+    except errors.PermissionDenied:
+        return
+    raise AssertionError("unexpected SDK access")
+
+
+def populated(client):
+    rows = client.routes.get_projects()["projects"]
+    return next(row for row in rows if row["name"] == "Personal")["session_count"] > 0
+
+
+denied(Client.operator)
+denied(lambda: Client.remote("office"))
+input("DENIED")
+with Client.operator() as local:
+    assert populated(local)
+    denied(local.routes.get_sessions)
+    denied(lambda: Client.remote("office"))
+    input("LOCAL_OK")
+    with Client.remote("office") as remote:
+        assert not populated(remote)
+        input("REMOTE_OK")
+        denied(remote.routes.get_projects)
+        assert populated(local)
+        with Client.remote("office") as fresh:
+            assert not populated(fresh)
+print("SDK_OK")
+"""
+    with terminal(Path(sys.executable), ["-I", "-B", "-c", script], env) as child:
+        child.expect_exact("DENIED")
+        grant_sdk(local)
+        child.sendline("")
+        child.expect_exact("LOCAL_OK")
+        grant_sdk(local, "--gateway", "office")
+        child.sendline("")
+        child.expect_exact("REMOTE_OK")
+        revoke = remote.cli("sdk", "revoke", "projects-read")
+        require(revoke.returncode == 0, "REMOTE SDK revoke failed")
+        remote.status()
+        grant_sdk(local, "--gateway", "office")
+        child.sendline("")
+        child.expect_exact("SDK_OK")
+        child.expect_exact(pexpect.EOF)
+        child.close()
+        require(child.exitstatus == 0, "operator SDK failed")
+
+
+def check_voice(owner: Browser) -> None:
+    owner.open(REMOTE_IDENTITY)
+    owner.see("Personal")
+    new_personal_session(owner)
+    # Hold the microphone prompt. Companion requests a ticket in parallel.
+    # Do not record, fetch an ASR model or export any browser credentials.
+    owner.evaluate("""(() => {
+      navigator.mediaDevices.getUserMedia = () => new Promise(() => {});
+      window.WebSocket = class extends WebSocket {
+        constructor(...args) {
+          super(...args);
+          window.voiceAttempt = true;
+          this.addEventListener('open', () => {
+            const url = new URL(this.url);
+            window.voiceReady = url.protocol === 'wss:' && url.host === location.host
+              && !url.search && this.protocol === 'vis-voice.v1';
+            this.close();
+          });
+        }
+      };
+      return true;
+    })()""")
+    mic = 'button[aria-label="Dictate message"]:enabled'
+    wait_for(lambda: owner.selector(mic), "missing enabled dictation button")
+    owner.button("Dictate message")
+    wait_for(
+        lambda: owner.evaluate("window.voiceAttempt === true") == "true",
+        "Companion did not request a voice socket",
+    )
+    wait_for(
+        lambda: owner.evaluate("window.voiceReady === true") == "true", "no voice WSS"
+    )
+    owner.run("reload")
+
+
 def native_scenario(
     local: Installation, vis: Path, base: Path, owner: Browser, env: dict[str, str]
 ) -> None:
@@ -1100,6 +1224,8 @@ def native_scenario(
                 remote.status()
                 remote.status()
                 remote.check_routing()
+            with stage("Grant and revoke scoped LOCAL and REMOTE operator SDK access"):
+                check_operator(local, remote)
         with stage("Refuse REMOTE CLI while its LOCAL agent is offline"):
             offline = remote.cli("gateway", "status")
             require(
@@ -1111,6 +1237,9 @@ def native_scenario(
             with stage("Restore REMOTE CLI enrollment after restarting LOCAL"):
                 remote.status()
                 remote.check_routing()
+                for target in (local, remote):
+                    result = target.cli("sdk", "check", "projects-read")
+                    require(result.returncode == 3, "SDK grant survived LOCAL restart")
             with stage("Sign out of REMOTE Web without ending REMOTE CLI access"):
                 owner.open(REMOTE_IDENTITY)
                 owner.see("Sign out of Vis")
@@ -1146,6 +1275,8 @@ def native_scenario(
                 remote.refused("forgotten device could still log in", "login")
                 approve_cli(owner, remote)
                 remote.login()
+            with stage("Open Companion dictation over authenticated WSS"):
+                check_voice(owner)
 
 
 @contextmanager
@@ -1266,6 +1397,7 @@ http {
    proxy_next_upstream off;
   }
  }
+ map $http_upgrade $connection_upgrade { default ""; websocket upgrade; }
  map $uri $pairing { default 0; /v1/identity/device/begin 1; }
  server {
   listen 127.0.0.1:8443 ssl;
@@ -1274,7 +1406,8 @@ http {
    proxy_pass http://127.0.0.1:7891;
    proxy_http_version 1.1;
    proxy_set_header Host $http_host;
-   proxy_set_header Connection "";
+   proxy_set_header Upgrade $http_upgrade;
+   proxy_set_header Connection $connection_upgrade;
    proxy_buffering off;
    proxy_next_upstream off;
   }
@@ -1426,7 +1559,7 @@ def exercise(
     installation = Installation(vis, base, env)
     owner = Browser(spel, chromium, work, "owner", env)
     member = Browser(spel, chromium, work, "member", env)
-    probe = PythonProbe()
+    probe = PythonProbe(installation.cli_socket)
     # The HTTP server may print uncaught handler errors. Only stage failures may leave the harness.
     with (
         open(os.devnull, "w") as sink,
@@ -1442,9 +1575,11 @@ def exercise(
                 (base / "gateway" / "host.json").is_file(),
                 "fixture did not create its pinned grant",
             )
-            shutil.copytree(runtimes, installation.home / "runtimes", symlinks=True)
-            (base / "project").mkdir()
-            adapter.configure(base, port, state=installation.home)
+            for root in (base, remote_base):
+                home = root / "home"
+                shutil.copytree(runtimes, home / "runtimes", symlinks=True)
+                (root / "project").mkdir()
+                adapter.configure(root, port, state=home)
         with stage("Exercise both LOCAL gateway boots"):
             scenario(installation, host, owner, member, probe, args.restarts)
         with stage("Exercise REMOTE Native CLI using the separate LOCAL agent"):

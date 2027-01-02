@@ -1,9 +1,13 @@
 //! One verified command per stream. Admission and session rechecks use the gateway itself.
 mod remote;
+mod sdk;
 use super::{Gateway, Header, IdentityConnection, Peer, TokioIo, answer, identity, ingress, voice};
 use crate::{
     client_proof::native::NativeClient,
-    local_agent::{Device, Listener},
+    local_agent::{
+        Device, Listener,
+        sdk::{Action as SdkAction, PREFIX as SDK_PREFIX, PROJECTS_ROUTE},
+    },
 };
 use hyper::{Request, body::Incoming, service::service_fn};
 use std::{net::SocketAddr, sync::Arc, time::Duration};
@@ -20,21 +24,34 @@ const DATA_SLOTS: usize = 16;
 
 fn control(method: &hyper::Method, path: &str) -> bool {
     *method == hyper::Method::POST
-        && path
-            .strip_prefix("/remote/")
-            .and_then(|route| route.split_once('/'))
-            .is_some_and(|(alias, command)| {
-                crate::local_agent::valid_alias(alias) && matches!(command, "logout" | "forget")
-            })
+        && (path == crate::local_agent::sdk::REVOKE
+            || path
+                .strip_prefix("/remote/")
+                .and_then(|route| route.split_once('/'))
+                .is_some_and(|(alias, command)| {
+                    crate::local_agent::valid_alias(alias)
+                        && (matches!(command, "logout" | "forget")
+                            || command == crate::local_agent::sdk::REVOKE.trim_start_matches('/'))
+                }))
 }
 
 #[test]
-fn reserve_only_admits_remote_shutdown() {
+fn reserve_only_admits_remote_shutdown_and_sdk_revocation() {
     use hyper::Method;
     assert!(control(&Method::POST, "/remote/office/logout"));
     assert!(control(&Method::POST, "/remote/office/forget"));
     assert!(!control(&Method::POST, "/remote/office/v1/logout"));
     assert!(!control(&Method::GET, "/remote/office/logout"));
+    assert!(control(&Method::POST, crate::local_agent::sdk::REVOKE));
+    assert!(control(
+        &Method::POST,
+        "/remote/office/sdk/projects-read/revoke"
+    ));
+    assert!(!control(&Method::POST, crate::local_agent::sdk::GRANT));
+    assert!(!control(
+        &Method::POST,
+        "/remote/office/sdk/projects-read/grant"
+    ));
 }
 
 pub(super) async fn serve(
@@ -121,9 +138,11 @@ pub(super) async fn serve(
         let remotes = remotes.clone();
         tasks.spawn(async move {
             let (updates, mut events) = tokio::sync::mpsc::unbounded_channel();
+            let (revoke, mut sdk_uses) = tokio::sync::mpsc::unbounded_channel();
             let service = service_fn(move |mut request: Request<Incoming>| {
                 let remotes = remotes.clone();
                 let updates = updates.clone();
+                let revoke = revoke.clone();
                 let (mut access, gateway, requested, voice) = (
                     access.clone(),
                     gateway.clone(),
@@ -142,9 +161,30 @@ pub(super) async fn serve(
                     if request.uri().path().starts_with("/remote/") {
                         let _ = updates.send(None);
                         return Ok(remotes
-                            .handle(request, address, &updates)
+                            .handle(request, address, &updates, &revoke)
                             .await
                             .unwrap_or_else(|| remote::local(super::identity_login_required())));
+                    }
+                    if request.uri().path().starts_with(SDK_PREFIX) {
+                        let action = request.uri().path_and_query().and_then(|route| {
+                            SdkAction::parse(request.method(), route.as_str())
+                        });
+                        let Some(action) = action.filter(|_| sdk::bodyless(&request)) else {
+                            return Ok(remote::local(super::identity_login_required()));
+                        };
+                        if let SdkAction::ProjectsList(id) = action {
+                            let Some(permit) = remotes.sdk.admit(&None, id) else {
+                                return Ok(remote::local(super::identity_login_required()));
+                            };
+                            if revoke.send(permit).is_err() {
+                                return Ok(remote::local(super::identity_login_required()));
+                            }
+                            *request.uri_mut() = hyper::Uri::from_static(PROJECTS_ROUTE);
+                        } else {
+                            let _ = updates.send(None);
+                            return Ok(remotes.sdk.control(None, action)
+                                .unwrap_or_else(|| remote::local(super::identity_login_required())));
+                        }
                     }
                     if !request.uri().path().starts_with("/v1/")
                         || request.uri().path().starts_with("/v1/identity/")
@@ -190,7 +230,16 @@ pub(super) async fn serve(
                 }
                 std::future::pending::<()>().await;
             };
+            let revoked = async move {
+                if let Some(mut grant) = sdk_uses.recv().await {
+                    let _ = grant.changed().await;
+                } else {
+                    std::future::pending::<()>().await;
+                }
+            };
             tokio::select! {
+                biased;
+                _ = revoked => {},
                 _ = cancelled => {},
                 _ = tokio::time::timeout(Duration::from_secs(if control_only { 10 } else { 240 }), connection) => {},
             }

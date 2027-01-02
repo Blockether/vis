@@ -1,9 +1,18 @@
 // CLI help text and command specifications.
 use super::{
     Arg, AutomationAction, Automations, GatewayCommand, Kind, LocalCommand, Mcp, McpAction,
-    McpServers, Name, Plugin, Projects, Providers, Run, Runtime, SessionAction, Sessions, Spec,
-    Speech,
+    McpServers, Name, Plugin, Projects, Providers, Run, Runtime, SdkCommand, SessionAction,
+    Sessions, Spec, Speech,
 };
+
+const SDK_SCOPE: &[Arg] = &[Arg {
+    name: Name::Scope,
+    doc: "SDK scope (projects-read).",
+    kind: Kind::Text,
+    flag: false,
+    required: true,
+    variadic: false,
+}];
 
 const PANEL: Arg = Arg {
     name: Name::Panel,
@@ -664,6 +673,58 @@ pub(super) const SPECS: &[Spec] = &[
         run: None,
         args: &[],
         examples: &["vis-agent gateway start"],
+    },
+    Spec {
+        path: &["sdk"],
+        doc: "Authorize operator SDK access in a protected LOCAL installation.",
+        usage: Some("vis [--gateway ALIAS] sdk <grant|revoke|check|projects-list> [args...]"),
+        raw: false,
+        run: None,
+        args: &[],
+        examples: &[],
+    },
+    Spec {
+        path: &["sdk", "grant"],
+        doc: "Authorize a scope for this gateway in the foreground terminal.",
+        usage: None,
+        raw: false,
+        run: Some(Run::Gateway(GatewayCommand::Sdk(SdkCommand::Grant))),
+        args: SDK_SCOPE,
+        examples: &[],
+    },
+    Spec {
+        path: &["sdk", "revoke"],
+        doc: "Revoke the scope without changing CLI access.",
+        usage: None,
+        raw: false,
+        run: Some(Run::Gateway(GatewayCommand::Sdk(SdkCommand::Revoke))),
+        args: SDK_SCOPE,
+        examples: &[],
+    },
+    Spec {
+        path: &["sdk", "check"],
+        doc: "Print the current grant ID for a scope.",
+        usage: None,
+        raw: false,
+        run: Some(Run::Gateway(GatewayCommand::Sdk(SdkCommand::Check))),
+        args: SDK_SCOPE,
+        examples: &[],
+    },
+    Spec {
+        path: &["sdk", "projects-list"],
+        doc: "List projects as JSON with the current projects-read grant ID.",
+        usage: None,
+        raw: false,
+        run: Some(Run::Gateway(GatewayCommand::Sdk(SdkCommand::ProjectsList))),
+        args: &[Arg {
+            name: Name::Id,
+            doc: "Grant ID returned by sdk check projects-read.",
+            kind: Kind::Text,
+            flag: false,
+            required: true,
+            variadic: false,
+        }],
+        examples: &[],
     },
     Spec {
         path: &["web"],

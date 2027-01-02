@@ -53,6 +53,27 @@ on objects registered with `Plugin.expose`. The worker rejects sync tools at bin
   images or WAV audio through `client.routes.post_systemone`.
 - [Documentation](https://vis.blockether.com) — browse all guides and reference pages.
 
+## Read projects as an operator
+
+This is separate from `Client.local()`. It never starts a gateway. Unlock
+LOCAL and put its trusted `vis` executable on an absolute `PATH` entry.
+In a trusted operator terminal, run `vis sdk grant projects-read` for LOCAL
+or `vis --gateway office sdk grant projects-read` for a paired REMOTE alias.
+Confirm the scope. It applies to trusted scripts on this host, not just one
+Python process. Keep model workers isolated from the CLI and its agent.
+
+```python
+from blockether.vis import Client
+
+with Client.remote("office") as client:  # Client.operator() for LOCAL
+    projects = client.routes.get_projects()
+```
+
+Only project listing is authorized. For asyncio use `async with await
+AsyncClient.remote("office")` or `async with await AsyncClient.operator()`.
+Use `sdk revoke projects-read` with the same gateway selection to end SDK
+access without ending CLI access. Restarting LOCAL clears grants.
+
 ## Shell input and output
 
 With a client bound to a session, keep a pipe open with `is_stdin_open=True`.

@@ -535,6 +535,18 @@ impl Login {
         tokio::time::timeout(ANSWER, work).await.ok()?
     }
 
+    /// A media ticket delegates to this exact device and login, not to the next
+    /// login of the device. Use the same freshness bound as other open answers.
+    pub(super) async fn is_media_owner(&self) -> bool {
+        self.checked().await == Some(Entrant::Owner)
+    }
+
+    pub(super) async fn owner_media_ended(&self) {
+        while self.is_media_owner().await {
+            tokio::time::sleep(CHECK).await;
+        }
+    }
+
     /// End an open answer when the login ends.
     /// `since` is the start of its last good check.
     pub(crate) fn guard(self, entrant: Entrant, body: Body, since: std::time::Instant) -> Body {

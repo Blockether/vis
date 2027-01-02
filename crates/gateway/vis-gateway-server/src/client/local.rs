@@ -112,6 +112,74 @@ pub(super) fn pair(endpoint: &Endpoint, alias: &str) -> io::Result<Output> {
     )))
 }
 
+fn approve_sdk(target: &str) -> io::Result<()> {
+    use crate::identity_files::protection::host::password::terminal::hidden_input;
+
+    let prompt = format!(
+        "Allow trusted host SDKs to list projects on {target} until revoked or LOCAL stops.\r\nType GRANT to confirm: "
+    );
+    let consent = hidden_input(prompt.as_bytes(), false)
+        .map_err(|_| argument("SDK grant requires a foreground terminal."))?;
+    if consent.as_slice() != b"GRANT" {
+        return Err(argument("SDK grant not confirmed."));
+    }
+    Ok(())
+}
+
+pub(super) fn sdk(
+    endpoint: &Endpoint,
+    globals: &Globals,
+    command: vis_cli::SdkCommand,
+    args: &Arguments,
+) -> io::Result<Output> {
+    use crate::local_agent::sdk::{CHECK, GRANT, GrantId, PROJECTS_READ, REVOKE};
+    use vis_cli::SdkCommand;
+
+    if command != SdkCommand::ProjectsList && args.value(Name::Scope) != Some(PROJECTS_READ) {
+        return Err(argument("SDK scope must be projects-read."));
+    }
+    let data;
+    let (method, path) = match command {
+        SdkCommand::Grant => {
+            approve_sdk(globals.gateway.as_deref().unwrap_or("LOCAL"))?;
+            (Method::POST, GRANT)
+        }
+        SdkCommand::Revoke => (Method::POST, REVOKE),
+        SdkCommand::Check => (Method::GET, CHECK),
+        SdkCommand::ProjectsList => {
+            data = args
+                .value(Name::Id)
+                .and_then(GrantId::parse)
+                .ok_or_else(|| argument("Invalid SDK grant ID."))?
+                .projects_path();
+            (Method::GET, data.as_str())
+        }
+    };
+    let reply = endpoint.exchange(
+        method,
+        path,
+        None,
+        SLOW,
+        super::ANSWER_LIMIT,
+        "application/json",
+    )?;
+    if matches!(
+        reply.status,
+        hyper::StatusCode::UNAUTHORIZED | hyper::StatusCode::FORBIDDEN
+    ) {
+        return Ok(Output {
+            code: 3,
+            ..Output::user_error("SDK authorization denied.")
+        });
+    }
+    if !reply.status.is_success() {
+        return Err(http_error(reply.status, Some("SDK request failed.")));
+    }
+    let stdout =
+        std::str::from_utf8(&reply.body).map_err(|_| io::Error::other("Invalid SDK reply."))?;
+    Ok(Output::stdout(stdout))
+}
+
 fn comparison_code(body: &[u8]) -> io::Result<&str> {
     std::str::from_utf8(body)
         .ok()

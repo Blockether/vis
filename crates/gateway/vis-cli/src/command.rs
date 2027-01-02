@@ -18,6 +18,16 @@ pub enum GatewayCommand {
     Automations(Automations),
     Providers(Providers),
     Mcp(Mcp),
+    Sdk(SdkCommand),
+}
+
+/// The verified agent's narrow operator SDK interface.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum SdkCommand {
+    Grant,
+    Revoke,
+    Check,
+    ProjectsList,
 }
 
 /// A command that this process runs itself.

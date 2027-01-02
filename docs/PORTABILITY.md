@@ -101,15 +101,20 @@ not replace Vis device approval. Do not share an origin with another app.
    Keep request paths, queries, `Host`, `Origin` and `Authorization` intact.
    Do not derive the origin from forwarding headers. Disable caching, retries,
    redirects and response buffering. Allow long idle intervals for SSE.
-   Example nginx location inside a dedicated TLS virtual host:
+   Allow WebSocket upgrades for voice. Example nginx configuration:
 
    ```nginx
+   # In http:
+   map $http_upgrade $connection_upgrade { default ""; websocket upgrade; }
+
+   # Inside the dedicated TLS server:
    location / {
        access_log off;
        proxy_pass http://127.0.0.1:7891;
        proxy_http_version 1.1;
        proxy_set_header Host $http_host;
-       proxy_set_header Connection "";
+       proxy_set_header Upgrade $http_upgrade;
+       proxy_set_header Connection $connection_upgrade;
        proxy_set_header Forwarded "";
        proxy_set_header X-Forwarded-Host "";
        proxy_set_header X-Forwarded-Proto "";
@@ -125,9 +130,10 @@ not replace Vis device approval. Do not share an origin with another app.
    Expect HTTP 200, not a redirect. Health is public; confirm a signed login,
    project listing and a streaming turn separately. On a host or origin
    refusal, check the forwarded authority and advertised port. Never relax
-   ingress checks. Identity browser voice WSS is unsupported: the browser upgrade
-   cannot set the required Authorization header. The CLI agent does not
-   forward WebSocket upgrades. Do not remove authentication to enable voice.
+   ingress checks. For voice, verify a 101 upgrade over WSS. Companion requests
+   a short-lived, single-use media ticket over authenticated HTTPS. Preserve
+   `Sec-WebSocket-Protocol` but never log it. Do not put tickets in URLs.
+   The CLI agent does not forward WebSocket upgrades.
 
 #### Tailscale Serve instead of nginx
 
@@ -150,12 +156,29 @@ dedicated listener run `tailscale serve --https=443 off`, then check status.
 For nginx remove the dedicated route instead. Removing a route does not revoke
 a paired device. Revoke it separately in Companion.
 
+### Operator SDK through LOCAL
+
+Use a trusted operator environment with the pinned `vis` executable on an
+absolute `PATH` entry. Unlock LOCAL and pair any REMOTE alias first. Confirm
+`vis sdk grant projects-read` in the terminal for LOCAL or
+`vis --gateway office sdk grant projects-read` for that alias. Each grant
+permits trusted scripts on the operator host to read `GET /v1/projects`
+only. It does not isolate mutually untrusted scripts under one account.
+Keep the executable and agent inaccessible to model runtimes.
+
+Use `Client.operator()` or `Client.remote("office")`. The SDK runs the CLI
+without a shell. Only a non-secret grant ID and project data reach Python.
+Closing the client releases its handle. Revoke with `vis sdk revoke projects-read`
+or `vis --gateway office sdk revoke projects-read`. CLI access continues.
+Restarting LOCAL clears grants. Regranting requires a new SDK client.
+REMOTE CLI logout is not an SDK revoke. If the shared REMOTE session fails
+renewal, sign in again with `vis --gateway office gateway login`.
+
 ### REMOTE clients
 
-The Native SDK needs a trusted host pinned to the same canonical origin and
-identities. The host verifies TLS and owns keys and tickets. Identity E2E
-uses a test host to check login, renewal and logout through a TLS proxy.
-It does not provision a production host.
+For custom `Client.native()` integrations, supply a trusted host pinned to the
+same canonical origin and identities. It verifies TLS and owns keys and tickets.
+Identity E2E also checks renewal and logout with a dedicated test host.
 
 For REMOTE CLI, unlock LOCAL on the client. Companion copies its HTTPS
 origin or the numeric loopback address and port for HTTP. Check the first field of the

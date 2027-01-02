@@ -34,6 +34,7 @@ from blockether.vis import _binding, errors
 from blockether.vis._backend import _proxy
 from blockether.vis._backend._native import NativeBackend, finish_worker
 from blockether.vis._backend._native_auth import Session as NativeSession
+from blockether.vis._backend._operator import OperatorSession, remote_alias
 from blockether.vis._backend._route_methods import AsyncRoutes, Routes
 from blockether.vis._backend._routes import RouteRequest, _task_reader
 from blockether.vis._backend._service import _HOST, _Record, _targets
@@ -511,6 +512,20 @@ class Client(_Client):
     _flavor = "sync"
 
     @classmethod
+    def operator(cls, *, timeout: float = 30, name: str | None = None) -> Self:
+        """Use the LOCAL projects-read grant of the unlocked LOCAL agent."""
+        session = OperatorSession(None, timeout)
+        return cls(NativeBackend.login(session, timeout, _name(name)))
+
+    @classmethod
+    def remote(
+        cls, alias: str, *, timeout: float = 30, name: str | None = None
+    ) -> Self:
+        """Use the REMOTE projects-read grant of the unlocked LOCAL agent."""
+        session = OperatorSession(remote_alias(alias), timeout)
+        return cls(NativeBackend.login(session, timeout, _name(name)))
+
+    @classmethod
     def native(
         cls, session: NativeSession, *, timeout: float = 30, name: str | None = None
     ) -> Self:
@@ -611,6 +626,30 @@ class AsyncClient(_Client):
     """Use Vis from an asyncio script. Import shared operations from `blockether.vis.aio`."""
 
     _flavor = "async"
+
+    @classmethod
+    async def operator(cls, *, timeout: float = 30, name: str | None = None) -> Self:
+        """Use the LOCAL projects-read grant of the unlocked LOCAL agent."""
+        session = OperatorSession(None, timeout)
+        return cls(
+            await finish_worker(
+                lambda: NativeBackend.login(session, timeout, _name(name)),
+                abandon=NativeBackend.close,
+            )
+        )
+
+    @classmethod
+    async def remote(
+        cls, alias: str, *, timeout: float = 30, name: str | None = None
+    ) -> Self:
+        """Use the REMOTE projects-read grant of the unlocked LOCAL agent."""
+        session = OperatorSession(remote_alias(alias), timeout)
+        return cls(
+            await finish_worker(
+                lambda: NativeBackend.login(session, timeout, _name(name)),
+                abandon=NativeBackend.close,
+            )
+        )
 
     @classmethod
     async def native(

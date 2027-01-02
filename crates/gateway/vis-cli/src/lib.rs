@@ -23,7 +23,7 @@ use std::io::{self, Write};
 pub use arguments::Arguments;
 pub use command::{
     AutomationAction, Automations, GatewayCommand, LocalCommand, Mcp, McpAction, McpServers,
-    Plugin, Projects, Providers, Runtime, SessionAction, Sessions, Speech,
+    Plugin, Projects, Providers, Runtime, SdkCommand, SessionAction, Sessions, Speech,
 };
 pub use name::Name;
 

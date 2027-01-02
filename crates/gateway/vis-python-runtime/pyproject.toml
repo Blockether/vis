@@ -11,6 +11,8 @@ dependencies = ["vis-agent"]
 dev = [
   # sdk/hatch_build.py imports it. Pyright needs the types.
   "hatchling>=1.27",
+  # Match the isolated Identity E2E runner.
+  "pexpect==4.9.0",
   # test/package_prepare_test.py imports pip.
   "pip",
   # The version in .github/workflows/ci.yml.

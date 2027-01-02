@@ -12,7 +12,7 @@ import type { ClientCalls, ClientLease, ClientExtensions, PluginCatalog, PluginC
 import { ObjectUrl } from './object-url';
 import { hasPasteFence } from './paste';
 import { getSpeechPrefs } from './storage';
-import { identityLogin, isMemberAt, readerAt, scopeAt, signedFetch, within } from './identity-transport';
+import { identityLogin, isMemberAt, readerAt, scopeAt, signedFetch, signedOut, within } from './identity-transport';
 import { privateLinkRoute, type PrivateLinkRoute } from './private-links';
 import {
   SPEECH_JOB_EVENT, TURN_EXECUTION_TERMINAL,
@@ -2487,6 +2487,10 @@ export class GatewayClient {
   }
 
   liveVoiceMediaUrl(path: string): string {
+    // The start response is a capability to open media. Do not use it after
+    // logout or a change of the signed-in browser scope.
+    if (this.isSignedIn && (signedOut() || scopeAt(this.base) !== this.scope))
+      throw new GatewayError(401, 'Sign in again to open voice.');
     const base = new URL(this.base, window.location.href);
     if (!path.startsWith('/v1/sessions/')) throw new Error('Invalid voice media address.');
     const url = new URL(`${this.base}${path}`, window.location.href);

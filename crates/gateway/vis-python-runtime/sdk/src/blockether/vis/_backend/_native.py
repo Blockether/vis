@@ -14,6 +14,7 @@ from typing import TYPE_CHECKING, NotRequired, Self, TypedDict, TypeVar, Unpack
 
 from blockether.vis import errors
 from blockether.vis._backend._native_auth import Denied, Session
+from blockether.vis._backend._operator import OperatorSession
 from blockether.vis._backend._routes import RouteBackend, RouteRequest
 from blockether.vis._backend._transport import CallOptions, Response, _duration
 from blockether.vis._backend.gateway import _Frames, check_status, resolve
@@ -125,7 +126,11 @@ class NativeBackend(RouteBackend):
     _reconnect_streams = False
 
     def __init__(
-        self, session: Session, generation: object, timeout: float, name: str
+        self,
+        session: Session | OperatorSession,
+        generation: object,
+        timeout: float,
+        name: str,
     ) -> None:
         self._session = session
         self._generation = generation
@@ -136,7 +141,9 @@ class NativeBackend(RouteBackend):
         self._client_extensions: dict[str, ClientExtensions] = {}
 
     @classmethod
-    def login(cls, session: Session, timeout: float, name: str) -> Self:
+    def login(
+        cls, session: Session | OperatorSession, timeout: float, name: str
+    ) -> Self:
         timeout = _duration(timeout)
         with _host_errors():
             generation = session.login()
@@ -215,6 +222,8 @@ class NativeBackend(RouteBackend):
     ) -> bytes:
         document = compact_json_bytes(payload)
         with _host_errors():
+            if isinstance(self._session, OperatorSession):
+                raise Denied
             raw = self._session.dispatch(self._generation, operation, document)
         if type(raw) is not bytes:
             raise errors.ProtocolError("invalid native gateway response")
@@ -223,11 +232,19 @@ class NativeBackend(RouteBackend):
     def request(
         self, method: str, route: str, **options: Unpack[CallOptions]
     ) -> Response:
-        return _response(
-            self._dispatch_host(
-                _Operation.REQUEST, self._prepare(method, route, options)
-            )
-        )
+        request = self._prepare(method, route, options)
+        if isinstance(self._session, OperatorSession):
+            with _host_errors():
+                if (
+                    method != "GET"
+                    or request["target"] != "/v1/projects"
+                    or request["content"]
+                ):
+                    raise Denied
+                return self._session.projects(
+                    self._generation, request["timeout_ms"] / 1000
+                )
+        return _response(self._dispatch_host(_Operation.REQUEST, request))
 
     async def arequest(
         self, method: str, route: str, **options: Unpack[CallOptions]

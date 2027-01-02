@@ -461,6 +461,28 @@ impl Endpoint {
         }
     }
 
+    fn allows_agent_route(&self, method: &Method, path: &str) -> bool {
+        let route = path.split('?').next().unwrap_or_default();
+        let data = route.starts_with("/v1/")
+            && !matches!(route, "/v1/clients" | "/v1/identity")
+            && !route.starts_with("/v1/clients/")
+            && !route.starts_with("/v1/identity/");
+        #[cfg(all(
+            feature = "identity-bootstrap",
+            any(target_os = "macos", target_os = "linux")
+        ))]
+        let sdk = crate::local_agent::sdk::Action::parse(method, path).is_some();
+        #[cfg(not(all(
+            feature = "identity-bootstrap",
+            any(target_os = "macos", target_os = "linux")
+        )))]
+        let sdk = false;
+        let remote_control = self.is_named_remote()
+            && *method == Method::POST
+            && matches!(path, "/pair" | "/login" | "/logout" | "/forget");
+        data || remote_control || sdk
+    }
+
     fn http_request(
         &self,
         method: Method,
@@ -468,18 +490,8 @@ impl Endpoint {
         body: Option<(&str, Bytes)>,
         accept: &str,
     ) -> io::Result<Request<Full<Bytes>>> {
-        if self.is_local_agent() {
-            let route = path.split('?').next().unwrap_or_default();
-            let data = route.starts_with("/v1/")
-                && !matches!(route, "/v1/clients" | "/v1/identity")
-                && !route.starts_with("/v1/clients/")
-                && !route.starts_with("/v1/identity/");
-            let remote_control = self.is_named_remote()
-                && method == Method::POST
-                && matches!(path, "/pair" | "/login" | "/logout" | "/forget");
-            if !data && !remote_control {
-                return Err(argument("This route is unavailable through LOCAL CLI."));
-            }
+        if self.is_local_agent() && !self.allows_agent_route(&method, path) {
+            return Err(argument("This route is unavailable through LOCAL CLI."));
         }
         let target = format!("{}{path}", self.prefix);
         let min = if matches!(
@@ -1025,6 +1037,24 @@ fn live_endpoint(globals: &Globals, args: &Arguments) -> io::Result<Endpoint> {
     Ok(Target::new(&options)?.start(globals)?.0)
 }
 
+fn sdk_command(
+    globals: &Globals,
+    command: vis_cli::SdkCommand,
+    args: &Arguments,
+) -> io::Result<Output> {
+    #[cfg(all(
+        feature = "identity-bootstrap",
+        any(target_os = "macos", target_os = "linux")
+    ))]
+    if let Some(endpoint) = Endpoint::local(globals, args)? {
+        return local::sdk(&endpoint, globals, command, args);
+    }
+    let _ = (globals, command, args);
+    Err(argument(
+        "SDK access requires the verified LOCAL executable.",
+    ))
+}
+
 fn execute(
     globals: &Globals,
     command: GatewayCommand,
@@ -1093,6 +1123,7 @@ fn execute(
             remote_control_command(globals, args, "/forget")?;
             Ok(Output::stdout("Forgot REMOTE alias.\n"))
         }
+        GatewayCommand::Sdk(command) => sdk_command(globals, command, args),
         GatewayCommand::Status => status_command(globals, args),
         GatewayCommand::Stop => stop_command(globals, args),
         GatewayCommand::Desktop => {

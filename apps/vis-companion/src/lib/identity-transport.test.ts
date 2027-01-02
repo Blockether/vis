@@ -78,6 +78,43 @@ it('discards an ordinary response arriving after logout began', async () => {
   await expect(signedFetch('/v1/settings', {})).rejects.toThrow('Session changed');
 });
 
+it('starts dictation with the login, then opens WSS with only the media ticket', async () => {
+  const client = (await openTab())();
+  const sid = 'session';
+  const media = `/v1/sessions/${sid}/voice/live/voice/media`;
+  const mediaTicket = 't'.repeat(43);
+  const fallback = gateway.getMockImplementation()!;
+  gateway.mockImplementation(async (input, init) => {
+    const call = gatewayCall(input, init);
+    if (call.route === 'startDictation') {
+      expect(call.params.sid).toBe(sid);
+      expect(call.headers.get('authorization')).toMatch(/^Vis-Identity /);
+      return Response.json({ media_path: media, ticket: mediaTicket }, { status: 201 });
+    }
+    return fallback(input, init);
+  });
+  const handshakes: [string, string[]][] = [];
+  class Socket {
+    onopen: (() => void) | null = null;
+    constructor(url: string, protocols: string[]) {
+      handshakes.push([url, protocols]);
+      queueMicrotask(() => this.onopen?.());
+    }
+  }
+  vi.stubGlobal('WebSocket', Socket);
+  try {
+    await client.openDictation(sid);
+    expect(handshakes).toEqual([[`wss://${location.host}${media}`, ['vis-voice.v1', `vis-ticket.${mediaTicket}`]]]);
+    const { LOGIN_BOUNDARY } = await import('./identity-transport');
+    localStorage.setItem(LOGIN_BOUNDARY, 'closing:');
+    expect(() => client.liveVoiceMediaUrl(media)).toThrow('Sign in again');
+    await expect(client.openDictation(sid)).rejects.toThrow('Session changed');
+    expect(handshakes).toHaveLength(1);
+  } finally {
+    gateway.mockImplementation(fallback);
+  }
+});
+
 it('signs the requests of the ordinary client with one login', async () => {
   const client = (await openTab())();
   await Promise.all([client.decisionModels(), client.generationModels()]);

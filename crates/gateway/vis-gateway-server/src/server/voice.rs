@@ -42,8 +42,55 @@ use crate::store::NativeStore;
 const LEASE: Duration = Duration::from_secs(15);
 const RETENTION: Duration = Duration::from_secs(300);
 const MAX_SESSIONS: usize = 16;
+#[cfg(all(
+    feature = "identity-bootstrap",
+    any(target_os = "macos", target_os = "linux")
+))]
+const LOGIN_ENDED: &str = "login_ended";
 const PATH_PREFIX: &str = "/v1/sessions/";
 const PATH_MARKER: &str = "/voice/live/";
+
+#[cfg(all(
+    feature = "identity-bootstrap",
+    any(target_os = "macos", target_os = "linux")
+))]
+use super::identity::Login;
+
+#[cfg(all(
+    feature = "identity-bootstrap",
+    any(target_os = "macos", target_os = "linux")
+))]
+#[derive(Clone)]
+pub(super) enum Access {
+    Legacy,
+    Owner(Login),
+    Ticket,
+    Denied,
+}
+
+#[cfg(all(
+    feature = "identity-bootstrap",
+    any(target_os = "macos", target_os = "linux")
+))]
+tokio::task_local! {
+    static ACCESS: Access;
+}
+
+#[cfg(all(
+    feature = "identity-bootstrap",
+    any(target_os = "macos", target_os = "linux")
+))]
+pub(super) async fn with_access<T>(access: Access, run: impl Future<Output = T>) -> T {
+    ACCESS.scope(access, run).await
+}
+
+#[cfg(all(
+    feature = "identity-bootstrap",
+    any(target_os = "macos", target_os = "linux")
+))]
+fn access() -> Access {
+    ACCESS.try_with(Clone::clone).unwrap_or(Access::Legacy)
+}
 
 /// The recognizer knows only the primary subtag. No tag and `auto` leave the choice to it.
 fn asr_language(tag: &str) -> SpeechLanguage {
@@ -71,6 +118,11 @@ struct Lease {
     ticket_tag: hmac::Tag,
     ticket_until: Instant,
     admission: TicketAdmission,
+    #[cfg(all(
+        feature = "identity-bootstrap",
+        any(target_os = "macos", target_os = "linux")
+    ))]
+    login: Option<Login>,
     active: AtomicBool,
     deadline: Lock<Instant>,
     closed: watch::Sender<Option<(&'static str, Instant)>>,
@@ -116,6 +168,19 @@ impl Lease {
             true
         }) {
             close_state(&mut self.state.lock());
+        }
+    }
+
+    fn started(&self, client_id: String, ticket: String) -> VoiceLiveStart {
+        let (sid, id) = (&self.sid, &self.id);
+        VoiceLiveStart {
+            voice_session_id: id.as_str().into(),
+            client_id,
+            media_path: format!("{PATH_PREFIX}{sid}{PATH_MARKER}{id}/media"),
+            ticket,
+            state: self.state(),
+            limits: self.limits,
+            capabilities: self.capabilities.clone(),
         }
     }
 
@@ -180,6 +245,24 @@ impl Registry {
             .cloned()
     }
 
+    // Called with the registry locked so parallel starts cannot take the same slot.
+    fn check_capacity(
+        rows: &BTreeMap<String, Arc<Lease>>,
+        dictation: bool,
+    ) -> Result<(), ApiError> {
+        if rows.values().any(|row| {
+            (!dictation || !row.dictation) && (row.live() || row.active.load(Ordering::SeqCst))
+        }) {
+            return Err(refusal(409, "voice_busy"));
+        }
+        if rows.len() >= MAX_SESSIONS
+            || (dictation && rows.values().filter(|row| row.dictation).count() >= 4)
+        {
+            return Err(refusal(429, "voice_session_limit"));
+        }
+        Ok(())
+    }
+
     pub(super) async fn stop(&self) {
         for lease in self.sessions.lock().values() {
             lease.close("gateway_stopped");
@@ -209,11 +292,36 @@ impl Registry {
         self.media.lock().spawn(async move {
             let guard = Attachment(lease.clone());
             if let Ok(Ok(socket)) = tokio::time::timeout(LEASE, request.transport).await {
-                if lease.dictation {
-                    dictation::run(TokioIo::new(socket), lease, port).await;
-                } else {
-                    media::run(TokioIo::new(socket), lease, port, gateway, store, record).await;
+                let run = async {
+                    if lease.dictation {
+                        dictation::run(TokioIo::new(socket), lease.clone(), port).await;
+                    } else {
+                        media::run(
+                            TokioIo::new(socket),
+                            lease.clone(),
+                            port,
+                            gateway,
+                            store,
+                            record,
+                        )
+                        .await;
+                    }
+                };
+                #[cfg(all(
+                    feature = "identity-bootstrap",
+                    any(target_os = "macos", target_os = "linux")
+                ))]
+                if let Some(login) = &lease.login {
+                    // Drop the transport immediately. Polling a cancelled worker even
+                    // once more can complete a pending transcript or audio write.
+                    tokio::select! {
+                        biased;
+                        () = login.owner_media_ended() => lease.close(LOGIN_ENDED),
+                        () = run => {}
+                    }
+                    return;
                 }
+                run.await;
             }
             drop(guard);
         });
@@ -233,38 +341,54 @@ fn refusal(status: u16, code: &'static str) -> ApiError {
     ApiError::new(status, code, "Live voice is not available for this request")
 }
 
+struct IssuedTicket {
+    value: String,
+    key: hmac::Key,
+    tag: hmac::Tag,
+}
+
+impl IssuedTicket {
+    fn issue() -> Result<Self, ApiError> {
+        let mut raw = [0; 32];
+        let mut secret = [0; 32];
+        if !NativeRandom.fill(&mut raw) || !NativeRandom.fill(&mut secret) {
+            return Err(start_failed());
+        }
+        let value = base64_encode(&raw)
+            .trim_end_matches('=')
+            .replace('+', "-")
+            .replace('/', "_");
+        let key = hmac::Key::new(hmac::HMAC_SHA256, &secret);
+        let tag = hmac::sign(&key, digest(&SHA256, value.as_bytes()).as_ref());
+        Ok(Self { value, key, tag })
+    }
+}
+
+fn start_failed() -> ApiError {
+    refusal(500, "voice_start_failed")
+}
+
 impl VoiceMedia for Registry {
     fn start(&self, request: LiveStart) -> ApiFuture<'_, VoiceLiveStart> {
         Box::pin(async move {
+            #[cfg(all(
+                feature = "identity-bootstrap",
+                any(target_os = "macos", target_os = "linux")
+            ))]
+            let login = match access() {
+                Access::Legacy => None,
+                Access::Owner(login) => Some(login),
+                Access::Ticket | Access::Denied => return Err(refusal(401, "unauthorized")),
+            };
             self.prune();
             let mut rows = self.sessions.lock();
             let (dictation, dictation_title, talk) = match request.kind {
                 LiveKind::Dictation { title } => (true, title, LiveTalk::default()),
                 LiveKind::Talk(talk) => (false, None, talk),
             };
-            if rows.values().any(|row| {
-                (!dictation || !row.dictation) && (row.live() || row.active.load(Ordering::SeqCst))
-            }) {
-                return Err(refusal(409, "voice_busy"));
-            }
-            if rows.len() >= MAX_SESSIONS
-                || (dictation && rows.values().filter(|row| row.dictation).count() >= 4)
-            {
-                return Err(refusal(429, "voice_session_limit"));
-            }
-            let failed = || refusal(500, "voice_start_failed");
-            let id = NativeRandom.uuid().ok_or_else(failed)?;
-            let mut raw = [0; 32];
-            let mut secret = [0; 32];
-            if !NativeRandom.fill(&mut raw) || !NativeRandom.fill(&mut secret) {
-                return Err(failed());
-            }
-            let ticket = base64_encode(&raw)
-                .trim_end_matches('=')
-                .replace('+', "-")
-                .replace('/', "_");
-            let ticket_key = hmac::Key::new(hmac::HMAC_SHA256, &secret);
-            let ticket_tag = hmac::sign(&ticket_key, digest(&SHA256, ticket.as_bytes()).as_ref());
+            Self::check_capacity(&rows, dictation)?;
+            let id = NativeRandom.uuid().ok_or_else(start_failed)?;
+            let IssuedTicket { value, key, tag } = IssuedTicket::issue()?;
             let until = Instant::now() + LEASE;
             let speaks = request.readiness.speaks(talk.tts_engine.as_deref());
             let mut capabilities = request.readiness.capabilities();
@@ -278,10 +402,15 @@ impl VoiceMedia for Registry {
                 dictation_title,
                 sid: request.session,
                 id: id.clone(),
-                ticket_key,
-                ticket_tag,
+                ticket_key: key,
+                ticket_tag: tag,
                 ticket_until: until,
                 admission: TicketAdmission::new(request.origin),
+                #[cfg(all(
+                    feature = "identity-bootstrap",
+                    any(target_os = "macos", target_os = "linux")
+                ))]
+                login,
                 active: AtomicBool::new(false),
                 deadline: Lock::new(until),
                 closed: watch::channel(None).0,
@@ -294,15 +423,7 @@ impl VoiceMedia for Registry {
                 speaks,
                 language: asr_language(&talk.language),
             };
-            let created = VoiceLiveStart {
-                voice_session_id: id.as_str().into(),
-                client_id: talk.client_id,
-                media_path: format!("{PATH_PREFIX}{}{PATH_MARKER}{id}/media", lease.sid),
-                ticket,
-                state: lease.state(),
-                limits: lease.limits,
-                capabilities: lease.capabilities.clone(),
-            };
+            let created = lease.started(talk.client_id, value);
             rows.insert(id, Arc::new(lease));
             Ok(created)
         })
@@ -343,7 +464,17 @@ impl VoiceMedia for Registry {
             let Some(row) = self.get(&ticket.session, &ticket.voice) else {
                 return Ok(false);
             };
-            Ok(row.admission.claim(
+            #[cfg(all(
+                feature = "identity-bootstrap",
+                any(target_os = "macos", target_os = "linux")
+            ))]
+            if !matches!(
+                (access(), &row.login),
+                (Access::Legacy, None) | (Access::Ticket, Some(_))
+            ) {
+                return Ok(false);
+            }
+            let claimed = row.admission.claim(
                 row.live(),
                 Instant::now() < row.ticket_until,
                 ticket.origin.as_deref(),
@@ -356,7 +487,19 @@ impl VoiceMedia for Registry {
                     )
                     .is_ok()
                 },
-            ))
+            );
+            #[cfg(all(
+                feature = "identity-bootstrap",
+                any(target_os = "macos", target_os = "linux")
+            ))]
+            if claimed && let Some(login) = &row.login {
+                if !login.is_media_owner().await {
+                    row.close(LOGIN_ENDED);
+                    return Ok(false);
+                }
+                return Ok(row.live() && Instant::now() < row.ticket_until);
+            }
+            Ok(claimed)
         })
     }
 }
@@ -369,14 +512,27 @@ pub(super) struct Upgrade {
 }
 
 impl Upgrade {
-    pub(super) fn prepare(raw: &mut Request<Incoming>) -> Result<Option<Self>, ApiError> {
-        let path = raw.uri().path();
-        let Some((sid, id)) = path
-            .strip_prefix(PATH_PREFIX)
-            .and_then(|path| path.strip_suffix("/media"))
-            .and_then(|path| path.split_once(PATH_MARKER))
+    fn path(path: &str) -> Option<(&str, &str)> {
+        path.strip_prefix(PATH_PREFIX)?
+            .strip_suffix("/media")?
+            .split_once(PATH_MARKER)
             .filter(|(sid, id)| !sid.contains('/') && !id.contains('/'))
-        else {
+    }
+
+    #[cfg(all(
+        feature = "identity-bootstrap",
+        any(target_os = "macos", target_os = "linux")
+    ))]
+    pub(super) fn identity_candidate(raw: &Request<Incoming>) -> bool {
+        raw.method() == hyper::Method::GET
+            && raw.uri().query().is_none()
+            && raw.headers().contains_key(Header::Origin.name())
+            && raw.headers().contains_key(Header::WebSocketProtocol.name())
+            && Self::path(raw.uri().path()).is_some_and(|(sid, id)| is_uuid(sid) && is_uuid(id))
+    }
+
+    pub(super) fn prepare(raw: &mut Request<Incoming>) -> Result<Option<Self>, ApiError> {
+        let Some((sid, id)) = Self::path(raw.uri().path()) else {
             return Ok(None);
         };
         let headers = raw.headers();
