@@ -739,7 +739,7 @@ impl Installed {
             index: 0,
             call: vis_llm_providers::canonical::ToolCall {
                 id,
-                name: name,
+                name,
                 input: Value::Null,
             },
             source,

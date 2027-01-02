@@ -2,19 +2,18 @@
 
 from __future__ import annotations
 
-from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, cast
 
 from blockether.vis import errors
-from blockether.vis._wire import JSONValue
+from blockether.vis._wire import JSONValue, Keywords
 
 if TYPE_CHECKING:
     from blockether.vis._backend._route_methods import AsyncRoutes, Routes
     from blockether.vis._types_generated import ClientCallResult, SessionToolRequest
 
 
-def _body(name: str, args: list[JSONValue], kwargs: Mapping[str, object]) -> JSONValue:
+def _body(name: str, args: list[JSONValue], kwargs: Keywords) -> JSONValue:
     request: SessionToolRequest = {
         "name": name,
         "args": args,
@@ -34,9 +33,7 @@ class Transport:
     routes: Routes
     session: str | None
 
-    def call(
-        self, name: str, args: list[JSONValue], kwargs: Mapping[str, object]
-    ) -> JSONValue:
+    def call(self, name: str, args: list[JSONValue], kwargs: Keywords) -> JSONValue:
         if not self.session:
             raise errors.NoSession("Missing session")
         return _result(
@@ -50,7 +47,7 @@ class AsyncTransport:
     session: str | None
 
     async def call(
-        self, name: str, args: list[JSONValue], kwargs: Mapping[str, object]
+        self, name: str, args: list[JSONValue], kwargs: Keywords
     ) -> JSONValue:
         if not self.session:
             raise errors.NoSession("Missing session")
