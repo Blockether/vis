@@ -742,7 +742,13 @@ def scenario(
             start_personal_turn(member, probe, MEMBER_PROMPT, MEMBER_REPLY)
             member.screenshot("member-turn.png")
         with stage("Grant file access again to test expiry across restart"):
+            # Start a new document in the paired profile, not a fragment navigation
+            # competing with the session router after the member turn.
+            member.no_http_failures()
+            member.run("open", "about:blank")
             member.open(IDENTITY)
+            member.see("Open sessions")
+            member.no_http_failures()
             member.see(TOOL)
             grant_files(owner, member)
 
