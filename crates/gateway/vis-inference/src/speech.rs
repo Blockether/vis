@@ -313,7 +313,10 @@ fn compressed_samples(bytes: &[u8]) -> Result<Vec<f32>, String> {
     let mut sampler = Resampler::new(rate, RATE);
     let mut pcm = Vec::new();
     let mut frame = Vec::<f32>::new();
-    let mut mono_frame = Vec::new();
+    // Each push makes the filter table again, and a packet holds only 20 ms. With a second in each push, the words of
+    // a 44.1 kHz file come after a third less time.
+    let mut waiting = Vec::<f32>::new();
+    let second = usize::try_from(rate).map_err(|_| invalid)?;
     let limit = usize::try_from(RATE.saturating_mul(3600)).map_err(|_| invalid)?;
     while let Some(packet) = format.next_packet().map_err(|_| invalid)? {
         if packet.track_id != id {
@@ -326,22 +329,28 @@ fn compressed_samples(bytes: &[u8]) -> Result<Vec<f32>, String> {
         }
         frame.resize(audio.samples_interleaved(), 0.0);
         audio.copy_to_slice_interleaved(&mut frame);
-        let samples = if channels == 2 {
-            mono_frame.clear();
-            let (pairs, _) = frame.as_chunks::<2>();
-            mono_frame.extend(pairs.iter().map(|[left, right]| left.midpoint(*right)));
-            &mono_frame
-        } else {
-            &frame
-        };
-        pcm.extend(sampler.push(samples));
+        add_mono(&mut waiting, &frame, channels == 2);
+        if waiting.len() >= second {
+            pcm.extend(sampler.push(&waiting));
+            waiting.clear();
+        }
         // Bound decoded memory even for very small compressed inputs.
         if pcm.len() > limit {
             return Err("Recording exceeds one hour".into());
         }
     }
+    pcm.extend(sampler.push(&waiting));
     pcm.extend(sampler.flush());
     Ok(pcm)
+}
+
+fn add_mono(pcm: &mut Vec<f32>, frame: &[f32], is_stereo: bool) {
+    if is_stereo {
+        let (pairs, _) = frame.as_chunks::<2>();
+        pcm.extend(pairs.iter().map(|[left, right]| left.midpoint(*right)));
+    } else {
+        pcm.extend_from_slice(frame);
+    }
 }
 
 // Validate the full chunk envelope before passing the bytes to the C reader.
