@@ -27,7 +27,6 @@ const views: { row: string; items: { label: string; sheet: Props['sheet']; host:
     { label: 'Import passwords', sheet: 'import', host: 'mac', call },
   ] },
   { row: 'web', items: [
-    { label: 'Download permission', sheet: 'downloads', host: 'web', call },
     { label: 'Password manager', sheet: 'passwords', host: 'web', call },
     { label: 'Autofill settings', sheet: 'autofillSettings', host: 'web', call },
   ] },
@@ -42,7 +41,6 @@ export default function BrowserDataExample() {
   const [names, setNames] = useState(['Default', 'Personal X', 'Work X']);
   const [active, select] = useState('Default');
   const rows = names.map(name => ({ name, id: name }));
-  const [downloads, setDownloads] = useState(false);
   return (
     <Example component="BrowserData" summary="Dialogs for downloads, saved logins and autofill of the browser.">
       {views.map(({ row, items }) => (
@@ -53,8 +51,7 @@ export default function BrowserDataExample() {
       {open && <BrowserData profiles={{
         rows, current: { id: active, name: active }, scope: 'example', session: 'example', error: '', select,
         create(name) { if (!names.includes(name)) { setNames([...names, name]); select(name); } },
-      }} sheet={open.sheet} host={open.host} call={open.call} canDownload downloads={downloads}
-        toggleDownloads={() => setDownloads(!downloads)} revision={0} close={() => setOpen(undefined)} />}
+      }} sheet={open.sheet} host={open.host} call={open.call} revision={0} close={() => setOpen(undefined)} />}
     </Example>
   );
 }

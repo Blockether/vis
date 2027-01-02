@@ -150,9 +150,6 @@ type Props = {
   sheet: BrowserSheet;
   call: Profile;
   host: BrowserHost;
-  canDownload: boolean;
-  downloads: boolean;
-  toggleDownloads(): void;
   revision: number;
   close(): void;
 };
@@ -181,7 +178,7 @@ function ProfileList({ profiles }: { profiles: BrowserProfiles }) {
   </>;
 }
 
-export function BrowserData({ profiles, sheet, host, call, canDownload, downloads, toggleDownloads, revision, close }: Props) {
+export function BrowserData({ profiles, sheet, host, call, revision, close }: Props) {
   const desktop = host !== 'web';
   const mac = host === 'mac';
   const [pending, busy] = useState(false);
@@ -193,13 +190,7 @@ export function BrowserData({ profiles, sheet, host, call, canDownload, download
         {sheet === 'profiles' && (desktop && profiles ? <ProfileList profiles={profiles} />
           : <p>Vis on the web uses the current browser’s cookies. Use Browser on Mac to keep multiple accounts signed in separately.</p>)}
         {sheet === 'import' && desktop && profiles && <p>Import into {profiles.current.name}. Saved passwords do not include signed-in sessions.</p>}
-        {sheet === 'downloads' && (desktop ? <Downloads call={call} revision={revision} /> : <>
-          <p>Open Downloads in your browser to see the files saved on this device.</p>
-          {canDownload && <>
-            <p>Changing download permission reloads this tab. The permission lasts until you close it or turn it off.</p>
-            <Button onClick={toggleDownloads}>{downloads ? 'Block downloads and reload' : 'Allow downloads and reload'}</Button>
-          </>}
-        </>)}
+        {sheet === 'downloads' && desktop && <Downloads call={call} revision={revision} />}
         {sheet === 'import' && (desktop ? <PasswordImport mac={mac} call={call} pending={pending} busy={busy} />
           : <p>Use your browser’s password manager to import saved logins. To import passwords for this Space, open the Vis desktop app.</p>)}
         {sheet === 'passwords' && <p>Open the password manager of the browser that runs Vis to view or change saved logins.</p>}

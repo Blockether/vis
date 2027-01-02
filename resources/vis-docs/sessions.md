@@ -166,7 +166,7 @@ Web pages need the [site script](#share-a-browser-tab-with-the-agent) for Find.
 Use **Browser options** → **Print** or **Take a screenshot**. On Mac, **Downloads** lists up to 100 recent files
 and screenshots in `Downloads/Vis Browser`. On the web, Print includes the visible page.
 To save a screenshot in a supported desktop browser, select the current Vis tab when prompted.
-To let a site download files on the web, choose **Downloads** → **Allow downloads and reload**.
+Vis allows downloads by default. On the web, your browser decides where to save files and when to ask for confirmation.
 
 ### Desktop Space profiles and AutoFill
 

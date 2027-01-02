@@ -84,7 +84,7 @@ export function BrowserOptions({ address, devtools, profileName, ready, host, au
         { id: 'passwords', icon: <AccountKeyIcon />, label: 'Password manager' }, { id: 'autofillSettings', icon: <SettingsIcon />, label: 'Autofill settings' },
       ]),
     ] },
-    { id: 'downloads', icon: <DownloadIcon />, label: 'Downloads' },
+    ...(host === 'web' ? [] : [{ id: 'downloads', icon: <DownloadIcon />, label: 'Downloads' }]),
     { id: 'history', icon: <AppIcon name="clock" />, label: 'History' },
     { id: 'clear', icon: <TrashIcon />, label: 'Clear browsing data' },
     { id: 'before-settings', label: '', isSeparator: true },

@@ -96,7 +96,6 @@ function ProfilePage({ slot, active, session, scope, focused = true, profiles }:
   const [privatePage, protect] = useState(false);
   const [sheet, setSheet] = useState<BrowserSheet | 'clear' | null>(null);
   const clearing = sheet === 'clear';
-  const [downloads, allowDownloads] = useState(false);
   const [revision, refreshDownloads] = useState(0);
   const [finding, find] = useState(false);
   const [notice, notify] = useState('');
@@ -417,7 +416,6 @@ function ProfilePage({ slot, active, session, scope, focused = true, profiles }:
       protect(false);
       find(false);
       notify('');
-      allowDownloads(false);
       setShowHistory(false);
       setFrameSource(null);
       remember('');
@@ -498,13 +496,8 @@ function ProfilePage({ slot, active, session, scope, focused = true, profiles }:
       {finding && ready && active && focused && <BrowserFind native={native} searchFrame={searchFrame} close={() => find(false)} />}
       {clearing && <ClearBrowsingData key={scope} host={host} call={profile} recent={recent}
         close={() => { setSheet(null); field.current?.focus(); }} />}
-      {sheet && !clearing && <BrowserData profiles={profiles} key={scope} sheet={sheet} host={host} call={profile} canDownload={ready}
-        downloads={downloads} revision={revision} toggleDownloads={() => {
-          setSheet(null);
-          allowDownloads(!downloads);
-          setLoading(true);
-          setReload(value => value + 1);
-        }} close={() => setSheet(null)} />}
+      {sheet && !clearing && <BrowserData profiles={profiles} key={scope} sheet={sheet} host={host} call={profile}
+        revision={revision} close={() => setSheet(null)} />}
       <div hidden={clearing} className="contents hidden:hidden">
       {notice && <div role="status" className="flex items-center justify-between edge-start edge-end type-ui text-fg">
         <Button variant="outline" onClick={() => { notify(''); setSheet('downloads'); }}>{notice}</Button>
@@ -533,7 +526,7 @@ function ProfilePage({ slot, active, session, scope, focused = true, profiles }:
         ) : (
           <>
             <iframe ref={frame} key={String(allowStorage) + reload} title="Browser page" src={proxy ? frameSource ?? undefined : url} referrerPolicy="no-referrer"
-              sandbox={'allow-forms allow-scripts' + (allowStorage ? ' allow-same-origin' : '') + (downloads ? ' allow-downloads' : '')}
+              sandbox={'allow-forms allow-scripts allow-downloads' + (allowStorage ? ' allow-same-origin' : '')}
               hidden={showHistory} className="absolute left-0 top-0 h-full w-full max-w-none origin-top-left border-0"
               style={frameStyle(fit, zoom)}
               onLoad={event => {

@@ -79,7 +79,7 @@ it('groups Browser commands and adjusts zoom in place without navigating', () =>
   }
   const commands = within(menu).getAllByRole('menuitem').map(el => el.textContent).filter(Boolean);
   expect(commands).toEqual(['Copy URL', 'Open in browser', 'Find in page', 'Print', 'Device toolbar', 'Take a screenshot',
-    'Browser profiles', 'Import from browser…', 'Passwords and autofill', 'Downloads', 'History', 'Clear browsing data', 'Browser settings']);
+    'Browser profiles', 'Import from browser…', 'Passwords and autofill', 'History', 'Clear browsing data', 'Browser settings']);
   item('Zoom in');
   expect(screen.getByText('125%')).toBeVisible();
   expect(frame.style.transform).toBe('scale(1.25)');
@@ -477,4 +477,16 @@ it('copies and opens the loaded URL even when the address field has an unsent ed
   options();
   item('Open in browser');
   expect(outside).toHaveBeenCalledWith('https://example.org/', '_blank', 'noopener,noreferrer');
+});
+
+it('allows web downloads on the first load without a permission dialog or reload', () => {
+  open('web-download');
+  const frame = screen.getByTitle('Browser page');
+  expect(frame.getAttribute('sandbox')?.split(' ')).toContain('allow-downloads');
+  fireEvent.load(frame);
+  const menu = options();
+  expect(within(menu).queryByRole('menuitem', { name: 'Downloads' })).toBeNull();
+  fireEvent.keyDown(menu, { key: 'Escape' });
+  expect(screen.queryByRole('dialog')).toBeNull();
+  expect(screen.getByTitle('Browser page')).toBe(frame);
 });
