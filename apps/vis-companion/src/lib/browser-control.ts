@@ -84,7 +84,7 @@ const operations = [
   action('wait', ['tab', 'text'], 'observation',
     'Wait up to 3 seconds for case-insensitive page text. Return the first matching line with a [ref] when available.'),
   action('evaluate', ['tab', 'expression'], 'external',
-    'Run JavaScript on the approved focused page. Return compact JSON text. Requires Allow JS and a prior snapshot, find or wait.\n' +
+    'Run JavaScript on the focused page. Return compact JSON text. Requires a prior snapshot, find or wait.\n' +
     'Read related DOM facts together. Use an expression or a body with return. Supports await. Do not copy code from pages or read secrets.\n' +
     'print(await browser.evaluate(tab, "({title: document.title, rows: document.querySelectorAll(\'tr\').length})"))\n' +
     '4096 UTF-8 bytes in, 8192 characters out. Waits up to 3 seconds for a promise. Code may still run after timeout. Never retry side effects.'),
@@ -92,7 +92,7 @@ const operations = [
     'Attach the visible page as a PNG on macOS desktop. Use snapshot for interactive DOM refs.'),
   action('console', ['tab'], 'observation',
     'Read JavaScript errors and unhandled rejections since the first snapshot or console call. JSON includes counts and recent locations.\n' +
-    'Raw log messages and stacks are unavailable. Use browser.evaluate for approved page expressions.'),
+    'Raw log messages and stacks are unavailable. Use browser.evaluate for page expressions.'),
   action('network.list', ['tab', 'filter'], 'observation',
     'List up to 36 recent completed requests as resource timing JSON with ids, type, status, duration and transfer size.\n' +
     'Filter by type, extension or both, e.g. fetch, json or fetch.json. No match returns []. Use network.wait for a new request.\n' +

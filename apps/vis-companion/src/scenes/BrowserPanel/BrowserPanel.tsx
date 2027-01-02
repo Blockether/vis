@@ -219,7 +219,7 @@ function ProfilePage({ slot, active, session, scope, focused = true, profiles }:
       { ...selection, number, id: chipKey(), url: page, comment: '' });
   }
 
-  const { control, frame, searchFrame, disconnect, javascript, allowJavascript, reply } = useBrowserPage(slot, native, {
+  const { control, frame, searchFrame, disconnect, reply } = useBrowserPage(slot, native, {
     profiles: invoke ? profiles : undefined,
     inspecting: finding, privatePage,
     focused: active && focused, back: history.pages[history.index - 1], forward: history.pages[history.index + 1],
@@ -354,7 +354,7 @@ function ProfilePage({ slot, active, session, scope, focused = true, profiles }:
   }
 
   const canFill = !!invoke && ready && active && focused && url.startsWith('https://') && !error
-    && !javascript && !finding && !picking;
+    && !finding && !picking;
 
   function menu(id: string) {
     reportInspector('');
@@ -402,7 +402,6 @@ function ProfilePage({ slot, active, session, scope, focused = true, profiles }:
         setTimeout(() => printPage(page), 0);
       }
     }
-    if (id === 'javascript' && control?.enabled && !privatePage) allowJavascript(!javascript);
     if (id === 'history') {
       find(false);
       if (picking) annotate(false);
@@ -493,7 +492,6 @@ function ProfilePage({ slot, active, session, scope, focused = true, profiles }:
             showDevices(!devices);
           }}><DeviceIcon /></Button>
         <BrowserOptions address={!!url} devtools={!!invoke && focused && !privatePage}
-          javascript={control?.enabled && focused && !privatePage && ready ? javascript : undefined}
           profileName={profiles.current.name} host={host} autofill={canFill} ready={ready} zoom={zoom} changeZoom={setZoom} devices={hasPage && devices} device={device}
           choose={(next, enabled) => { chooseDevice(next); showDevices(enabled); }} onSelect={menu} />
       </form>

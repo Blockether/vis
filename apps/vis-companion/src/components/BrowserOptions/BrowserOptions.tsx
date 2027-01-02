@@ -37,7 +37,6 @@ function Zoom({ zoom, change, ready }: { zoom: number; change: (value: number) =
 type Props = {
   address?: boolean;
   devtools?: boolean;
-  javascript?: boolean;
   profileName?: string;
   ready: boolean;
   host: BrowserHost;
@@ -50,7 +49,7 @@ type Props = {
   onSelect: (id: string) => void;
 };
 
-export function BrowserOptions({ address, devtools, javascript, profileName, ready, host, autofill, zoom, changeZoom, devices, device, choose, onSelect }: Props) {
+export function BrowserOptions({ address, devtools, profileName, ready, host, autofill, zoom, changeZoom, devices, device, choose, onSelect }: Props) {
   const settings = useContext(OpenBrowserSettings);
   const selected = !devices ? 'off' : device === 'width' ? 'width' : device?.id ?? 'responsive';
   return <DropdownMenu label="Browser options" icon={<MoreIcon />} align="end" spacious onSelect={id => {
@@ -76,7 +75,6 @@ export function BrowserOptions({ address, devtools, javascript, profileName, rea
     ].map(row => ({ ...row, indicator: 'radio', checked: selected === row.id })) },
     { id: 'capture', icon: <CameraIcon />, label: 'Take a screenshot', disabled: !ready },
     ...(devtools ? [{ id: 'devtools', icon: <CodeIcon />, label: 'Open DevTools', disabled: !address }] : []),
-    ...(javascript === undefined ? [] : [{ id: 'javascript', icon: <CodeIcon />, label: javascript ? 'Stop JS' : 'Allow JS' }]),
     { id: 'before-profile', label: '', isSeparator: true },
     { id: 'profiles', icon: <AccountKeyIcon />, label: profileName && host !== 'web' ? 'Browser profiles · ' + profileName : 'Browser profiles' },
     { id: 'import', icon: <UploadIcon />, label: 'Import from browser…' },

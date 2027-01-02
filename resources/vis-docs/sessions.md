@@ -220,11 +220,10 @@ to page commands. On a site you maintain, serve a copy of `/vis-browser.js` from
 Load it with `<script src="/vis-browser.js" data-vis-parent="https://vis.example.org"></script>`.
 Use the exact origin of your Vis app, including the port if needed.
 
-### Allow JavaScript on one page
+### JavaScript on the focused page
 
-Choose **Browser options** → **Allow JS** on a trusted page while agent control is on. The agent can run code that reads
-and changes data on that page. Choose **Stop JS** to block further scripts. Reloading, navigating,
-switching Browser tabs or disconnecting also clears permission.
+The agent can run JavaScript by default on the focused Browser tab. Scripts can read and change page data.
+After a reload, the agent must read the page again before running code.
 
 On macOS, scripts share the page DOM but run in a separate JavaScript world.
 In the web app, the site must also add `data-vis-evaluate` to the script tag above.
@@ -234,7 +233,6 @@ The site's content security policy can still block evaluation.
 
 On desktop, **Browser options** → **Open DevTools**
 opens the native inspector for the same tab. Use it to inspect markup or debug JavaScript.
-The agent can read error counts and locations without **Allow JS**.
 
 ### Browser tools
 
@@ -251,7 +249,7 @@ In a session, use `await apropos("^browser")` to list the tools and `await doc("
   Use `browser.navigate(tab, url)`, `browser.back(tab)`, `browser.forward(tab)` or `browser.reload(tab)` to move around.
 - `browser.press(tab, key)` and `browser.scroll(tab, direction)` work on the page.
   `browser.screenshot(tab)` captures it on macOS.
-- After a snapshot, find or wait, use `browser.evaluate(tab, expression)` with **Allow JS**.
+- After a snapshot, find or wait, use `browser.evaluate(tab, expression)`.
   Read related values together, for example `await browser.evaluate(tab, "[document.title, document.links.length]")`.
   An expression or a block with `return` can use `await`. Send up to 4096 UTF-8 bytes. The result is JSON text
   up to 8192 characters. Vis waits up to 3 seconds for a promise. A timeout does not stop running code.

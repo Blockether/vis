@@ -57,11 +57,6 @@ function tabId(reply: ClientCallResult) {
   throw new Error('Expected a tab ID. Received ' + JSON.stringify(reply));
 }
 
-function allowJS() {
-  fireEvent.click(screen.getByRole('button', { name: 'Browser options' }));
-  fireEvent.click(screen.getByRole('menuitem', { name: 'Allow JS' }));
-}
-
 it('reopens the session Browser from a callback and leaves the same page in the panel', async () => {
   const { gateway, send, view } = harness();
   await waitFor(() => expect(gateway.to('clientCalls').length).toBeGreaterThan(0));
@@ -143,7 +138,6 @@ it('addresses one visible native panel and never replays a click on a lost ackno
     expect(commands).toEqual(['snapshot', 'fill', 'click']);
   } finally { dialog.remove(); }
   await send('browser.snapshot', { tab });
-  allowJS();
   const evaluate = (expression: string) => send('browser.evaluate', { tab, expression });
   expect(await evaluate('Promise.reject()')).toMatchObject({ status: 'failure' });
   expect(await evaluate('6 * 7')).toMatchObject({ result: 'evaluate' });
@@ -379,7 +373,7 @@ it('waits immediately after opening a web tab without an extra snapshot', async 
     .toMatchObject({ status: 'success', result: '[e7] button Continue' });
 });
 
-it('allows agent JavaScript only on an approved live document and revokes it on reload', async () => {
+it('runs JavaScript by default after observing the current document, including after reload', async () => {
   const { gateway, send } = harness(false, 'eval-page');
   await waitFor(() => expect(gateway.to('clientCalls').length).toBeGreaterThan(0));
   const opening = send('browser.tabs.open', { url: 'https://test-page.test/' });
@@ -399,13 +393,15 @@ it('allows agent JavaScript only on an approved live document and revokes it on 
   });
   const evaluate = () => send('browser.evaluate', { tab, expression: '6 * 7' });
   await send('browser.snapshot', { tab });
-  expect(await evaluate()).toMatchObject({ status: 'failure', error: { message: expect.stringContaining('Allow JS') } });
-  allowJS();
+  fireEvent.click(screen.getByRole('button', { name: 'Browser options' }));
+  expect(screen.queryByRole('menuitem', { name: /^(Allow|Stop) JS$/ })).toBeNull();
+  fireEvent.keyDown(screen.getByRole('menu', { name: 'Browser options' }), { key: 'Escape' });
   expect(await evaluate()).toMatchObject({ status: 'success', result: '42' });
   fireEvent.load(page);
-  await send('browser.snapshot', { tab });
   expect(await evaluate()).toMatchObject({ status: 'failure' });
-  expect(received).toEqual(['snapshot', 'evaluate', 'snapshot']);
+  await send('browser.snapshot', { tab });
+  expect(await evaluate()).toMatchObject({ status: 'success', result: '42' });
+  expect(received).toEqual(['snapshot', 'evaluate', 'snapshot', 'evaluate']);
 });
 
 it('releases control when the last Browser tab closes', async () => {
