@@ -17,6 +17,7 @@ path = "tests/fixtures/launcher.rs"
 test = false
 
 [dependencies]
+vis-codec = { path = "../../wire/vis-codec" }
 vis-contract = { path = "../../wire/vis-contract" }
 vis-gateway-server = { path = "../vis-gateway-server" }
 vis-tools = { path = "../vis-tools", features = ["native"] }

@@ -1,4 +1,4 @@
-//! Read release archives: gzip-compressed tar for macOS and Linux, ZIP for Windows.
+//! Read release archives: a tar of Zstandard or gzip, or a ZIP for Windows.
 //! Only regular files and folders with safe relative names are accepted.
 use miniz_oxide::{
     DataFormat, MZError, MZFlush, MZStatus,
@@ -12,6 +12,36 @@ use std::{
 
 const MAX_FILES: usize = 200_000;
 const MAX_BYTES: u64 = 16 * 1024 * 1024 * 1024;
+
+/// How an archive is packed.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Packing {
+    /// The smallest one. `vis-agent` downloads it.
+    TarZstd,
+    TarGzip,
+    Zip,
+}
+
+impl Packing {
+    /// The packing for the install script of `target`. The `tar` of macOS cannot read Zstandard, and
+    /// PowerShell reads only ZIP.
+    pub(crate) fn of_script(target: &str) -> Self {
+        if target.contains("-windows-") {
+            Self::Zip
+        } else {
+            Self::TarGzip
+        }
+    }
+
+    /// The end of the file name.
+    pub(crate) fn extension(self) -> &'static str {
+        match self {
+            Self::TarZstd => ".tar.zst",
+            Self::TarGzip => ".tar.gz",
+            Self::Zip => ".zip",
+        }
+    }
+}
 
 fn invalid(message: impl Into<String>) -> io::Error {
     io::Error::new(io::ErrorKind::InvalidData, message.into())
@@ -369,21 +399,22 @@ fn set_mode(_path: &Path, _executable: bool) -> io::Result<()> {
 }
 
 /// Extract `archive` into the empty folder `dest`.
-pub(crate) fn extract(archive: &Path, dest: &Path) -> io::Result<Extracted> {
-    extract_with(
-        archive,
-        dest,
-        archive.to_string_lossy().ends_with(".zip"),
-        false,
-    )
+pub(crate) fn extract(archive: &Path, packing: Packing, dest: &Path) -> io::Result<Extracted> {
+    extract_with(archive, packing, dest, false)
 }
 
 /// Extract a verified package archive, with portable path and expanded stream bounds.
 pub(crate) fn extract_package(archive: &Path, dest: &Path, zip: bool) -> io::Result<Extracted> {
-    extract_with(archive, dest, zip, true)
+    let packing = if zip { Packing::Zip } else { Packing::TarGzip };
+    extract_with(archive, packing, dest, true)
 }
 
-fn extract_with(archive: &Path, dest: &Path, zip: bool, strict: bool) -> io::Result<Extracted> {
+fn extract_with(
+    archive: &Path,
+    packing: Packing,
+    dest: &Path,
+    strict: bool,
+) -> io::Result<Extracted> {
     fs::create_dir_all(dest)?;
     let mut writer = Writer {
         dest,
@@ -393,21 +424,27 @@ fn extract_with(archive: &Path, dest: &Path, zip: bool, strict: bool) -> io::Res
         entries: 0,
         paths: Default::default(),
     };
-    if zip {
-        unzip(fs::File::open(archive)?, &mut writer)?;
-    } else {
-        let gzip = Gzip::new(io::BufReader::new(fs::File::open(archive)?))?;
-        if strict {
-            let mut reader = gzip.take(MAX_BYTES + 512 * 1024 * 1024);
-            untar(&mut reader, &mut writer)?;
-            if reader.limit() == 0 {
-                return Err(invalid("The expanded tar stream is too large."));
-            }
-        } else {
-            untar(gzip, &mut writer)?;
+    let file = fs::File::open(archive)?;
+    match packing {
+        Packing::Zip => unzip(file, &mut writer)?,
+        Packing::TarGzip => untar_within(Gzip::new(io::BufReader::new(file))?, &mut writer)?,
+        Packing::TarZstd => {
+            let tar = vis_codec::compression::reader(io::BufReader::new(file))
+                .map_err(|error| invalid(format!("The archive is not Zstandard data: {error}")))?;
+            untar_within(tar, &mut writer)?;
         }
     }
     Ok(writer.out)
+}
+
+/// Unpack a tar stream that cannot grow without an end.
+fn untar_within(tar: impl Read, writer: &mut Writer<'_>) -> io::Result<()> {
+    let mut reader = tar.take(MAX_BYTES + 512 * 1024 * 1024);
+    untar(&mut reader, writer)?;
+    if reader.limit() == 0 {
+        return Err(invalid("The expanded tar stream is too large."));
+    }
+    Ok(())
 }
 
 fn octal(field: &[u8]) -> io::Result<u64> {
@@ -560,7 +597,7 @@ fn untar(mut reader: impl Read, writer: &mut Writer<'_>) -> io::Result<()> {
         }
         reader.read_exact(&mut header)?;
         if header.iter().all(|byte| *byte == 0) {
-            // The end: drain the rest so that the gzip trailer is checked.
+            // The end: drain the rest so that the checksum is checked.
             io::copy(&mut reader, &mut io::sink())?;
             return Ok(());
         }
@@ -809,6 +846,10 @@ pub(crate) mod write {
         out
     }
 
+    pub(crate) fn zstd(data: &[u8]) -> Vec<u8> {
+        vis_codec::compression::compress(data).unwrap()
+    }
+
     pub(crate) fn gzip(data: &[u8]) -> Vec<u8> {
         let mut out = vec![0x1f, 0x8b, 8, 0, 0, 0, 0, 0, 0, 255];
         out.extend(stored_deflate(data));
@@ -914,12 +955,21 @@ mod tests {
     }
 
     #[test]
-    fn tar_gz_round_trip_with_a_long_name() {
-        let dir = temp("tar");
+    fn tar_round_trip_with_a_long_name() {
+        for (packing, pack) in [
+            (Packing::TarGzip, gzip as fn(&[u8]) -> Vec<u8>),
+            (Packing::TarZstd, zstd),
+        ] {
+            tar_round_trip(packing, pack);
+        }
+    }
+
+    fn tar_round_trip(packing: Packing, pack: fn(&[u8]) -> Vec<u8>) {
+        let dir = temp(packing.extension());
         let long = format!("runtimes/{}/file.py", "x".repeat(120));
-        let archive = dir.join("a.tar.gz");
-        fs::write(&archive, gzip(&tar(&entries(&long)))).unwrap();
-        let out = extract(&archive, &dir.join("out")).unwrap();
+        let archive = dir.join("archive");
+        fs::write(&archive, pack(&tar(&entries(&long)))).unwrap();
+        let out = extract(&archive, packing, &dir.join("out")).unwrap();
         assert_eq!(
             out.files,
             vec!["bin".to_owned(), "data/readme.txt".to_owned(), long.clone()]
@@ -944,7 +994,7 @@ mod tests {
             let dir = temp(if deflate { "zip8" } else { "zip0" });
             let archive = dir.join("a.zip");
             fs::write(&archive, zip(&entries("x/y.bin"), deflate)).unwrap();
-            let out = extract(&archive, &dir.join("out")).unwrap();
+            let out = extract(&archive, Packing::Zip, &dir.join("out")).unwrap();
             assert_eq!(out.files.len(), 3);
             assert_eq!(fs::read(dir.join("out/bin")).unwrap(), b"#!engine");
             fs::remove_dir_all(dir).unwrap();
@@ -985,17 +1035,19 @@ mod tests {
             }],
             false,
         );
-        for (name, data) in [
-            ("bad-crc.tar.gz", bad_crc),
-            ("parent-path.tar.gz", parent_path),
-            ("drive-path.zip", drive_path),
+        let whole = zstd(&tar(&entries("x")));
+        let half = whole[..whole.len() / 2].to_vec();
+        for (name, packing, data) in [
+            ("bad-crc", Packing::TarGzip, bad_crc),
+            ("parent-path", Packing::TarGzip, parent_path),
+            ("drive-path", Packing::Zip, drive_path),
+            ("half", Packing::TarZstd, half),
+            ("gzip-as-zstd", Packing::TarZstd, gzip(b"x")),
         ] {
             let archive = dir.join(name);
             fs::write(&archive, data).unwrap();
-            assert!(
-                extract(&archive, &dir.join(format!("out-{name}"))).is_err(),
-                "{name}"
-            );
+            let out = dir.join(format!("out-{name}"));
+            assert!(extract(&archive, packing, &out).is_err(), "{name}");
         }
         fs::remove_dir_all(dir).unwrap();
     }

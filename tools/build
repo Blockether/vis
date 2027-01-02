@@ -26,8 +26,10 @@ linux_release_flags() {
     [ -x "$lld/ld.lld" ] || return 0
     # Fold equal functions only when their addresses are not significant.
     # Small outlines can cost more in frame records than they save in text.
+    # Packed relocations need glibc 2.36. Releases need 2.39 anyway.
     set -- -Clink-arg=-fuse-ld=lld "-Clink-arg=-B$lld" \
         -Clink-arg=-Wl,--icf=safe -Cllvm-args=-addrsig \
+        -Clink-arg=-Wl,-z,pack-relative-relocs \
         -Cllvm-args=-machine-outliner-reruns=4 -Cllvm-args=-outliner-benefit-threshold=32
     # LLVM does not enable the x86-64 machine outliner by default.
     if [ "$linux_target" = x86_64-unknown-linux-gnu ]; then

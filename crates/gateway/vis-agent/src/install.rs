@@ -5,7 +5,7 @@
 //! names the bundle that runs and the one before it. Each step before the
 //! selection changes nothing that runs; a failure leaves the old selection.
 use crate::{
-    archive,
+    archive::{self, Packing},
     paths::{self, Layout},
     source::Source,
     state::{self, Record},
@@ -128,31 +128,15 @@ fn current(layout: &Layout, tag: &str, choice: &Choice) -> Option<Selection> {
     complete.then_some(selection)
 }
 
-/// The SHA256SUMS of `tag` and the name of the archive for this edition and target.
-fn find_archive(
-    source: &Source,
-    tag: &str,
-    edition: &str,
-    target: &str,
-) -> io::Result<(Sums, String)> {
-    let sums_text = source.text(tag, "SHA256SUMS")?.ok_or_else(|| {
+/// The SHA256SUMS of `tag`.
+fn read_sums(source: &Source, tag: &str) -> io::Result<Sums> {
+    let text = source.text(tag, "SHA256SUMS")?.ok_or_else(|| {
         fail(&[
             format!("{tag} publishes no SHA256SUMS, so its downloads cannot be verified"),
             "Installation unchanged.".to_owned(),
         ])
     })?;
-    let sums = Sums::parse(&sums_text);
-    let asset = sums
-        .archive(edition, target, paths::archive_extension(target))
-        .ok_or_else(|| {
-            fail(&[
-                format!("no {edition} archive for {target} in {tag}"),
-                format!("Checked {}", source.describe()),
-                "Release archives exist for macOS arm64 and x64, Linux arm64 and x64, and Windows x64.".to_owned(),
-                "For a source build use vis-agent update dev.".to_owned(),
-            ])
-        })?;
-    Ok((sums, asset))
+    Ok(Sums::parse(&text))
 }
 
 /// Download `asset` to `archive` and check it against SHA256SUMS.
@@ -186,7 +170,6 @@ fn handed_over(sums: &Sums, asset: &str, archive: &Path) -> bool {
 pub(crate) fn release(ctx: &Ctx, source: &Source, choice: &Choice) -> io::Result<Stamp> {
     let target = paths::host_target()
         .ok_or_else(|| fail1("this platform has no Vis release; use vis-agent update dev"))?;
-    let extension = paths::archive_extension(target);
     let tag = resolve(ctx, source, choice)?;
     let pinned_beta = matches!(choice.wanted, Wanted::Tag(_)) && choice.track == Track::Beta;
     ctx.say(&format!(
@@ -203,29 +186,10 @@ pub(crate) fn release(ctx: &Ctx, source: &Source, choice: &Choice) -> io::Result
         prune_after_install(ctx, &selection.bundle);
         return Ok(selection.stamp);
     }
-    let (sums, asset) = find_archive(source, &tag, &choice.edition, target)?;
+    let sums = read_sums(source, &tag)?;
     let staging = Staging::new(&ctx.layout)?;
     let bundle = staging.path().join("bundle");
-    let given = ctx.env.get(Var::AgentArchive).map(PathBuf::from);
-    let given = given.filter(|archive| handed_over(&sums, &asset, archive));
-    let extracted = if let Some(archive) = given {
-        ctx.say(&format!("verified {asset} against SHA256SUMS"));
-        archive::extract(&archive, &bundle)?
-    } else {
-        let archive = staging.path().join(&asset);
-        download_checked(ctx, source, &tag, &sums, &asset, &archive)?;
-        let extracted = archive::extract(&archive, &bundle)?;
-        fs::remove_file(&archive)?;
-        extracted
-    };
-    let stamp = check_bundle(
-        &bundle,
-        &extracted.files,
-        target,
-        &choice.edition,
-        &asset,
-        extension,
-    )?;
+    let stamp = unpack_bundle(ctx, source, &tag, &sums, target, &choice.edition, &staging)?;
     check_tag(&stamp, &tag)?;
     components(
         ctx,
@@ -240,6 +204,47 @@ pub(crate) fn release(ctx: &Ctx, source: &Source, choice: &Choice) -> io::Result
     smoke(ctx, &bundle, &stamp.version)?;
     finish(ctx, staging, &stamp, choice, &tag)?;
     Ok(stamp)
+}
+
+/// Unpack the archive of the install script, or else the archive of the release, and check the files.
+fn unpack_bundle(
+    ctx: &Ctx,
+    source: &Source,
+    tag: &str,
+    sums: &Sums,
+    target: &str,
+    edition: &str,
+    staging: &Staging,
+) -> io::Result<Stamp> {
+    let of_script = Packing::of_script(target);
+    let find = |packing: Packing| {
+        let asset = sums.archive(edition, target, packing.extension())?;
+        Some((asset, packing))
+    };
+    let given = ctx.env.get(Var::AgentArchive).map(PathBuf::from);
+    let given = given.zip(find(of_script));
+    let given = given.filter(|(archive, (asset, _))| handed_over(sums, asset, archive));
+    let (archive, asset, packing) = if let Some((archive, (asset, packing))) = given {
+        ctx.say(&format!("verified {asset} against SHA256SUMS"));
+        (archive, asset, packing)
+    } else {
+        // An older release has only the archive for the install script.
+        let found = find(Packing::TarZstd).or_else(|| find(of_script));
+        let (asset, packing) = found.ok_or_else(|| {
+            fail(&[
+                format!("no {edition} archive for {target} in {tag}"),
+                format!("Checked {}", source.describe()),
+                "Release archives exist for macOS arm64, Linux arm64 and x64, and Windows arm64 and x64.".to_owned(),
+                "For a source build use vis-agent update dev.".to_owned(),
+            ])
+        })?;
+        let archive = staging.path().join(&asset);
+        download_checked(ctx, source, tag, sums, &asset, &archive)?;
+        (archive, asset, packing)
+    };
+    let bundle = staging.path().join("bundle");
+    let files = archive::extract(&archive, packing, &bundle)?.files;
+    check_bundle(&bundle, &files, target, edition, &asset, packing)
 }
 
 /// Publish a checked bundle, select it, update the command and record the choices.
@@ -363,7 +368,7 @@ pub(crate) fn check_bundle(
     target: &str,
     edition: &str,
     asset: &str,
-    extension: &str,
+    packing: Packing,
 ) -> io::Result<Stamp> {
     let bad = bad_bundle;
     let manifest: BundleManifest = serde_json::from_slice(
@@ -379,7 +384,7 @@ pub(crate) fn check_bundle(
             "is for another platform or edition, or is a local test build",
         ));
     }
-    if asset != format!("{edition}-{version}-{target}{extension}") {
+    if asset != format!("{edition}-{version}-{target}{}", packing.extension()) {
         return Err(bad("name disagrees with its manifest"));
     }
     check_files(bundle, &manifest, files)?;
@@ -433,7 +438,7 @@ fn components(
             }
             sums::verify(sums, WEB_ARCHIVE, &archive)?;
             let unpack = staging.join("web");
-            archive::extract(&archive, &unpack)?;
+            archive::extract(&archive, Packing::TarGzip, &unpack)?;
             if !unpack.join("vis-web/index.html").is_file() {
                 return Err(fail1(
                     "the release web app bundle is missing its index.html",
@@ -945,7 +950,7 @@ mod tests {
     }
 
     use super::*;
-    use crate::archive::write::{Entry, gzip, tar};
+    use crate::archive::write::{Entry, tar, zstd};
 
     const COMMIT: &str = "0123456789abcdef0123456789abcdef01234567";
 
@@ -988,42 +993,23 @@ mod tests {
             data: manifest.as_bytes(),
             executable: false,
         });
-        let archive_path = dir.join("a.tar.gz");
+        let packing = Packing::TarZstd;
+        let archive_path = dir.join("a.tar.zst");
         fs::create_dir_all(&dir).unwrap();
-        fs::write(&archive_path, gzip(&tar(&entries))).unwrap();
-        let out = archive::extract(&archive_path, &dir.join("b")).unwrap();
-        let asset = format!("vis-0.2.0-{target}.tar.gz");
-        let checked =
-            check_bundle(&dir.join("b"), &out.files, target, "vis", &asset, ".tar.gz").unwrap();
+        fs::write(&archive_path, zstd(&tar(&entries))).unwrap();
+        let out = archive::extract(&archive_path, packing, &dir.join("b")).unwrap();
+        let asset = format!("vis-0.2.0-{target}.tar.zst");
+        let check = |target: &str, edition: &str| {
+            check_bundle(&dir.join("b"), &out.files, target, edition, &asset, packing)
+        };
+        let checked = check(target, "vis").unwrap();
         assert_eq!(checked.tag().as_deref(), Some("v0.2.0"));
         check_tag(&checked, "v0.2.0").unwrap();
         assert!(check_tag(&checked, "v0.2.1").is_err());
-        assert!(
-            check_bundle(
-                &dir.join("b"),
-                &out.files,
-                target,
-                "other",
-                &asset,
-                ".tar.gz"
-            )
-            .is_err()
-        );
-        assert!(
-            check_bundle(
-                &dir.join("b"),
-                &out.files,
-                "aarch64-apple-darwin",
-                "vis",
-                &asset,
-                ".tar.gz"
-            )
-            .is_err()
-        );
+        assert!(check(target, "other").is_err());
+        assert!(check("aarch64-apple-darwin", "vis").is_err());
         fs::write(dir.join("b").join(&engine), b"changed").unwrap();
-        assert!(
-            check_bundle(&dir.join("b"), &out.files, target, "vis", &asset, ".tar.gz").is_err()
-        );
+        assert!(check(target, "vis").is_err());
         fs::remove_dir_all(dir).unwrap();
     }
 

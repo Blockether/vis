@@ -3665,6 +3665,7 @@ dependencies = [
  "serde_json",
  "tokio",
  "url",
+ "vis-codec",
  "vis-contract",
  "vis-gateway-server",
  "vis-llm",

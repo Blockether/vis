@@ -96,11 +96,26 @@ jobs:
     steps:
       - uses: actions/checkout@v6
       - *home
-      # The local Mac has its own interpreter, and the setup action cannot write /Users/runner there.
+      # The packer needs the zstd of a 3.14+ interpreter. The setup action cannot write /Users/runner on the local Mac.
+      - uses: astral-sh/setup-uv@v10.4.2
+        if: runner.environment == 'self-hosted'
+        with:
+          enable-cache: false
+      - name: Give the packer its own interpreter on the local Mac
+        if: runner.environment == 'self-hosted'
+        run: |
+          uv venv --managed-python --python 3.14 "$HOME/packer"
+          echo "$HOME/packer/bin" >> "$GITHUB_PATH"
+      # The package has session bytecode for version 3.12 of Ubuntu 24.04.
       - uses: actions/setup-python@v6
+        id: session-python
         if: runner.environment != 'self-hosted'
         with:
           python-version: '3.12'
+      - uses: actions/setup-python@v6
+        if: runner.environment != 'self-hosted'
+        with:
+          python-version: '3.14'
       # On the local Mac, CARGO_HOME is the shared home of the user. Its registry
       # is already on disk, and a saved copy is many GB.
       - uses: Swatinem/rust-cache@v2
@@ -133,6 +148,7 @@ jobs:
         env:
           VIS_RUNTIME_BUILD_CACHE: ${{ runner.temp }}/runtime-builds
           MANUAL_RUN: ${{ inputs.manual_run }}
+          VIS_CODE_PYTHONS: ${{ steps.session-python.outputs.python-path }}
         shell: bash
         run: |
           git config --global --add safe.directory "$PWD"
@@ -149,7 +165,7 @@ jobs:
           "${run_script[@]}" tools/release/test-release
           "${run_script[@]}" tools/release/release "$TARGET" "${staged[@]}"
           case "$RUNNER_OS" in Windows) suffix=zip ;; *) suffix=tar.gz ;; esac
-          for archive in target/release-artifacts/"$TARGET"/*."$suffix"; do
+          for archive in target/release-artifacts/"$TARGET"/*.{"$suffix",tar.zst}; do
             "${run_script[@]}" tools/release/test-release "$archive" --verify-only
           done
       - uses: actions/upload-artifact@v4
@@ -253,6 +269,9 @@ jobs:
           export HOME="$RUNNER_TEMP/home" VIS_INSTALL_DIR="$RUNNER_TEMP/home/bin"
           vis="$VIS_INSTALL_DIR/vis-agent"
           "$vis" update
+          # Another choice of parts downloads the small archive.
+          "$vis" update --components none | tee "$RUNNER_TEMP/update.log"
+          grep -q 'downloading vis-.*\.tar\.zst' "$RUNNER_TEMP/update.log"
           "$vis" uninstall --yes
           test ! -e "$vis"
           test ! -e "$HOME/.vis"
@@ -266,6 +285,9 @@ jobs:
           $env:VIS_INSTALL_DIR = Join-Path $env:RUNNER_TEMP 'bin'
           $vis = Join-Path $env:VIS_INSTALL_DIR 'vis-agent.exe'
           & $vis update
+          # Another choice of parts downloads the small archive.
+          $log = (& $vis update --components none) -join "`n"
+          if ($log -notmatch 'downloading vis-.*\.tar\.zst') { throw "no small archive: $log" }
           & $vis uninstall --yes
           if (Test-Path (Join-Path $env:LOCALAPPDATA 'Vis')) { throw 'uninstall left the Vis folder' }
 

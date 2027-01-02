@@ -35,7 +35,15 @@ TARGET_TAGS = {
 }
 TARGETS = {target: (tag, JAIL_PIN["sha256"][tag]) for target, tag in TARGET_TAGS.items()}
 RELEASE_TARGETS = tuple(TARGETS)
+
 VERSION = re.compile(r"[0-9]+\.[0-9]+\.[0-9]+(?:-[a-zA-Z0-9]+(?:[.-][a-zA-Z0-9]+)*)?")
+
+
+def archive_names(version, target):
+    """The archive for the install script, and the small one that vis-agent downloads. The tar of
+    macOS cannot read Zstandard, and PowerShell reads only ZIP."""
+    name = f"vis-{version}-{target}"
+    return name + (".zip" if target.endswith("-msvc") else ".tar.gz"), name + ".tar.zst"
 
 
 def run(*command, **kwargs):
@@ -148,12 +156,35 @@ def check_glibc(root):
                    env=dict(os.environ, LC_ALL="C"))
         needs = info.partition("Version needs section")[2]
         for version in re.findall(r"Name: GLIBC_(\S+)", needs):
+            if version == "ABI_DT_RELR":
+                continue  # glibc 2.36 and later read packed relative relocations.
             if not re.fullmatch(r"[0-9]+(?:\.[0-9]+)+", version) or tuple(map(int, version.split("."))) > (2, 39):
                 raise ValueError(f"{path.relative_to(root)} needs unsupported glibc symbol version GLIBC_{version}")
 
 
+def pack_tar(root, stream, epoch):
+    with tarfile.open(fileobj=stream, mode="w|") as archive:
+        for path in bundle_files(root):
+            info = archive.gettarinfo(str(path), path.relative_to(root).as_posix())
+            info.uid = info.gid = 0
+            info.uname = info.gname = ""
+            info.mtime = epoch
+            info.mode = 0o755 if path.stat().st_mode & 0o111 else 0o644
+            with path.open("rb") as data:
+                archive.addfile(info, data)
+
+
 def pack(root, output, epoch):
-    if output.suffix == ".zip":
+    if output.suffix == ".zst":
+        # Needs a 3.14+ interpreter. The other commands of this file also run on older ones.
+        from compression import zstd
+
+        # The highest level. vis-agent keeps the window in memory while it unpacks, and reads at most 64 MB.
+        options = {zstd.CompressionParameter.compression_level: 22, zstd.CompressionParameter.window_log: 25,
+                   zstd.CompressionParameter.checksum_flag: True}
+        with zstd.open(output, "wb", options=options) as packed:
+            pack_tar(root, packed, epoch)
+    elif output.suffix == ".zip":
         timestamp = dt.datetime.fromtimestamp(epoch, dt.UTC).timetuple()[:6]
         with zipfile.ZipFile(output, "w", compression=zipfile.ZIP_DEFLATED) as archive:
             for path in bundle_files(root):
@@ -165,15 +196,7 @@ def pack(root, output, epoch):
                     shutil.copyfileobj(data, out)
     else:
         with output.open("wb") as raw, gzip.GzipFile(filename="", fileobj=raw, mode="wb", mtime=epoch) as gz:
-            with tarfile.open(fileobj=gz, mode="w|") as archive:
-                for path in bundle_files(root):
-                    info = archive.gettarinfo(str(path), path.relative_to(root).as_posix())
-                    info.uid = info.gid = 0
-                    info.uname = info.gname = ""
-                    info.mtime = epoch
-                    info.mode = 0o755 if path.stat().st_mode & 0o111 else 0o644
-                    with path.open("rb") as data:
-                        archive.addfile(info, data)
+            pack_tar(root, gz, epoch)
 
 
 def build(target, env):
@@ -232,7 +255,6 @@ def release(args):
                CARGO_TARGET_DIR=str((ROOT / target_dir).resolve()))
     run(BASH, "tools/build", "--release-std", target, env=env, capture_output=True)
     windows = target.endswith("-msvc")
-    extension = ".zip" if windows else ".tar.gz"
     stamp = "beta" if "-" in version else "release"
     out = args.output.resolve() / target
     out.mkdir(parents=True, exist_ok=True)
@@ -272,10 +294,11 @@ def release(args):
                 raise ValueError(f"Incorrect version output from {edition}")
         else:
             print(f"{edition}: run tools/release/test-release on a host that can execute {target}.")
-        asset = work / f"{edition}-{version}-{target}{extension}"
-        pack(root, asset, epoch)
-        print(f"{asset.name}: {asset.stat().st_size} bytes (executable: {size})", flush=True)
-        finish_release([asset, standalone], out)
+        assets = [work / name for name in archive_names(version, target)]
+        for asset in assets:
+            pack(root, asset, epoch)
+            print(f"{asset.name}: {asset.stat().st_size} bytes (executable: {size})", flush=True)
+        finish_release([*assets, standalone], out)
 
 
 RUNTIME_LOCK = ROOT / "contract/engine/runtimes.lock"
@@ -611,7 +634,7 @@ def check_candidate(folder, version):
     expected = {"install.sh", "install.ps1"}
     for target in RELEASE_TARGETS:
         windows = target.endswith("-msvc")
-        expected.add(f"vis-{version}-{target}{'.zip' if windows else '.tar.gz'}")
+        expected.update(archive_names(version, target))
         expected.add(f"vis-agent-{target}{'.exe' if windows else ''}")
     missing = expected - {path.name for path in folder.iterdir()}
     if missing:

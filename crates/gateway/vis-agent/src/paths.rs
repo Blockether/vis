@@ -88,15 +88,6 @@ pub(crate) fn host_target() -> Option<&'static str> {
     }
 }
 
-/// `.zip` for Windows targets, `.tar.gz` for the others.
-pub(crate) fn archive_extension(target: &str) -> &'static str {
-    if target.contains("-windows-") {
-        ".zip"
-    } else {
-        ".tar.gz"
-    }
-}
-
 pub(crate) fn exe(name: &str) -> String {
     format!("{name}{}", env::consts::EXE_SUFFIX)
 }

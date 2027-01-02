@@ -13,14 +13,14 @@ tools/release/release
 | Setting | Behavior |
 | --- | --- |
 | Target | Defaults to the host Rust target. Uses the Cargo lockfile and a stripped build of `vis-agent` for `vis`. |
-| `--output` | Defaults to `target/release-artifacts/<target>/` for the archive, the bootstrap `vis-agent-<target>` (`.exe` on Windows) and `SHA256SUMS`. |
+| `--output` | Defaults to `target/release-artifacts/<target>/` for the two archives, the bootstrap `vis-agent-<target>` (`.exe` on Windows) and `SHA256SUMS`. |
 | `--version` | Numeric version. Defaults to the workspace version locally. The executable, health response and build stamp agree. |
 | Verification | Archives are checked before publication. A matching host also runs a loopback text turn from each extracted archive. Cross-builds check files only. |
 | `VIS_RELEASE_CACHE` | Directory of jail archives, e.g. `v0.5.1/vis-jail-darwin-arm64.tar.gz` and `v0.5.1/vis-jail-windows-x64.zip`. Cached files need the pinned SHA-256. |
 
 Run `tools/release/test-release` without arguments to test the packer without builds or downloads. [Size reports](SIZE.md).
 
-| Target | Runner | Archive |
+| Target | Runner | Archive for the install script |
 | --- | --- | --- |
 | `aarch64-apple-darwin` | macOS arm64 | `tar.gz` |
 | `aarch64-unknown-linux-gnu` | Linux arm64 | `tar.gz` |
@@ -28,7 +28,11 @@ Run `tools/release/test-release` without arguments to test the packer without bu
 | `x86_64-pc-windows-msvc` | Windows x86-64 | `zip` |
 | `aarch64-pc-windows-msvc` | Windows arm64 | `zip` |
 
-Archives start with `vis-<version>-`. On Intel Macs, `install.sh` stops with an unsupported host error. Linux GNU bundles need a case-sensitive output volume. The pinned jail and native packages load glibc. Release builds run on Ubuntu 24.04 and check every ELF file against glibc 2.39. The Ubuntu 24.04 CI smoke test skips the release ABI check.
+Archives start with `vis-<version>-`. Each target also has `vis-<version>-<target>.tar.zst` with the same files. It is about
+a fifth smaller, and `vis-agent` downloads it. The `tar` of macOS and PowerShell cannot unpack it, so the install scripts use the
+archive of the table. The packer needs a 3.14+ interpreter for Zstandard.
+
+On Intel Macs, `install.sh` stops with an unsupported host error. Linux GNU bundles need a case-sensitive output volume. The pinned jail and native packages load glibc. Release builds run on Ubuntu 24.04 and check every ELF file against glibc 2.39. LLD packs relative relocations, which need glibc 2.36. The Ubuntu 24.04 CI smoke test skips the release ABI check.
 
 ### Rust toolchains
 
@@ -65,7 +69,7 @@ vis-docs/                        # optional pinned manual
 
 ## Install with vis-agent
 
-`crates/gateway/vis-agent` builds the engine, installer and updater in one binary. Archives name it `vis-agent-native`. The scripts download and verify the archive of the latest stable release, unpack this binary and run `vis-agent install`, which installs from the same archive (`VIS_AGENT_ARCHIVE`). It downloads another archive only for another version or track. Without `tar`, `install.sh` downloads `vis-agent-<target>` alone.
+`crates/gateway/vis-agent` builds the engine, installer and updater in one binary. Archives name it `vis-agent-native`. The scripts download and verify the archive of the latest stable release, unpack this binary and run `vis-agent install`, which installs from the same archive (`VIS_AGENT_ARCHIVE`). It downloads the `.tar.zst` archive only for another version or track. Without `tar`, `install.sh` downloads `vis-agent-<target>` alone.
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/Blockether/vis/main/install.sh | sh
@@ -202,7 +206,7 @@ Bundles carry no tokenizer. Prompt inspection shows bytes/4 estimates and, when 
 
 ## Test a release archive
 
-Use a 3.11+ interpreter with `tomllib`.
+Use a 3.14+ interpreter.
 
 | Command or flag | Checks |
 | --- | --- |

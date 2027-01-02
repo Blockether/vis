@@ -140,8 +140,10 @@ fn build_release(root: &Path, tag: &str, version: &str, commit: &str, track: &st
     files.push(("manifest.json".to_owned(), Vec::new(), false));
     let out = root.join("built").join(tag);
     fs::create_dir_all(&out).unwrap();
-    let extension = if cfg!(windows) { "zip" } else { "tar.gz" };
-    let asset = format!("vis-{version}-{}.{extension}", target());
+    // The install script reads the first archive, and the program downloads the small one.
+    let name = format!("vis-{version}-{}", target());
+    let asset = format!("{name}.{}", if cfg!(windows) { "zip" } else { "tar.gz" });
+    let small = format!("{name}.tar.zst");
     let mut tar = Command::new("tar");
     if cfg!(windows) {
         tar.args(["-a", "-c", "-f"]).arg(out.join(&asset));
@@ -166,18 +168,27 @@ fn build_release(root: &Path, tag: &str, version: &str, commit: &str, track: &st
         assert!(gzip.success());
     }
     assert!(tar.wait().unwrap().success());
+    let mut assets = vec![asset];
+    // An older release has no small archive.
+    if version != "0.1.0" {
+        let mut tar = Command::new("tar");
+        tar.env("COPYFILE_DISABLE", "1").arg("-C").arg(&stage);
+        tar.args(["-c", "-f", "-"])
+            .args(files.iter().map(|(name, _, _)| name));
+        let tar = tar.stderr(Stdio::inherit()).output().unwrap();
+        assert!(tar.status.success());
+        let frame = vis_codec::compression::compress(&tar.stdout).unwrap();
+        fs::write(out.join(&small), frame).unwrap();
+        assets.push(small);
+    }
     // install.sh downloads this binary alone when the system has no tar.
     let standalone = exe(&format!("vis-agent-{}", target()));
     fs::write(out.join(&standalone), engine(version)).unwrap();
-    fs::write(
-        out.join("SHA256SUMS"),
-        format!(
-            "{}  {asset}\n{}  {standalone}\n",
-            sha256(&out.join(&asset)),
-            sha256(&out.join(&standalone))
-        ),
-    )
-    .unwrap();
+    assets.push(standalone);
+    let sums = assets
+        .iter()
+        .map(|name| format!("{}  {name}\n", sha256(&out.join(name))));
+    fs::write(out.join("SHA256SUMS"), sums.collect::<String>()).unwrap();
     out
 }
 
@@ -413,6 +424,8 @@ fn install_update_rollback_uninstall() {
     world.publish(v020.join().unwrap());
     fs::write(world.releases.join("latest"), "v0.2.0\n").unwrap();
     let update = world.ok(&world.command(), &["update"]);
+    let small = format!("downloading vis-0.2.0-{}.tar.zst", target());
+    assert!(update.contains(&small), "{update}");
     assert!(store.join("0.8.0").is_dir(), "{update}");
     assert!(store.join("0.9.0").is_dir(), "{update}");
     assert_eq!(world.command_marker(), "0.2.0");
@@ -429,7 +442,10 @@ fn install_update_rollback_uninstall() {
     world.publish(v030.join().unwrap());
     let sums = world.releases.join("v0.3.0/SHA256SUMS");
     let text = fs::read_to_string(&sums).unwrap();
-    fs::write(&sums, format!("{}{}", "0".repeat(64), &text[64..])).unwrap();
+    let wrong = text
+        .lines()
+        .map(|line| format!("{}{}\n", "0".repeat(64), &line[64..]));
+    fs::write(&sums, wrong.collect::<String>()).unwrap();
     let output = world.run(&world.command(), &["update", "v0.3.0"]);
     assert!(!output.status.success());
     assert!(String::from_utf8_lossy(&output.stderr).contains("checksum mismatch"));

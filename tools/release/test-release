@@ -380,16 +380,20 @@ class ReleaseTest(unittest.TestCase):
         (root / "vis-agent-native.exe").write_bytes(program.read_bytes())
         (root / "LICENSE").write_text("hello")
         tar = self.work / "vis.tar.gz"
+        small = self.work / "vis.tar.zst"
         z = self.work / "vis.zip"
         epoch = 1_700_000_000
         RELEASE["pack"](root, tar, epoch)
         RELEASE["pack"](root, z, epoch)
-        with tarfile.open(tar) as archive:
-            entry = archive.getmember("vis-agent-native")
-            if os.name != "nt":
-                self.assertEqual(entry.mode, 0o755)
-            self.assertEqual(entry.mtime, epoch)
-            self.assertEqual(entry.uid, 0)
+        RELEASE["pack"](root, small, epoch)
+        for packed in (tar, small):
+            with self.subTest(archive=packed.name), tarfile.open(packed) as archive:
+                entry = archive.getmember("vis-agent-native")
+                if os.name != "nt":
+                    self.assertEqual(entry.mode, 0o755)
+                self.assertEqual(entry.mtime, epoch)
+                self.assertEqual(entry.uid, 0)
+                self.assertEqual(archive.extractfile(entry).read(), program.read_bytes())
         with zipfile.ZipFile(z) as archive:
             entry = archive.getinfo("vis-agent-native.exe")
             self.assertEqual(stat.S_IMODE(entry.external_attr >> 16), 0o755)
@@ -400,11 +404,12 @@ class ReleaseTest(unittest.TestCase):
         executable.write_bytes(b"\x7fELF")
         check = RELEASE["check_glibc"]
         definitions = "Version definition section\nName: GLIBC_2.40\n"
-        for version in ("2.35", "2.39", "2.40", "ABI_DT_RELR"):
+        # glibc 2.36 and later read packed relative relocations (ABI_DT_RELR).
+        for version in ("2.35", "2.39", "ABI_DT_RELR", "2.40", "PRIVATE"):
             with self.subTest(version=version), patch.dict(check.__globals__, {
                 "run": lambda *_, version=version, **_options: definitions + f"Version needs section\nName: GLIBC_{version}\n",
             }):
-                if version in ("2.35", "2.39"):
+                if version in ("2.35", "2.39", "ABI_DT_RELR"):
                     check(self.work)
                 else:
                     with self.assertRaisesRegex(ValueError, f"GLIBC_{version}"):
@@ -605,11 +610,17 @@ class ReleaseTest(unittest.TestCase):
         }):
             release(args)
             self.assertEqual((args.save_manual / "index.html").read_text(), "manual")
-        archive_name = f"vis-0.0.1-{target}{'.zip' if windows else '.tar.gz'}"
+        base = f"vis-0.0.1-{target}"
+        archives = {f"{base}{'.zip' if windows else '.tar.gz'}", f"{base}.tar.zst"}
         names = {path.name for path in (output / target).iterdir()}
-        self.assertEqual(names, {"SHA256SUMS", archive_name, f"vis-agent-{target}{exe}"})
-        archive = output / target / archive_name
-        if windows:
+        self.assertEqual(names, {"SHA256SUMS", *archives, f"vis-agent-{target}{exe}"})
+        for name in archives:
+            self.check_archive(output / target / name, exe)
+        sums = (output / target / "SHA256SUMS").read_text()
+        self.assertIn(f"  vis-agent-{target}{exe}\n", sums)
+
+    def check_archive(self, archive, exe):
+        if archive.suffix == ".zip":
             with zipfile.ZipFile(archive) as packed:
                 members = set(packed.namelist())
                 manifest = json.loads(packed.read("manifest.json"))
@@ -618,14 +629,13 @@ class ReleaseTest(unittest.TestCase):
             with tarfile.open(archive) as packed:
                 members = set(packed.getnames())
                 manifest = json.load(packed.extractfile("manifest.json"))
-                native = packed.extractfile("vis-agent-native").read()
+                native = packed.extractfile(f"vis-agent-native{exe}").read()
         self.assertEqual(manifest["edition"], "vis")
         self.assertIn("THIRD_PARTY_NOTICES.txt", members)
         self.assertIn("THIRD_PARTY_NOTICES.txt", {entry["file"] for entry in manifest["files"]})
         self.assertFalse(any(name.startswith("inference/") for name in members))
-        self.assertEqual(native, (output / target / f"vis-agent-{target}{exe}").read_bytes())
-        sums = (output / target / "SHA256SUMS").read_text()
-        self.assertIn(f"  vis-agent-{target}{exe}\n", sums)
+        target = manifest["target"]
+        self.assertEqual(native, archive.with_name(f"vis-agent-{target}{exe}").read_bytes())
 
     def test_candidate_requires_complete_native_assets(self):
         folder = self.work / "assets"
@@ -638,7 +648,8 @@ class ReleaseTest(unittest.TestCase):
             RELEASE["check_candidate"](folder, "1.2.3")
         for target in RELEASE["TARGETS"]:
             windows = target.endswith("-msvc")
-            (folder / f"vis-1.2.3-{target}{'.zip' if windows else '.tar.gz'}").write_bytes(b"archive")
+            for suffix in (".zip" if windows else ".tar.gz", ".tar.zst"):
+                (folder / f"vis-1.2.3-{target}{suffix}").write_bytes(b"archive")
             (folder / f"vis-agent-{target}{'.exe' if windows else ''}").write_bytes(b"agent")
         RELEASE["write_sums"](folder, "1.2.3")
         RELEASE["check_candidate"](folder, "1.2.3")
@@ -711,7 +722,7 @@ class ReleaseTest(unittest.TestCase):
 
 def unpack(archive, root):
     zip_format = archive.suffix == ".zip"
-    with (zipfile.ZipFile(archive) if zip_format else tarfile.open(archive, "r:gz")) as source:
+    with (zipfile.ZipFile(archive) if zip_format else tarfile.open(archive)) as source:
         for entry in source.infolist() if zip_format else source:
             name = entry.filename if zip_format else entry.name
             mode = entry.external_attr >> 16 if zip_format else entry.mode

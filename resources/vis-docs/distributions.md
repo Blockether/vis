@@ -222,8 +222,10 @@ is in `%LOCALAPPDATA%\Vis\install`.
 ```text
 vis-agent-<target>
 vis-<version>-<target>.tar.gz
+vis-<version>-<target>.tar.zst
 SHA256SUMS
 ```
 
-Windows uses `.zip`. `<target>` is a Rust target such as `aarch64-apple-darwin` or `x86_64-unknown-linux-gnu`.
+Both archives have the same files. The install script uses `.tar.gz`, or `.zip` on Windows. `vis-agent update` downloads the
+smaller `.tar.zst`. `<target>` is a Rust target such as `aarch64-apple-darwin` or `x86_64-unknown-linux-gnu`.
 Linux needs glibc 2.39 or newer, as in Ubuntu 24.04.

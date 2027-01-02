@@ -4,13 +4,13 @@ mod blocks;
 
 use blocks::{BLOCK, Blocks};
 use ruzstd::{
-    decoding::{BlockDecodingStrategy, FrameDecoder},
+    decoding::{BlockDecodingStrategy, FrameDecoder, StreamingDecoder},
     encoding::{CompressionLevel, FrameCompressor},
 };
 use std::{
     cell::Cell,
     fmt,
-    io::{self, Cursor, Write},
+    io::{self, Cursor, Read, Write},
 };
 
 const MAGIC: [u8; 4] = [0x28, 0xb5, 0x2f, 0xfd];
@@ -267,6 +267,37 @@ fn read_blocks(
     Ok(())
 }
 
+/// The decoder of a stream keeps this many of the last bytes at most.
+const MAX_STREAM_WINDOW: u64 = 64 * 1024 * 1024;
+
+/// Expand one frame while it is read, for a file that does not fit in memory. The caller limits the bytes.
+pub fn reader<R: Read>(input: R) -> io::Result<impl Read> {
+    StreamingDecoder::new_with_max_window_size(input, MAX_STREAM_WINDOW)
+        .map(Expanded)
+        .map_err(io::Error::other)
+}
+
+/// The content of a frame. Its last read checks the checksum.
+struct Expanded<R: Read>(StreamingDecoder<R, FrameDecoder>);
+
+impl<R: Read> Read for Expanded<R> {
+    fn read(&mut self, out: &mut [u8]) -> io::Result<usize> {
+        let count = self.0.read(out)?;
+        let frame = &self.0.decoder;
+        if count == 0
+            && !out.is_empty()
+            && let Some(checksum) = frame.get_checksum_from_data()
+            && Some(checksum) != frame.get_calculated_checksum()
+        {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                Error::InvalidChecksum,
+            ));
+        }
+        Ok(count)
+    }
+}
+
 /// Expand a small asset packed by vis-gen.
 #[expect(
     clippy::expect_used,
@@ -294,6 +325,21 @@ mod tests {
             let frame = compress(&data).unwrap();
             assert_eq!(decompress(&frame, n).unwrap(), data);
         }
+    }
+
+    #[test]
+    fn a_stream_gives_the_content_and_refuses_a_bad_checksum() {
+        let data = mixed(3 * BLOCK + 17);
+        let mut frame = compress(&data).unwrap();
+        let read = |frame: &[u8]| {
+            let mut out = Vec::new();
+            reader(frame)?.read_to_end(&mut out).map(|_| out)
+        };
+        assert_eq!(read(&frame).unwrap(), data);
+        assert!(read(&frame[..frame.len() / 2]).is_err());
+        *frame.last_mut().unwrap() ^= 1;
+        assert!(read(&frame).is_err());
+        assert!(read(b"no frame").is_err());
     }
 
     /// Bytes with repeats of many lengths, noise and long runs.
