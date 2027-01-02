@@ -19,6 +19,26 @@ with Client.gateway(os.environ["VIS_GATEWAY_URL"], token=os.environ["VIS_GATEWAY
 
 Run the examples inside the client context. Get a saved session with `Session.get(session_id)` or `await aio.Session.get(session_id)` with `AsyncClient`. Gateway refusals raise `errors.GatewayError`.
 
+## Call session tools
+
+A client keeps the session you pass at creation. Use an idle session owned by the gateway owner.
+
+```py
+from blockether import vis
+
+with vis.create_client(url=url, token=token, session=sid) as client:
+    matches = client.tools.grep(query="marker")
+    text = client.tools.show(path="README.md")
+```
+
+Use `vis.create_async_client(url=url, token=token, session=sid)` with
+`async with` and await each tool call. Both constructors take a gateway URL.
+Supply the token when the gateway requires one. Without a session, tool
+calls raise `errors.NoSession`. Start the browser with
+`client.tools.browser.start(engine="webkit")` before listing background tabs.
+For extension tools, pass the name, arguments and options to
+`client.tools.call("board.read", ["42"], {"preview": True})`.
+
 ## Live voice sessions
 
 The gateway supports one live local voice session. The `language` hint guides recognition but does not force the reply language. [Desktop and native mobile setup](sessions.md#use-hands-free-voice).

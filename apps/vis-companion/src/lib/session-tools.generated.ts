@@ -6,7 +6,6 @@ export function sessionTools(send: (body: SessionToolRequest) => Promise<JsonVal
   const call = (name: string, args: JsonValue[] = [], kwargs: SessionToolRequest['kwargs'] = {}) => send({name, args, kwargs});
   return {
     call,
-    get: (name: string) => (args: JsonValue[] = [], kwargs: SessionToolRequest['kwargs'] = {}) => call(name, args, kwargs),
     apropos: (kwargs: { facts: JsonValue; pattern: string }) => call('apropos', [], kwargs),
     attach: (kwargs: { source: JsonValue; options?: JsonValue; filename?: string; kind?: string; media_type?: string; label?: string; audience?: string }) => call('attach', [], kwargs),
     bash: (kwargs: { options: JsonValue }) => call('bash', [], kwargs),

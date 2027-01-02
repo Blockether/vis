@@ -1,15 +1,16 @@
-(require '[cheshire.core :as json] '[vis :as vis] '[vis.session :as session])
-(let [[url sid protocol] *command-line-args*
-      client (vis/gateway url {:headers {"x-vis-protocol" protocol
-                                          "x-vis-min-gateway-protocol" protocol}})
-      rows (json/parse-string (slurp *in*))]
-  (session/with-tools
-    client sid
-    (fn []
-      (println
-        (json/generate-string
-          (mapv (fn [{:strs [name args kwargs]}]
-                  (try
-                    (vis/call-tool! name args kwargs)
-                    (catch Exception e {"failure" (ex-message e)})))
-                rows))))))
+(require '[cheshire.core :as json]
+         '[clojure.string :as str]
+         '[vis.client :as vis]
+         '[vis.tools :as tools])
+(let [{:keys [options requests]} (json/parse-string (slurp *in*) true)
+      client (vis/create-client options)]
+  (println
+    (json/generate-string
+      (mapv (fn [{:keys [name args kwargs]}]
+              (try
+                (if (seq args)
+                  (tools/call client name args kwargs)
+                  (let [method (ns-resolve 'vis.tools (symbol (str/replace name #"[._]" "-")))]
+                    (if (seq kwargs) (method client kwargs) (method client))))
+                (catch Exception e {"failure" (ex-message e)})))
+            requests))))

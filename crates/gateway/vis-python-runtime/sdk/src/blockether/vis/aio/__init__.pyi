@@ -35,6 +35,8 @@ from blockether.vis import AsyncAgent as AsyncAgent
 from blockether.vis import AsyncClient as AsyncClient
 from blockether.vis import AsyncClient as Client
 from blockether.vis import Plugin as Plugin
+from blockether.vis import create_async_client as create_async_client
+from blockether.vis import create_client as create_client
 from blockether.vis import errors as errors
 from blockether.vis import providers as providers
 from blockether.vis import testing as testing
@@ -47,6 +49,8 @@ __all__ = [
     "AsyncClient",
     "Attachment",
     "Client",
+    "create_client",
+    "create_async_client",
     "Council",
     "Plugin",
     "Space",

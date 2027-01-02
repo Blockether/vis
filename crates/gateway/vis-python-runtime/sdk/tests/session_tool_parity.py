@@ -7,7 +7,7 @@ import sys
 from pathlib import Path
 
 from blockether import vis
-from test_client import _HANDSHAKE, endpoint
+from test_client import endpoint
 
 ROOT = Path(__file__).resolve().parents[5]
 SID = "245ade54-9f62-4e8d-ae2b-7ca1c8b53758"
@@ -58,39 +58,93 @@ def run():
         received.clear()
 
     with endpoint(respond, handshake=True) as (url, _):
-        actual = []
-        with vis.Client.gateway(url) as client, client.bind(session=SID):
-            for row in requests:
-                tool = vis.tools
-                for part in row["name"].split("."):
-                    tool = getattr(tool, part)
-                try:
-                    actual.append(tool(*row["args"], **row["kwargs"]))
-                except RuntimeError as error:
-                    actual.append({"failure": str(error)})
-        check("Python", actual)
-        package = Path(sys.argv[1]).resolve()
-        assert (package / "vis.clj").is_file(), package
-        for label, command in [
-            ("TypeScript", ["node", SDK / "parity/run.mjs"]),
-            (
-                "Babashka",
-                [
-                    "bb",
-                    "-cp",
-                    os.pathsep.join(map(str, (SDK, package))),
-                    SDK / "parity/run.clj",
-                ],
-            ),
-        ]:
-            output = subprocess.check_output(
-                [*command, url, SID, str(_HANDSHAKE["protocol"]["const"])],
-                text=True,
-                input=json.dumps(requests),
-                timeout=40,
+        for label, actual in clients({"url": url, "session": SID}, requests):
+            check(label, actual)
+
+
+def clients(options, requests):
+    actual = []
+    with vis.create_client(**options) as client:
+        for row in requests:
+            try:
+                if row["args"]:
+                    result = client.tools.call(row["name"], row["args"], row["kwargs"])
+                else:
+                    tool = client.tools
+                    for part in row["name"].split("."):
+                        tool = getattr(tool, part)
+                    result = tool(**row["kwargs"])
+                actual.append(result)
+            except RuntimeError as error:
+                actual.append({"failure": str(error)})
+    yield "Python", actual
+    package = Path(sys.argv[1]).resolve()
+    assert (package / "vis.clj").is_file(), package
+    for label, command in [
+        ("TypeScript", ["node", SDK / "parity/run.mjs"]),
+        (
+            "Babashka",
+            [
+                "bb",
+                "-cp",
+                os.pathsep.join(map(str, (SDK, package))),
+                SDK / "parity/run.clj",
+            ],
+        ),
+    ]:
+        output = subprocess.check_output(
+            command,
+            text=True,
+            input=json.dumps({"options": options, "requests": requests}),
+            timeout=40,
+        )
+        yield label, json.loads(output)
+
+
+def live():
+    """Use a dedicated idle session with marker.txt and no running browser."""
+    options = {
+        "url": os.environ["VIS_GATEWAY_URL"],
+        "token": os.environ["VIS_GATEWAY_TOKEN"],
+        "session": os.environ["VIS_TEST_SESSION_ID"],
+    }
+
+    def request(name, **kwargs):
+        return {"name": name, "kwargs": kwargs, "args": []}
+
+    def compare(rows):
+        results = list(clients(options, rows))
+        assert len(results) == 3
+        expected = results[0][1]
+        for label, answers in results:
+            assert answers == expected, label
+            print(f"{label}: {len(answers)} live results matched")
+        return expected
+
+    hit, file, missing = compare(
+        [
+            request("grep", query="Vis SDK parity marker"),
+            request("show", path="marker.txt"),
+            request("show", path="missing-file.txt"),
+        ]
+    )
+    assert "marker.txt" in hit and "Vis SDK parity marker" in file
+    assert "failure" in missing
+    with vis.create_client(**options) as client:
+        browser = client.tools.browser
+        browser.start(engine="webkit")
+        try:
+            tab = browser.tabs.open()
+            tabs, profiles = compare(
+                [request("browser.tabs.list"), request("browser.profiles.list")]
             )
-            check(label, json.loads(output))
+            assert tab in tabs and tab["profile"] in profiles
+        finally:
+            browser.stop()
 
 
 if __name__ == "__main__":
-    run()
+    if sys.argv[2:] == ["--live"]:
+        live()
+    else:
+        run()

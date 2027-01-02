@@ -20,7 +20,7 @@ type Args<R extends Route> = GatewayJsonRoutes[R] extends { body: unknown }
 export type GatewayTransport = <T>(method: string, path: string, body?: unknown, signal?: AbortSignal) => Promise<T>;
 
 /** Use an existing authenticated transport. This module has no React or desktop dependencies. */
-export function gatewayRoutes(send: GatewayTransport) {
+export function gatewayRoutes(send: GatewayTransport, { session }: { session?: string } = {}) {
   function request<R extends Route>(route: R, ...args: Args<NoInfer<R>>): Promise<GatewayJsonRoutes[R]['response']>;
   function request(route: Route, options: Options = {}) {
     const [method, pattern] = route.split(' ');
@@ -33,17 +33,15 @@ export function gatewayRoutes(send: GatewayTransport) {
     return send(method, query ? path + '?' + query : path, options.body, options.signal);
   }
 
-  function session(sid: string) {
-    const tools = sessionTools(async body => {
-      const result = await request('POST /v1/sessions/:sid/tools', { params: { sid }, body });
-      if (result.status === 'failure') throw Error(result.error.message);
-      return result.result;
-    });
-    return { tools };
-  }
+  const tools = sessionTools(async body => {
+    if (!session) throw new TypeError('Missing session');
+    const result = await request('POST /v1/sessions/:sid/tools', { params: { sid: session }, body });
+    if (result.status === 'failure') throw Error(result.error.message);
+    return result.result;
+  });
 
   return {
-    session,
+    tools,
     request,
     plugins: (signal?: AbortSignal) => request('GET /v1/plugins', { signal }),
     pluginPackage: (name: string, signal?: AbortSignal) => request('GET /v1/plugins/:name', { params: { name }, signal }),

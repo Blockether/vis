@@ -1093,33 +1093,6 @@ def _sound_plan(
     return current
 
 
-def _session_tool(
-    args: Args, binding: Binding
-) -> tuple[str, str, PathParams, QueryParams, _types.SessionToolRequest, None]:
-    payload: _types.SessionToolRequest = {
-        "name": cast(str, args["name"]),
-        "args": cast("list[_types.JSONValue]", _records.tool_data(args["args"])),
-        "kwargs": cast(
-            "dict[str, _types.JSONValue]", _records.tool_data(args["kwargs"])
-        ),
-    }
-    return (
-        "POST",
-        "/v1/sessions/:sid/tools",
-        {"sid": _binding.session_id(binding)},
-        {},
-        payload,
-        None,
-    )
-
-
-def _tool_result(raw: object) -> object:
-    reply = cast("_types.ClientCallResult", raw)
-    if reply["status"] == "failure":
-        raise RuntimeError(reply["error"]["message"])
-    return _records.callback_result(reply["result"])
-
-
 def _callback_tool(args: Args, binding: Binding) -> object:
     call = _binding.call(binding)
     tool = call.get("_tools", {}).get(cast(str, args["name"]))
@@ -2308,8 +2281,6 @@ class RouteBackend:
 
     def _local(self, op_id: str, args: Args, binding: Binding) -> object:
         if op_id == "tools.call":
-            if binding.call is None and binding.session_id is not None:
-                return _tool_result(self._request(*_session_tool(args, binding)))
             value = _callback_tool(args, binding)
             if inspect.isawaitable(value):
                 value = asyncio.run(_await_tool(value))
@@ -2342,8 +2313,6 @@ class RouteBackend:
 
     async def _alocal(self, op_id: str, args: Args, binding: Binding) -> object:
         if op_id == "tools.call":
-            if binding.call is None and binding.session_id is not None:
-                return _tool_result(await self._arequest(*_session_tool(args, binding)))
             value = _callback_tool(args, binding)
             return _records.callback_result(
                 await value if inspect.isawaitable(value) else value

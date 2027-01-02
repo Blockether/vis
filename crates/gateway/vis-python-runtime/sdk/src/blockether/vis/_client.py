@@ -40,6 +40,7 @@ from blockether.vis._backend._service import _HOST, _Record, _targets
 from blockether.vis._backend._transport import Response, _duration
 from blockether.vis._backend.gateway import GatewayBackend
 from blockether.vis._binding import Binding
+from blockether.vis._session_tools import AsyncTools, Tools
 
 if TYPE_CHECKING:
     from blockether.vis import _types_generated as _types
@@ -405,11 +406,15 @@ async def _aclose_view(backend: GatewayBackend, ident: str) -> None:
 class _Client:
     _flavor: Literal["sync", "async"]
 
-    def __init__(self, backend: GatewayBackend | NativeBackend) -> None:
+    def __init__(
+        self, backend: GatewayBackend | NativeBackend, *, session: str | None = None
+    ) -> None:
         self._backend = backend
         if isinstance(backend, GatewayBackend):
             backend._views = {}
-        self._binding = _binding.Binding(backend, self._flavor, owner=backend.name)
+        self._binding = _binding.Binding(
+            backend, self._flavor, owner=backend.name, session_id=session
+        )
 
     def clear_runtime_cache(self) -> None:
         """Force the next runtime listing to fetch a fresh gateway catalog."""
@@ -421,6 +426,7 @@ class _Client:
         url: str,
         *,
         token: str | None = None,
+        session: str | None = None,
         timeout: float = 30,
         name: str | None = None,
     ) -> Self:
@@ -432,7 +438,8 @@ class _Client:
                 timeout=timeout,
                 name=_name(name),
                 asynchronous=cls._flavor == "async",
-            )
+            ),
+            session=session,
         )
 
     @classmethod
@@ -519,9 +526,12 @@ class Client(_Client):
         self._native_backend()
         self.close()
 
-    def __init__(self, backend: GatewayBackend | NativeBackend) -> None:
-        super().__init__(backend)
+    def __init__(
+        self, backend: GatewayBackend | NativeBackend, *, session: str | None = None
+    ) -> None:
+        super().__init__(backend, session=session)
         self.routes: Routes = Routes(self)
+        self.tools = Tools(self.routes, session)
         backend._sdk_routes = self.routes
         self._context: AbstractContextManager[Self] | None = None
         backend._pump = self._pump
@@ -625,9 +635,12 @@ class AsyncClient(_Client):
         self._native_backend()
         await self.close()
 
-    def __init__(self, backend: GatewayBackend | NativeBackend) -> None:
-        super().__init__(backend)
+    def __init__(
+        self, backend: GatewayBackend | NativeBackend, *, session: str | None = None
+    ) -> None:
+        super().__init__(backend, session=session)
         self.routes: AsyncRoutes = AsyncRoutes(self)
+        self.tools = AsyncTools(self.routes, session)
         backend._sdk_routes = self.routes
         self._context: AbstractAsyncContextManager[Self] | None = None
         backend._apump = self._apump

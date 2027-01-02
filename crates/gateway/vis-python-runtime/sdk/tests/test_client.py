@@ -24,6 +24,8 @@ from blockether.vis import (
     View,
     aio,
     brand,
+    create_async_client,
+    create_client,
     hitl,
     keybindings,
     machine,
@@ -2614,7 +2616,6 @@ def test_async_client_close_releases_a_reading_stream():
 
 
 def test_bound_tools_send_data_and_preserve_host_errors():
-    from blockether import vis
 
     def respond(method, path, body):
         if result := compatible(method, path, body):
@@ -2634,13 +2635,25 @@ def test_bound_tools_send_data_and_preserve_host_errors():
         return 200, {"status": "success", "result": "line"}
 
     async def parallel(url):
-        async with AsyncClient.gateway(url) as client:
-            async with client.bind(session="session-a"):
-                assert await aio.tools.grep(query="hello", context=1) == "line"
+        async with create_async_client(url=url, session="session-a") as client:
+            assert await client.tools.grep(query="hello", context=1) == "line"
 
     with endpoint(respond) as (url, _):
-        with Client.gateway(url) as client, client.bind(session="session-a"):
-            assert vis.tools.grep(query="hello", context=1) == "line"
+        with create_client(url=url, session="session-a") as client:
+            assert client.tools.grep(query="hello", context=1) == "line"
             with pytest.raises(RuntimeError, match="offline"):
-                vis.tools.browser.tabs.list()
+                client.tools.browser.tabs.list()
         asyncio.run(parallel(url))
+
+
+def test_tools_never_follow_another_clients_session():
+    def respond(method, path, body):
+        if result := compatible(method, path, body):
+            return result
+        return 200, {"status": "success", "result": path}
+
+    with endpoint(respond) as (url, _):
+        with create_client(url=url, session="first") as first:
+            with create_client(url=url, session="second") as second:
+                assert first.tools.ls() == "/v1/sessions/first/tools"
+                assert second.tools.ls() == "/v1/sessions/second/tools"

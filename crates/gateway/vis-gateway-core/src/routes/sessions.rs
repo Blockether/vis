@@ -1354,7 +1354,7 @@ pub(super) fn session_tool<'a>(
             return Err(crate::unauthorized());
         }
         let facts = block_session(g, &path_id(p, Param::Sid), false).await?;
-        if facts.session.owner_id.is_some() {
+        if !matches!(facts.session.owner_id.as_deref(), None | Some("local")) {
             return Err(crate::unauthorized());
         }
         let call: SessionToolRequest = r.checked(Shape::SessionToolRequest).await?;

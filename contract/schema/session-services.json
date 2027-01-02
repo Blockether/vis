@@ -3,6 +3,7 @@
   "$id": "https://vis.blockether.com/schema/session-services.json",
   "title": "Session service payloads and replies",
   "description": "These definitions apply to the value or payload of an admitted session service, not to the full worker frame. A refusal returns the fault value.",
+  "x-vis-client": {"required": ["url"], "optional": ["token", "session"]},
   "x-vis-session-tools": [
     {"name": "ls", "service": "Ls", "params": [{"name": "paths", "kind": "may"}, {"name": "options", "kind": "may"}], "doc": "List files and folders at the given path."},
     {"name": "show", "service": "Show", "params": [{"name": "path", "kind": "needs", "type": "string"}, {"name": "start", "kind": "may"}, {"name": "end", "kind": "may"}, {"name": "limit", "kind": "may"}], "doc": "Read numbered lines from path. Optional start and end are 1-based and inclusive; limit defaults to 250."},

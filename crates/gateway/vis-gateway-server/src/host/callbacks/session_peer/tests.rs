@@ -674,9 +674,9 @@ impl Store for BrowserStore {
         Box::pin(async { Ok(Vec::new()) })
     }
 
-    fn session_get(&self, _: String) -> StoreFuture<'_, Option<SessionFacts>> {
+    fn session_get(&self, sid: String) -> StoreFuture<'_, Option<SessionFacts>> {
         use vis_gateway_core::store::SessionRecord;
-        Box::pin(async {
+        Box::pin(async move {
             Ok(Some(SessionFacts {
                 session: SessionRecord {
                     id: "session".into(),
@@ -689,7 +689,14 @@ impl Store for BrowserStore {
                     model: None,
                     version: 1,
                     created_at: 0,
-                    owner_id: None,
+                    owner_id: Some(
+                        if sid == "245ade54-9f62-4e8d-ae2b-7ca1c8b53759" {
+                            "member"
+                        } else {
+                            "local"
+                        }
+                        .into(),
+                    ),
                     project_id: None,
                     project_position: 0,
                     space_ids: vec!["space".into()],
@@ -1223,6 +1230,29 @@ async fn real_input_credits_park_and_closes_on_interrupt() {
             }) { tokio::task::yield_now().await; }
         }).await.unwrap();
     }.await;
+}
+
+#[tokio::test]
+async fn session_tools_only_serve_the_local_owner() {
+    use vis_contract::extensions::{BrowserMethod, SessionToolRequest};
+    use vis_gateway_core::{Header, Request};
+    let (gw, _, _) = gateway_with_store(Arc::new(BrowserStore));
+    let list = SessionToolRequest {
+        name: format!("browser.{}", BrowserMethod::TabsList.wire()),
+        args: vec![],
+        kwargs: Default::default(),
+    };
+    for (sid, status) in [
+        ("245ade54-9f62-4e8d-ae2b-7ca1c8b53758", 409),
+        ("245ade54-9f62-4e8d-ae2b-7ca1c8b53759", 401),
+    ] {
+        let mut req = Request::new("POST", &format!("/v1/sessions/{sid}/tools"))
+            .with_body(vis_codec::json::to_vec(&list).unwrap())
+            .with_owner_login();
+        req.headers
+            .insert(Header::Protocol, crate::client::PROTOCOL.to_string());
+        assert_eq!(gw.handle(req).await.status, status);
+    }
 }
 
 #[tokio::test]

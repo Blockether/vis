@@ -57,10 +57,11 @@ pub(crate) fn generate(root: &Path) -> io::Result<Vec<(PathBuf, String)>> {
     let path = "packages/vis-speech/src/transcription.generated.ts";
     files.push((path.into(), types));
     let types = sdk::print(&documents).map_err(io::Error::other)?;
-    let sdk = "crates/gateway/vis-python-runtime/sdk/src/blockether/vis";
-    files.push((Path::new(sdk).join("_types_generated.py"), types));
+    files.push((Path::new(SDK_DIR).join("_types_generated.py"), types));
     Ok(files)
 }
+
+pub(super) const SDK_DIR: &str = "crates/gateway/vis-python-runtime/sdk/src/blockether/vis";
 
 fn render(documents: &Documents, shapes: &[Shape]) -> Result<Vec<(String, String)>, String> {
     let items = types::Types::read(documents, shapes, list::SAME, list::PLAIN)?;

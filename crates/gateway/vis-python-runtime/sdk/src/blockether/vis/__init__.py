@@ -33,6 +33,7 @@ if _TYPE_CHECKING:
     )
     from blockether.vis._agent import Agent, AsyncAgent
     from blockether.vis._client import AsyncClient, Client
+    from blockether.vis._client_factory import create_async_client, create_client
     from blockether.vis._declare import Plugin, Setting
     from blockether.vis._entities.attachment import Attachment
     from blockether.vis._entities.council import Council
@@ -59,6 +60,8 @@ _OBJECTS = {
     "Plugin": "_declare",
     "Setting": "_declare",
     "Client": "_client",
+    "create_client": "_client_factory",
+    "create_async_client": "_client_factory",
     "AsyncClient": "_client",
     "Agent": "_agent",
     "AsyncAgent": "_agent",
@@ -96,6 +99,8 @@ __all__ = [
     "AsyncClient",
     "Attachment",
     "Client",
+    "create_client",
+    "create_async_client",
     "Council",
     "Plugin",
     "Space",

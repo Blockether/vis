@@ -308,28 +308,29 @@ Bind a trusted client to an idle session. Each call uses the owner's existing
 permissions. A tool can still be unavailable in the selected runtime.
 
 ```ts
-const { tools } = vis.session(sid);
+const client = createVisClient({ url, token, session: sid });
+const { tools } = client;
 await tools.grep({ query: 'marker' });
 await tools.show({ path: 'README.md' });
-await tools.get('board.read')(['42'], { preview: true });
+await tools.call('board.read', ['42'], { preview: true });
 ```
 
 ```py
 from blockether import vis
-with vis.Client.gateway(url) as client, client.bind(session=sid):
-    vis.tools.grep(query="marker")
+with vis.create_client(url=url, token=token, session=sid) as client:
+    client.tools.grep(query="marker")
 ```
 
-For `vis.session`, put `plugins/sdk` and the installed runtime on the classpath.
+For `vis.client`, put `plugins/sdk` and the installed runtime on the classpath.
 
 ```clj
-(require '[vis :as vis] '[vis.session :as session])
-(session/with-tools client sid #(vis/call-tool! "grep" [] {"query" "marker"}))
+(require '[vis.client :as vis] '[vis.tools :as tools])
+(def client (vis/create-client {:url url :token token :session sid}))
+(tools/grep client {:query "marker"})
 ```
 
-Edit `x-vis-session-tools` in `contract/schema/session-services.json`.
-Run `cargo run --bin vis-gen` to update the Rust catalog and TypeScript methods.
-The other two SDKs resolve tool names dynamically. CI replays each entry
+Edit `x-vis-client` and `x-vis-session-tools` in `contract/schema/session-services.json`.
+Run `cargo run --bin vis-gen` to update the Rust catalog, constructors and tool methods in all three SDKs. CI replays each entry
 through all three clients against one loopback server and compares requests,
 results and failures. The server tests cover execution separately.
 
@@ -339,7 +340,7 @@ Use the same session ID in Companion and in a trusted SDK host. A sandboxed
 panel dispatches a request to its host. It never needs a gateway token.
 
 ```ts
-const { browser } = vis.session(sid).tools;
+const { browser } = client.tools;
 await browser.start({ engine: 'webkit' });
 const first = await browser.tabs.open();
 const tab = await browser.profiles.use({ tab: first.id, profile: 'X' });
@@ -351,7 +352,7 @@ try {
 }
 ```
 
-Start once on an idle session. Other clients use `vis.session(sid).tools.browser` directly.
+Start once on an idle session. Other clients use `client.tools.browser` directly.
 Code running in that session can use `await browser.tabs.list()` and
 `await browser.profiles.use(tab, 'X')`. A switch retires the old handle.
 Use `browser.profiles.create({ profile: name })` to add profiles. Stop releases all tabs

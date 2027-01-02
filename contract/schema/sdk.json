@@ -3463,6 +3463,8 @@
       "Attachment.version",
       "Client",
       "Client.*",
+      "create_client",
+      "create_async_client",
       "Client.proxy",
       "AsyncClient.proxy",
       "Council.space_id",

@@ -11,13 +11,13 @@ it('sends built-ins, browser and extension calls as data through one session', a
     const result = name === 'browser.tabs.open' || name === 'browser.profiles.use'
       ? {id:'one',profile:'X',engine:'firefox'} : null;
     return { status: 'success', result } as T;
-  }).session('session a');
+  }, {session:'session a'});
   const { grep, browser } = tools;
   await grep({ query: 'hello', context: 1 });
   await browser.start({engine:'firefox'});
   await browser.tabs.open();
   await browser.profiles.use({tab:'one',profile:'X'});
-  await tools.get('board.read')(['42'], {preview:true});
+  await tools.call('board.read', ['42'], {preview:true});
   await browser.stop();
   expect(calls).toEqual([
     { name:'grep', args:[], kwargs:{query:'hello',context:1} },
@@ -32,6 +32,6 @@ it('sends built-ins, browser and extension calls as data through one session', a
 it('propagates a sign-in failure without starting another browser', async () => {
   const { tools } = gatewayRoutes(async <T>() =>
     ({ status: 'failure', error: { type: 'BrowserError', message: 'X sign-in required' } }) as T
-  ).session('s');
+  , { session: 's' });
   await expect(tools.browser.scan_x({tab:'tab'})).rejects.toThrow('X sign-in required');
 });
