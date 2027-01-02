@@ -24,6 +24,10 @@ export function Chip({
 }: ChipProps) {
   const inline = size === 'inline';
   const shared = { disabled, nativeClick, onMouseDown };
+  const content = cn(
+    'inline-flex min-w-0 items-center gap-(--layout-xs)',
+    inline ? 'px-(--layout-xs)' : 'px-(--layout-compact)',
+  );
   return (
     <span data-slot="chip" aria-disabled={disabled || undefined} data-shaped={!inline || undefined} className={cn(
       inline ? inlineChip({ editing: true, split: true }) : 'inline-flex max-w-full min-h-(--layout-control-height) bg-accent-surface text-accent-ink type-ui emphasis-strong',
@@ -33,25 +37,25 @@ export function Chip({
     )}>
       {onClick ? (
         <Button variant="plain" {...shared} onClick={onClick} title={title} aria-label={label} leadingIcon={leadingIcon} className={cn(
-          'app-focus-ring relative inline-flex min-w-0 items-center gap-(--layout-xs) enabled:hover:underline enabled:active:opacity-(--hover-opacity)',
-          inline ? 'px-(--layout-xs)' : 'px-(--layout-button-inset) sm:px-(--layout-button-wide-inset) pointer-coarse:vertical-target',
+          content, 'app-focus-ring relative enabled:hover:underline enabled:active:opacity-(--hover-opacity)',
+          !inline && 'pointer-coarse:vertical-target',
         )}>
           <span className="truncate">{children}</span>
         </Button>
       ) : (
-        <span title={title} className="inline-flex min-w-0 items-center gap-(--layout-xs) px-(--layout-xs)">
+        <span title={title} className={content}>
           {leadingIcon}
           {typeof children === 'string' ? <bdi className="truncate" title={title ?? children}>{children}</bdi> : children}
         </span>
       )}
       <span data-slot="chip-remove" className={cn(
-        'inline-flex shrink-0 bg-accent text-accent-foreground transition-colors motion-reduce:transition-none',
+        'inline-flex w-(--layout-small-action) shrink-0 bg-accent text-accent-foreground transition-colors motion-reduce:transition-none',
         !disabled && 'hover:bg-err-surface hover:text-err-ink active:bg-err-surface active:text-err-ink',
-        inline ? 'w-6 mouse:w-(--layout-lg)' : 'w-(--layout-control-height)',
+        inline ? 'mouse:w-(--layout-lg)' : 'mouse:w-(--layout-xl)',
       )}>
         <Button variant="plain" {...shared} aria-label={removeLabel} title={removeLabel} onClick={onRemove}
           className={cn('app-focus-ring relative grid w-full place-items-center', !inline && 'pointer-coarse:vertical-target')}>
-          <CloseIcon className={inline ? iconSize.chip : iconSize.mark} />
+          <CloseIcon className={inline ? iconSize.chip : iconSize.action} />
         </Button>
       </span>
     </span>

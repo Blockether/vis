@@ -178,7 +178,7 @@ async function checkChip(page) {
   const chip = preview.locator('[data-slot="chip"]');
   assert.equal(await chip.count(), 1, 'Show one configurable chip');
   const tab = name => section.getByRole('tab', { name, exact: true }).click();
-  const toggle = name => preview.getByRole('checkbox', { name, exact: true }).click();
+  const disabled = preview.getByRole('checkbox', { name: 'Disabled', exact: true });
   const open = chip.getByRole('button', { name: 'brief.pdf', exact: true });
   const remove = chip.getByRole('button', { name: 'Remove brief.pdf' });
   const size = async (target, height) => {
@@ -191,29 +191,40 @@ async function checkChip(page) {
     assert.deepEqual(actual, [height, height, true]);
   };
   await size(chip, 28);
+  const compact = await chip.evaluate(node => {
+    const end = node.querySelector('[data-slot="chip-remove"]');
+    const label = getComputedStyle(node.firstElementChild);
+    const cross = end.querySelector('svg').getBoundingClientRect();
+    return {
+      width: end.offsetWidth, icon: cross.width,
+      inset: [label.paddingInlineStart, label.paddingInlineEnd],
+    };
+  });
+  const touch = await page.evaluate(() => matchMedia('(pointer: coarse)').matches);
+  assert.equal(compact.width, touch ? 24 : 20);
+  assert(compact.icon >= 16 && compact.icon <= compact.width, 'The cross should fill the end of the chip');
+  assert.deepEqual(compact.inset, ['6px', '6px']);
+  assert.equal(await preview.getByRole('checkbox').count(), 1);
   assert.equal(await open.locator('svg').count(), 1);
-  await toggle('Icon');
-  assert.equal(await open.locator('svg').count(), 0);
   await tab('Inline');
   await size(chip, 16);
-  assert.equal(await open.locator('svg').count(), 0);
-  await toggle('Clickable');
-  await chip.getByText('brief.pdf', { exact: true }).click();
-  assert.equal(await open.count(), 0);
+  assert.equal(await open.locator('svg').count(), 1);
+  await open.click();
+  assert(await preview.getByText('File opened').isVisible());
   assert(await remove.isVisible());
   await remove.press('Space');
   assert.equal(await chip.count(), 0);
   await preview.getByRole('button', { name: 'Restore file' }).click();
-  await toggle('Clickable');
-  await toggle('Icon');
-  await toggle('Disabled');
+  await disabled.click();
   assert(await open.isDisabled() && await remove.isDisabled());
   assert(await chip.evaluate(node => Number(getComputedStyle(node).opacity) < 1));
   await tab('Default');
   assert(await remove.isDisabled());
-  await toggle('Disabled');
+  await disabled.click();
+  const before = (await remove.boundingBox()).x;
   await open.click();
   assert(await preview.getByText('File opened').isVisible());
+  assert.equal((await remove.boundingBox()).x, before, 'Opening a file must not move the cross');
   await remove.press('Enter');
   assert.equal(await open.count(), 0);
   await preview.getByRole('button', { name: 'Restore file' }).click();
