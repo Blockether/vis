@@ -152,10 +152,10 @@ a paired device. Revoke it separately in Companion.
 
 ### REMOTE clients
 
-The Python Native SDK needs a trusted host pinned to the same canonical
-origin and identities. The host verifies TLS and owns keys and tickets.
-See [the Native host contract](../crates/gateway/vis-python-runtime/sdk/DEVELOPMENT.md).
-The HTTPS browser and CLI tests do not establish end-to-end SDK transport.
+The Native SDK needs a trusted host pinned to the same canonical origin and
+identities. The host verifies TLS and owns keys and tickets. Identity E2E
+uses a test host to check login, renewal and logout through a TLS proxy.
+It does not provision a production host.
 
 For REMOTE CLI, unlock LOCAL on the client. Companion copies its HTTPS
 origin or the numeric loopback address and port for HTTP. Check the first field of the
