@@ -84,6 +84,9 @@ export function safariPosts(pages) {
   return rankXPages(pages.map((html,index) => {
     const dom = new JSDOM(html, {url:xSearchPlan().urls[index]});
     try {
+      for (const control of dom.window.document.querySelectorAll('button, a, [role=button]')) {
+        if (/^(show more|pokaż więcej)$/i.test(control.textContent.trim())) control.replaceWith('…');
+      }
       normalize(dom.window.document, index ? 'en' : 'pl');
       return [JSON.stringify(extract(dom.window.document))];
     } finally {

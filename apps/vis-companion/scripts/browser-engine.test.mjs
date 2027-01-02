@@ -50,3 +50,13 @@ it('never attributes a quoted post or the next ad to the enclosing post', async 
   expect(articleMarkup('<script>private</script>'+post+'<article>ad</article>'))
     .toEqual(['<article role="none">postlikes</article>']);
 });
+
+it('retains the rest of a standard post and removes the X expansion control', async () => {
+  const {safariPosts} = await import('./safari-x.mjs');
+  const text = 'AI honeypot ' + 'tests '.repeat(27) + 'fake secrets';
+  const page = `<article data-testid="tweet">
+    <a href="/tester/status/100"><time datetime="${new Date().toISOString()}"></time></a>
+    <div data-testid="tweetText" lang="en">${text}<button>Show more</button></div>
+    <button data-testid="like" aria-label="142 Likes. Like"></button></article>`;
+  expect(safariPosts(['',page])).toMatchObject([{summary:'“'+text+'…”',title:expect.stringMatching(/agent/)}]);
+});

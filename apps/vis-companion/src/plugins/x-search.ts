@@ -55,7 +55,9 @@ export function extract(snapshot?: Document) {
         /\b(ChatGPT|OpenAI|Claude|Gemini|GPT[-.\d]*|LLMs?|AI|artificial intelligence|sztuczn\S* inteligencj\S*)\b/i,
       )?.[0];
       if (!subject) return [];
-      const area = /prywatno|telemetr|privacy|tracking|spyware|secrets?|lokalizacj/i.test(text)
+      const area = /honeypot|trapman/i.test(text)
+        ? 'traps'
+        : /prywatno|telemetr|privacy|tracking|spyware|secrets?|lokalizacj|location data|plaud/i.test(text)
         ? 'privacy'
         : /głos|\bmow[ayę]\b|voice|speech|\btts\b|audio/i.test(text)
         ? 'voice'
@@ -76,12 +78,13 @@ export function extract(snapshot?: Document) {
           likes: n[1].replace(/\D/g, ''),
           subject,
           area,
-          preview: text.slice(0, 132) + (text.length > 132 ? '…' : ''),
+          preview: text.slice(0, 300).replace(/[\uD800-\uDBFF]$/, '') + (text.length > 300 ? '…' : ''),
         },
       ];
     });
 }
 const ideas = {
+  traps: ['Kiedy agent powinien przestać otwierać linki?', 'When should an agent stop following links?'],
   privacy: ['Jak sprawdzić, co aplikacja wysyła poza komputer?', 'What data leaves the device?'],
   voice: [
     'Czy głos startuje szybciej niż kończy się odpowiedź?',
@@ -111,7 +114,7 @@ function ranked(raw: string, lang: Language, posts: Map<string, Post>) {
       !Object.hasOwn(ideas, row.area) || !/^[-\p{L}0-9. ]{1,32}$/u.test(row.subject)) continue;
     const title = row.subject + ' · ' + ideas[row.area as keyof typeof ideas][lang === 'PL' ? 0 : 1];
     posts.set(match[2], { url: row.url, lang, published: new Date(row.published).toISOString(),
-      likes: row.likes, title: title.slice(0, 92), summary: '“' + row.preview.slice(0, 133) + '”' });
+      likes: row.likes, title: title.slice(0, 92), summary: '“' + row.preview.slice(0, 301) + '”' });
   }
 }
 

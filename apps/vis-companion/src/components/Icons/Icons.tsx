@@ -1084,7 +1084,14 @@ const pluginMarks = new Map<string, LucideIcon>(Object.entries(APP_MARKS));
 pluginMarks.set('kanban', SquareKanban);
 pluginMarks.set('notes', FileText);
 
-export function PluginIcon({ name, className }: { name: string; className?: string }) {
+export function PluginIcon({ name, path, className }: { name: string; path?: string; className?: string }) {
+  // Package previews are untrusted. Only render a bounded path as a React attribute.
+  if (typeof path === 'string' && path.length >= 4 && path.length <= 2048 &&
+      /^[Mm][MmZzLlHhVvCcSsQqTtAa0-9., +-]+$/.test(path)) {
+    return <svg viewBox="0 0 32 32" className={className} aria-hidden="true">
+      <path fill="currentColor" d={path} />
+    </svg>;
+  }
   return <Mark icon={pluginMarks.get(name) ?? LayoutGrid} className={className} />;
 }
 
