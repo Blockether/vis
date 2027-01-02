@@ -26,6 +26,7 @@ it('previews the selected local document and drops it on removal even with dupli
   const second = doc('second', '# Second\n\n![pixel](https://example.org/pixel) [link](https://example.org/)');
   const view = render(<ComposerPayloadShelf attachments={[first, second]} commands={commands} />);
   const preview = () => view.getAllByRole('button', { name: 'Preview report.md' });
+  expect(preview()[1].closest('[data-slot="chip"]')).toContainElement(view.getAllByRole('button', { name: 'Remove report.md' })[1]);
   fireEvent.click(preview()[1]);
   expect(await view.findByText('Second')).toBeVisible();
   expect(view.queryByText('First')).toBeNull();
@@ -98,8 +99,10 @@ it('aligns mixed previews and comments on the same type scale and keeps their ac
   const buttons = view.getAllByRole('button', { name: /^Remove / });
   expect(buttons).toHaveLength(5);
   for (const button of buttons) {
-    expect(button.parentElement).toHaveClass('min-h-8.5', 'items-center', 'face-app', 'type-composer-detail');
-    expect(button.parentElement?.querySelector('.type-composer-badge')).toBeNull();
+    const chip = button.closest('[data-slot="chip"]');
+    expect(chip).toHaveClass('type-composer-detail');
+    expect(chip?.querySelector('[data-slot="chip-remove"]')).toContainElement(button);
+    expect(chip?.querySelector('button button')).toBeNull();
   }
   expect(view.getByRole('button', { name: `Open ${image.filename} full screen` })).toBeVisible();
   expect(view.container.querySelector('video')).toBeVisible();

@@ -9,6 +9,7 @@ import { randomUuid } from '@/lib/uuid';
 import { AttachmentFileActions } from '@/components/AttachmentFileActions';
 import { SpaceShortcuts, type Shortcuts } from '@/scenes/SpaceShortcuts/SpaceShortcuts';
 import { Button } from '@/components/Button';
+import { Chip } from '@/components/Chip';
 import { ComposerAttachmentPicker } from '@/components/ComposerAttachmentPicker';
 import { useSpaceUploads } from './use-space-uploads';
 import { SpaceDictation } from '@/scenes/SpaceDictation/SpaceDictation';
@@ -669,10 +670,10 @@ function MessageComposer({ insert, layout, space, members, sessions, sessionUnav
         {target && sessionUnavailable && <p role="alert">Could not confirm session access.</p>}
         {mentions.length > MENTION_LIMIT && <p role="alert">Up to {MENTION_LIMIT} mentions per message.</p>}
         {uploads.files.length > 0 && <div className="flex max-h-[20dvh] flex-wrap gap-(--layout-xs) overflow-auto">
-          {uploads.files.map(file => <Button key={file.filename} type="button" variant="remove" disabled={locked || uploads.busy}
-            aria-label={`Remove ${file.filename}`} onClick={() => uploads.remove(file)}>
-            <bdi className="truncate">{file.filename}</bdi> ×
-          </Button>)}
+          {uploads.files.map(file => <Chip key={file.filename} className="pointer-coarse:my-(--layout-input-reach)"
+            disabled={locked || uploads.busy} removeLabel={`Remove ${file.filename}`} onRemove={() => uploads.remove(file)}>
+            {file.filename}
+          </Chip>)}
         </div>}
         {uploads.error && <p role="alert">{uploads.error}</p>}
         {count > MESSAGE_LIMIT && <p role="alert">Messages can be up to {MESSAGE_LIMIT.toLocaleString()} characters.</p>}

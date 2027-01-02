@@ -5,7 +5,8 @@ import { describe, expect, it, vi } from 'vitest';
 import { Checkbox } from '@/components/Checkbox';
 import { Switch } from '@/components/Switch';
 import { Radio } from '@/components/Radio';
-import { Item, ItemConfirm, ItemGroup } from './Item';
+import { ItemGroup } from '@/components/ItemGroup';
+import { Item, ItemConfirm } from './Item';
 
 describe('ItemConfirm', () => {
 
@@ -52,6 +53,20 @@ describe('ItemConfirm', () => {
     expect(onConfirm).not.toHaveBeenCalled();
   });
 
+});
+
+it('frames regular rows like choices only inside a group', () => {
+  render(<>
+    <Item>Outside</Item>
+    <ItemGroup>
+      <Item>Project</Item>
+      <Item leading={<Radio checked={false} />}>Companion</Item>
+    </ItemGroup>
+  </>);
+  const header = screen.getByRole('button', { name: 'Project' });
+  expect(header).toHaveClass('border', 'border-field-edge');
+  expect(header.className).toEqual(screen.getByRole('radio').className);
+  expect(screen.getByRole('button', { name: 'Outside' })).not.toHaveClass('border');
 });
 
 it('keeps the radio mark and accessible state in sync', () => {

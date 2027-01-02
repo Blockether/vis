@@ -104,6 +104,33 @@ async function checkCopySize(page) {
   }
 }
 
+async function checkItems(page) {
+  const single = page.locator('#item [data-preview]').getByRole('checkbox');
+  assert.equal(await single.count(), 1);
+  await single.click();
+  assert(await single.isChecked());
+  const group = page.locator('#item-group');
+  const item = group.locator('[data-slot="item"]');
+  const projects = group.getByRole('radiogroup', { name: 'Project' });
+  assert.equal(await item.count(), 1, 'Show Project inside the ItemGroup example');
+  const frames = await group.locator('[data-preview] button').evaluateAll(rows => rows.map(row => {
+    const rect = row.getBoundingClientRect();
+    const style = getComputedStyle(row);
+    return [rect.left, rect.right, rect.height, style.borderLeftWidth, style.paddingLeft];
+  }));
+  assert.equal(frames.length, 4);
+  for (const frame of frames) assert.deepEqual(frame, [frames[0][0], frames[0][1], 28, '1px', frames[0][4]]);
+  await projects.getByText('Gateway', { exact: true }).click();
+  assert.deepEqual(await projects.getByRole('radio', { checked: true }).allTextContents(), ['●Gateway']);
+  await projects.getByRole('radio', { name: 'Gateway' }).press('ArrowDown');
+  assert.deepEqual(await projects.getByRole('radio', { checked: true }).allTextContents(), ['●Contract']);
+  assert.match(await item.innerText(), /Contract/);
+  await item.click();
+  await projects.waitFor({ state: 'hidden' });
+  await item.press('Enter');
+  assert(await projects.getByRole('radio', { name: 'Contract' }).isChecked());
+}
+
 async function checkChip(page) {
   const example = page.locator('#chip [data-preview]');
   const open = example.getByRole('button', { name: 'Image', exact: true });
@@ -115,8 +142,18 @@ async function checkChip(page) {
     const accent = getComputedStyle(end).backgroundColor;
     return [chip.offsetHeight, end.offsetHeight, accent !== face && accent !== 'rgba(0, 0, 0, 0)'];
   }));
-  assert.deepEqual(sizes.slice(0, 2), [[28, 28, true], [16, 16, true]]);
-  assert.deepEqual(sizes.slice(2), Array.from({ length: 3 }, () => [16, 16, true]));
+  assert.deepEqual(sizes, [28, 16, 28, 28, 16, 16, 16].map(height => [height, height, true]));
+  const file = example.getByText('brief.pdf', { exact: true });
+  await file.click();
+  const cross = example.getByRole('button', { name: 'Remove brief.pdf' });
+  assert(await cross.isVisible());
+  await cross.press('Space');
+  assert.equal(await file.count(), 0);
+  await example.getByRole('button', { name: 'Restore file' }).click();
+  const disabled = example.getByRole('button', { name: 'Remove notes.txt' });
+  assert(await disabled.isDisabled());
+  assert(await disabled.evaluate(button => Number(getComputedStyle(button.closest('[data-slot="chip"]')).opacity) < 1),
+    'A disabled chip has a visible disabled state');
   await open.click();
   assert(await example.getByText('Image opened').isVisible());
   await remove.press('Enter');
@@ -371,19 +408,7 @@ async function check(page) {
   assert.equal(await notifications.isChecked(), false);
   assert.equal(await checkbox.getByRole('checkbox', { name: 'All channels' }).getAttribute('aria-checked'), 'mixed');
   assert(await checkbox.getByRole('checkbox', { name: 'Disabled' }).isDisabled());
-  const item = page.locator('#item [data-slot="item"]');
-  const projects = page.locator('#item [role=radiogroup]');
-  assert.equal(await item.evaluate(row => row.offsetHeight), 28, 'Single-line Item fits the default row');
-  assert.deepEqual(await projects.getByRole('radio').evaluateAll(rows => rows.map(row => row.offsetHeight)), [28, 28, 28]);
-  await projects.getByText('Gateway', { exact: true }).click();
-  assert.deepEqual(await projects.getByRole('radio', { checked: true }).allTextContents(), ['●Gateway']);
-  await projects.getByRole('radio', { name: 'Gateway' }).press('ArrowDown');
-  assert.deepEqual(await projects.getByRole('radio', { checked: true }).allTextContents(), ['●Contract']);
-  assert.match(await item.innerText(), /Contract/);
-  await item.click();
-  await projects.waitFor({ state: 'hidden' });
-  await item.press('Enter');
-  assert(await projects.getByRole('radio', { name: 'Contract' }).isChecked());
+  await checkItems(page);
   const toggle = page.locator('#switch').getByRole('switch');
   await page.locator('#switch [data-preview]').getByText('Notifications', { exact: true }).click();
   assert.equal(await toggle.isChecked(), false);
@@ -598,6 +623,7 @@ try {
         await checkTouchAreas(page);
       }
       if (only.includes('Button')) await checkIconPickers(page);
+      if (only.includes('Item') || only.includes('ItemGroup')) await checkItems(page);
       if (only.includes('Chip')) await checkChip(page);
       assert.deepEqual(errors, []);
       console.log('Checked', device, theme);

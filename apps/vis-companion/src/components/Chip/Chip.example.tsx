@@ -27,10 +27,17 @@ function Sample({ inline = false }: { inline?: boolean }) {
 }
 
 export default function ChipExample() {
+  const [attached, setAttached] = useState(true);
   return (
-    <Example component="Chip" summary="Open an item by its label. Use the cross to remove it.">
+    <Example component="Chip" summary="Only the cross removes an item. The label can open a preview or show a file name.">
       <Row label="default"><Sample /></Row>
       <Row label="inline"><Sample inline /></Row>
+      <Row label="file">
+        {attached
+          ? <Chip removeLabel="Remove brief.pdf" onRemove={() => setAttached(false)}>brief.pdf</Chip>
+          : <Button variant="outline" onClick={() => setAttached(true)}>Restore file</Button>}
+      </Row>
+      <Row label="disabled"><Chip disabled removeLabel="Remove notes.txt" onRemove={() => {}}>notes.txt</Chip></Row>
     </Example>
   );
 }

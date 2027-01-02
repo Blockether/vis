@@ -4,9 +4,7 @@ import { layoutViewport } from '@/lib/viewport-metrics';
 import { menuPosition, type MenuPosition } from '@/lib/anchored-menu';
 import { hasHardwarePointer } from '@/lib/pointer';
 import type { VisualPick } from '@/lib/visualization-selection';
-import { Button } from '@/components/Button';
-import { CloseIcon } from '@/components/Icons';
-import { iconSize } from '@/lib/ui/classes';
+import { Chip } from '@/components/Chip';
 import { DraftEditor } from '@/components/DraftEditor';
 import { Popover, PopoverContent } from '@/components/Popover';
 
@@ -56,15 +54,11 @@ export function VisualizationComment({ pick, members, unselect, frame, box, chan
       <PopoverContent passive ref={panel} size="menu" label={pick.label} at={at} className="comment-panel overflow-y-auto rounded-none">
         <div className="flex gap-(--layout-xs) overflow-x-auto pb-(--layout-sm)">
           {members.map(item => (
-            <div key={item.path} title={item.label}
-              className="flex min-h-6 max-w-full shrink-0 items-center gap-(--layout-hairline) border border-accent-ink pl-(--layout-xs)">
-              <code className="type-control-caption casing-heading emphasis-strong text-accent-ink">{item.path.split(' > ').at(-1)?.split(/[:#]/)[0]}</code>
+            <Chip key={item.path} title={item.label} className="shrink-0 pointer-coarse:my-(--layout-input-reach)" nativeClick
+              removeLabel={`Unselect ${item.label}`} onRemove={() => unselect(item.path)}>
+              <code className="shrink-0 type-control-caption casing-heading emphasis-strong text-accent-ink">{item.path.split(' > ').at(-1)?.split(/[:#]/)[0]}</code>
               <span className="flex min-w-0 type-selection-label text-muted">(<span className="max-w-16 truncate">{item.label}</span>)</span>
-              <span className="inline-flex shrink-0 items-center text-accent-ink">
-                <Button variant="plain" className="inline-flex size-6 items-center justify-center enabled:hover:opacity-(--hover-opacity) app-focus-ring" nativeClick type="button" aria-label={`Unselect ${item.label}`}
-                  onClick={() => unselect(item.path)}><CloseIcon className={iconSize.chip} /></Button>
-              </span>
-            </div>
+            </Chip>
           ))}
         </div>
         <DraftEditor

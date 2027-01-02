@@ -1882,7 +1882,11 @@ it('sends only selected bytes to the chosen session and retries the exact same u
   const input = await screen.findByRole('textbox', { name: 'Message' });
   expect(screen.queryByText(/Visible to everyone in this Space/)).toBeNull();
   expect(screen.queryByRole('button', { name: /live voice/i })).toBeNull();
-  await attachPlan();
+  const remove = await attachPlan();
+  const label = screen.getByText(upload.filename);
+  fireEvent.click(label);
+  expect(label.closest('[data-slot="chip"]')).toContainElement(remove);
+  expect(remove).toBeEnabled();
   fireEvent.change(input, { target: { value: '@Pl' } });
   fireEvent.click(await screen.findByRole('option', { name: 'Alice/Planner · Session' }));
   click('Send message');

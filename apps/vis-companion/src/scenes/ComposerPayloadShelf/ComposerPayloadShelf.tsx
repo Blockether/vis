@@ -12,6 +12,7 @@ import { MicIcon } from '@/components/Icons';
 import { ExpandableImage } from '@/components/ImageViewer';
 import { ClipVideo } from '@/components/ClipVideo';
 import { Button } from '@/components/Button';
+import { Chip } from '@/components/Chip';
 
 export type ComposerPayloadCommands = {
   editAttachment: (id: string, edited: Blob) => void | Promise<void>;
@@ -20,9 +21,9 @@ export type ComposerPayloadCommands = {
 };
 
 const shelfRow =
-  'flex gap-(--layout-compact) overflow-x-auto overscroll-x-contain max-sm:edge-inner sm:px-(--layout-compact) py-(--layout-xs) [scrollbar-width:thin]';
+  'flex gap-(--layout-compact) overflow-x-auto overscroll-x-contain max-sm:edge-inner sm:px-(--layout-compact) py-(--layout-xs) pointer-coarse:py-(--layout-input-reach) [scrollbar-width:thin]';
 const shelfItem =
-  'flex min-h-8.5 min-w-0 shrink-0 items-center gap-(--layout-compact) overflow-hidden bg-code px-(--layout-hairline) py-(--layout-pixel) face-app type-composer-detail text-dialog-foreground';
+  'shrink-0 face-app type-composer-detail';
 
 function canPreviewDraft(file: PendingAttachment) {
   return ['text/markdown', 'text/plain'].includes(file.media_type)
@@ -35,7 +36,7 @@ function DraftDocument({ file }: { file: PendingAttachment }) {
   return <>
     <Button nativeClick variant="plain" aria-label={`Preview ${file.filename}`}
       title={[file.filename, origin].filter(Boolean).join(' · ')}
-      className="flex min-w-0 flex-1 items-center gap-(--layout-compact) pl-(--layout-xs) mouse:hover:text-accent"
+      className="flex min-w-0 flex-1 items-center gap-(--layout-compact) mouse:hover:text-accent"
       onClick={() => setOpen(true)}>
       <span className="text-dialog-hint">{artifactMedia(file)}</span>
       <span className="flex min-w-0 flex-col text-left">
@@ -69,21 +70,19 @@ export function ComposerPayloadShelf({
       {comments.length > 0 && (
         <div aria-label="Comments" className={shelfRow}>
           {comments.map((comment) => (
-            <span
+            <Chip
               key={comment.key}
+              removeLabel={`Remove comment on ${comment.label}`}
+              onMouseDown={keepKeyboard}
+              onRemove={() => commands.removeComment?.(comment)}
               title={comment.detail ? `${comment.label}: ${comment.detail}` : comment.label}
               className={`${shelfItem} max-w-[min(18rem,100%)]`}
             >
-              <span className="min-w-0 truncate pl-(--layout-xs)">{comment.reference}</span>
+              <span className="min-w-0 truncate">{comment.reference}</span>
               {comment.detail && (
                 <span className="min-w-0 flex-1 truncate text-dialog-hint">{comment.detail}</span>
               )}
-              <Button variant="close"
-                aria-label={`Remove comment on ${comment.label}`}
-                onMouseDown={keepKeyboard}
-                onClick={() => commands.removeComment?.(comment)}
-              />
-            </span>
+            </Chip>
           ))}
         </div>
       )}
@@ -91,20 +90,23 @@ export function ComposerPayloadShelf({
       {attachments.length > 0 && (
         <div className={shelfRow}>
           {attachments.map((attachment) => (
-            <div
+            <Chip
               key={attachment.id}
-              className={`${shelfItem} group relative max-w-40 transition-[opacity,transform,translate,scale,rotate] starting:translate-y-1 starting:opacity-0 motion-reduce:transition-none`}
+              removeLabel={`Remove ${attachment.filename}`}
+              onMouseDown={keepKeyboard}
+              onRemove={() => commands.removeAttachment(attachment.id)}
+              className={`${shelfItem} max-w-40 transition-[opacity,transform,translate,scale,rotate] starting:translate-y-1 starting:opacity-0 motion-reduce:transition-none`}
             >
               {isVideoMediaType(attachment.media_type) ? (
                 <ClipVideo
                   src={attachment.previewUrl}
-                  className="size-8 shrink-0 object-cover"
+                  className="size-(--layout-control-height) shrink-0 object-cover"
                   muted
                 />
               ) : canPreviewDraft(attachment) ? (
                 <DraftDocument file={attachment} />
               ) : !attachment.media_type.startsWith('image/') ? (
-                <span className="flex min-w-0 flex-1 items-center gap-(--layout-compact) pl-(--layout-xs)">
+                <span className="flex min-w-0 flex-1 items-center gap-(--layout-compact)">
                   {isAudioMediaType(attachment.media_type) ? (
                     <MicIcon className="size-(--icon-row) shrink-0" />
                   ) : (
@@ -119,7 +121,7 @@ export function ComposerPayloadShelf({
                   src={attachment.previewUrl}
                   alt={attachment.filename}
                   loading="eager"
-                  className="size-8 shrink-0 object-cover"
+                  className="size-(--layout-control-height) shrink-0 object-cover"
                   frameClassName="min-w-0 flex-1 face-app type-composer-detail text-dialog-foreground"
                   onApply={commands.editAttachment ? edited => commands.editAttachment?.(attachment.id, edited) : undefined}
                 >
@@ -133,12 +135,7 @@ export function ComposerPayloadShelf({
                   </span>
                 </ExpandableImage>
               )}
-              <Button variant="close"
-                aria-label={`Remove ${attachment.filename}`}
-                onMouseDown={keepKeyboard}
-                onClick={() => commands.removeAttachment(attachment.id)}
-              />
-            </div>
+            </Chip>
           ))}
         </div>
       )}

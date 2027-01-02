@@ -1,17 +1,35 @@
 // @vitest-environment jsdom
-import { cleanup, render, screen } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, expect, it } from 'vitest';
 
-import type { GatewayClient } from '@/lib/gateway';
+import { GatewayClient } from '@/lib/gateway';
+import { mockGateway } from '@/test-gateway';
 import { QueueEditDialog } from './QueueEditDialog';
 
 afterEach(cleanup);
+
+it('removes only the chosen queued attachment and only from its cross', async () => {
+  const attachments = ['report.pdf', 'notes.txt'].map(filename => ({ filename, mediaType: 'text/plain', sizeLabel: '' }));
+  mockGateway({ turnAttachments: { attachments: attachments.map(file => ({
+    filename: file.filename, media_type: file.mediaType, base64: 'SGVsbG8=',
+  })) } });
+  render(<QueueEditDialog client={new GatewayClient({ url: 'http://gateway.example.com' })}
+    edit={{ sid: 's', token: 't', item: { turnId: 'q', request: 'Later', preview: 'Later', attachments } }}
+    limits={null} onSaved={() => {}} onClose={() => {}} />);
+  const label = await screen.findByText('notes.txt');
+  fireEvent.click(label);
+  const remove = screen.getByRole('button', { name: 'Remove notes.txt' });
+  expect(label.closest('[data-slot="chip"]')).toContainElement(remove);
+  fireEvent.click(remove);
+  expect(label).not.toBeInTheDocument();
+  expect(screen.getByText('report.pdf')).toBeVisible();
+});
 
 // User report: the icons of the queued message editor sat closer than those of the composer.
 it('spaces its icons like the composer', () => {
   render(
     <QueueEditDialog
-      client={{ editQueuedTurn: async () => ({}) } as unknown as GatewayClient}
+      client={new GatewayClient({ url: 'http://gateway.example.com' })}
       edit={{ sid: 's', token: 't', item: { turnId: 'q', request: 'Later', preview: 'Later', attachments: [] } }}
       limits={null}
       onSaved={() => {}}

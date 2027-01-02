@@ -18,6 +18,7 @@ import type { ComposerMark } from '@/components/MarkChip';
 import { SendIcon } from '@/components/Icons';
 import { QueueEditTools } from '@/components/QueueEditTools';
 import { Button } from '@/components/Button';
+import { Chip } from '@/components/Chip';
 import { useDialogFocus } from '@/lib/ui/use-dialog-focus';
 import { Dialog } from '@/components/Dialog';
 
@@ -239,9 +240,12 @@ export function QueueEditDialog({ client, edit, limits, onSaved, onClose }: {
             }}
           />
         )}
-        {!paste && <div className="flex max-h-[25dvh] flex-col overflow-y-auto">
+        {!paste && <div className="flex max-h-[25dvh] flex-wrap gap-(--layout-xs) overflow-y-auto px-(--layout-gutter) empty:hidden mouse:pb-(--layout-sm)">
           {files.filter((file) => !file.reference).map((file) => (
-            <Button key={file.id} variant="remove" onClick={() => removeFile(file.id)}>{file.filename} ×</Button>
+            <Chip key={file.id} className="pointer-coarse:my-(--layout-input-reach)" disabled={saving}
+              removeLabel={`Remove ${file.filename}`} onRemove={() => removeFile(file.id)}>
+              {file.filename}
+            </Chip>
           ))}
         </div>}
         {error && <div role="alert" className="max-h-20 overflow-y-auto px-(--layout-md) type-composer-caption text-warn">{error}</div>}

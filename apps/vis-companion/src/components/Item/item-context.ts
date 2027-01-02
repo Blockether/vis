@@ -9,6 +9,9 @@ import { createContext, type ReactNode } from 'react';
  */
 export const IsNestedChoice = createContext(false);
 
+// A grouped action shares the border and inset of the neighbouring choices.
+export const IsGroupedItem = createContext(false);
+
 // A choice owns the only interactive root. Item supplies its frame and label.
 export const ChoiceLayout = createContext<{
   frame: string;

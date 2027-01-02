@@ -15,7 +15,7 @@ import { iconControlClass } from '@/lib/ui/classes';
 import { Checkbox } from '@/components/Checkbox';
 import { Radio } from '@/components/Radio';
 import { Switch } from '@/components/Switch';
-import { ChoiceLayout, IsNestedChoice } from './item-context';
+import { ChoiceLayout, IsGroupedItem, IsNestedChoice } from './item-context';
 import { Text } from '@/components/Text';
 import { itemInsets, itemChoiceVariants, itemOptionVariants, itemVariants } from './item-variants';
 
@@ -36,6 +36,7 @@ export const Item = forwardRef<HTMLButtonElement, ButtonHTMLAttributes<HTMLButto
   size?: 'default' | 'sm';
   inset?: keyof typeof itemInsets;
 }>(function Item({ as: layout, independent, asChild = false, leading, trailing, children, selected, variant, size, inset, className, ...props }, ref) {
+  const grouped = useContext(IsGroupedItem);
   const controls = [leading, trailing].filter(node =>
     isValidElement(node) && (node.type === Checkbox || node.type === Radio || node.type === Switch));
   const choice = controls.length === 1 ? controls[0] : null;
@@ -82,7 +83,9 @@ export const Item = forwardRef<HTMLButtonElement, ButtonHTMLAttributes<HTMLButto
       data-slot="item"
       // SwipeActions uses this marker to extend the press and focus face across trailing cells.
       data-row-surface=""
-      className={cn(itemVariants({ variant, size, inset, selected }), className)}
+      className={cn(grouped && !variant && !size && !inset
+        ? itemChoiceVariants({ checked: !!selected })
+        : itemVariants({ variant, size, inset, selected }), className)}
       {...props}
     >
       {leading == null && trailing == null ? children : <>{leading}{children}{trailing}</>}
@@ -193,22 +196,6 @@ export const ItemConfirm = forwardRef<HTMLDivElement, Omit<HTMLAttributes<HTMLDi
   );
 });
 ItemConfirm.displayName = 'ItemConfirm';
-
-/** Join the row borders. A class selector limits restyling when a turn mounts. */
-export const ItemGroup = forwardRef<HTMLDivElement, HTMLAttributes<HTMLDivElement> & {
-  asChild?: boolean;
-}>(function ItemGroup({ asChild = false, className, ...props }, ref) {
-  const Component = asChild ? Slot : 'div';
-  return (
-    <Component
-      ref={ref}
-      data-slot="item-group"
-      className={cn('flex min-w-0 flex-col [&>*:not(:first-child)]:-mt-(--layout-pixel)', className)}
-      {...props}
-    />
-  );
-});
-ItemGroup.displayName = 'ItemGroup';
 
 /** Amber marks the keyboard position. Cancel mousedown to keep the composer caret. */
 export const ItemOption = forwardRef<HTMLButtonElement, ButtonHTMLAttributes<HTMLButtonElement> & {
