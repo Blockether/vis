@@ -51,24 +51,37 @@ current.logout()
 retired(current)
 "#;
 
-async fn settings(address: SocketAddr, ticket: &str, expected: StatusCode) -> Vec<u8> {
+async fn settings(
+    address: &crate::endpoint::RemoteEndpoint,
+    ticket: &str,
+    expected: StatusCode,
+) -> Vec<u8> {
     let request = hyper::Request::get("/v1/settings")
         .header(Header::Authorization.name(), ticket)
         .header(Header::Protocol.name(), "26")
         .body(http_body_util::Full::new(hyper::body::Bytes::new()))
         .unwrap();
-    let (status, _, body) = contract::exchange(address, request).await;
+    let (status, _, body) = contract::exchange_at(address, request).await;
     assert_eq!(status, expected);
     body
 }
 
 pub(super) async fn exercise(address: SocketAddr, device: &Client, target: &Target) {
+    exercise_at(&format!("http://{address}"), device, target).await;
+}
+
+pub(super) async fn exercise_at(origin: &str, device: &Client, target: &Target) {
+    let address: crate::endpoint::RemoteEndpoint = origin
+        .strip_prefix("http://")
+        .unwrap_or(origin)
+        .parse()
+        .unwrap();
     let (binary, runtime) = crate::host::runtime::sdk_fixture();
     let mut child = tokio::process::Command::new(binary)
         .env_clear()
         .current_dir(runtime)
         .args(["-I", "-B", "-c", SCRIPT])
-        .arg(format!("http://{address}"))
+        .arg(origin)
         .args([target.gateway, target.human, target.client].map(|id| hex(id.as_bytes())))
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
@@ -77,7 +90,7 @@ pub(super) async fn exercise(address: SocketAddr, device: &Client, target: &Targ
         .unwrap();
     let mut input = child.stdin.take().unwrap();
     let mut output = BufReader::new(child.stdout.take().unwrap()).lines();
-    let http = Http::Gateway(address);
+    let http = Http::Gateway(address.clone());
     let phone = Device {
         id: device.id,
         sign: &|doc| device.proof(doc),
@@ -97,11 +110,11 @@ pub(super) async fn exercise(address: SocketAddr, device: &Client, target: &Targ
         assert_eq!(output.next_line().await.unwrap().unwrap(), document);
         let next = Zeroizing::new(contract::finish_once(&http, &challenge, &phone).await);
         if let Some(old) = ticket.replace(next) {
-            settings(address, &old, StatusCode::UNAUTHORIZED).await;
+            settings(&address, &old, StatusCode::UNAUTHORIZED).await;
         }
         input.write_all(b"accepted\n").await.unwrap();
         assert_eq!(output.next_line().await.unwrap().unwrap(), "settings");
-        let data = settings(address, ticket.as_ref().unwrap(), StatusCode::OK).await;
+        let data = settings(&address, ticket.as_ref().unwrap(), StatusCode::OK).await;
         input
             .write_all(format!("{}\n", hex(&data)).as_bytes())
             .await
@@ -117,7 +130,7 @@ pub(super) async fn exercise(address: SocketAddr, device: &Client, target: &Targ
         StatusCode::OK,
     )
     .await;
-    settings(address, &ticket, StatusCode::UNAUTHORIZED).await;
+    settings(&address, &ticket, StatusCode::UNAUTHORIZED).await;
     input.write_all(b"closed\n").await.unwrap();
     drop(input);
     assert!(child.wait().await.unwrap().success());

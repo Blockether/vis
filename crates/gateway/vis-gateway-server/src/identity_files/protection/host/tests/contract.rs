@@ -42,7 +42,7 @@ pub enum Http<'a, 'slot> {
     Local(std::cell::RefCell<&'a mut Site<crate::identity_files::bootstrap::LocalOwner<'slot>>>),
     Remote,
     #[cfg(debug_assertions)]
-    Gateway(std::net::SocketAddr),
+    Gateway(crate::endpoint::RemoteEndpoint),
 }
 
 pub trait Fixture {
@@ -256,13 +256,20 @@ pub fn resources_and_expiry<I: Installation>(
 
 pub(crate) async fn exchange(
     address: std::net::SocketAddr,
+    request: Request<Full<Bytes>>,
+) -> (u16, hyper::HeaderMap, Vec<u8>) {
+    exchange_at(&crate::endpoint::RemoteEndpoint::Loopback(address), request).await
+}
+
+pub(crate) async fn exchange_at(
+    address: &crate::endpoint::RemoteEndpoint,
     mut request: Request<Full<Bytes>>,
 ) -> (u16, hyper::HeaderMap, Vec<u8>) {
     use http_body_util::BodyExt;
     request
         .headers_mut()
-        .insert(Header::Host.name(), address.to_string().parse().unwrap());
-    let socket = tokio::net::TcpStream::connect(address).await.unwrap();
+        .insert(Header::Host.name(), address.authority().parse().unwrap());
+    let socket = address.connect().await.unwrap();
     let (mut client, conn) =
         hyper::client::conn::http1::handshake(hyper_util::rt::TokioIo::new(socket))
             .await
@@ -293,7 +300,7 @@ pub async fn post(
         .unwrap();
     let (status, headers, bytes) = match http {
         #[cfg(debug_assertions)]
-        Http::Gateway(address) => exchange(*address, request).await,
+        Http::Gateway(address) => exchange_at(address, request).await,
         Http::Remote => {
             assert!(identity::accepts(path));
             identity::probe(request).await

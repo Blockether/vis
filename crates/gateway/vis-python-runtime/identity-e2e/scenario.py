@@ -722,7 +722,9 @@ def scenario(
                 "My profile" in owner.body(),
                 "owner profile not available after pairing",
             )
-        with stage("Authenticate CLI and SDK on the first boot"):
+        with stage(
+            "Authenticate CLI and SDK over HTTP and verify SDK rotation over HTTPS"
+        ):
             verify_sdk_and_cli(fixture, installation)
         with stage("Run the owner's model turn with CPython"):
             start_personal_turn(owner, probe, PROMPT, OWNER_REPLY)
@@ -804,11 +806,14 @@ class RemoteCli:
 
     def reject_endpoint(self, alias: str, origin: str) -> None:
         offer = "vis-remote:" + ":".join(token * 64 for token in "123")
+        self.reject_offer(alias, f"{origin} {offer}")
+
+    def reject_offer(self, alias: str, line: str) -> None:
         with terminal(
             self.local.vis, ["--gateway", alias, "gateway", "pair"], self.local.env
         ) as child:
             child.expect_exact("Paste REMOTE invitation (input hidden): ")
-            child.sendline(f"{origin} {offer}")
+            child.sendline(line)
             child.expect(pexpect.EOF)
             child.close()
             require(child.exitstatus not in (0, None), "invalid TLS pairing succeeded")
@@ -1067,6 +1072,22 @@ def native_scenario(
                     (owner.work / "tls/sink.log").stat().st_size == 0,
                     "CLI followed redirect",
                 )
+            with stage("Reject a mismatched Vis gateway ID over trusted HTTPS"):
+                owner.open(REMOTE_IDENTITY)
+                owner.see("Invite person")
+                owner.button("My devices")
+                owner.button("Add CLI device")
+                owner.see("Waiting for the CLI device…")
+                offer = owner.copy("Copy CLI pairing code")
+                require(NATIVE_OFFER.fullmatch(offer), "missing real offer")
+                prefix, gateway, human, secret = offer.rsplit(":", 3)
+                other = ("1" if gateway[0] == "0" else "0") + gateway[1:]
+                remote.reject_offer("wrong-id", f"{prefix}:{other}:{human}:{secret}")
+                require(
+                    (tls / "begin.log").read_text().splitlines() == ["200"],
+                    "missing successful TLS challenge",
+                )
+                owner.button("Back to People")
             with stage("Offer and approve REMOTE Native CLI in Companion"):
                 approve_cli(owner, remote)
             with stage("Authenticate REMOTE CLI twice and verify alias routing"):
@@ -1123,7 +1144,7 @@ def native_scenario(
 
 @contextmanager
 def tls_proxy(work: Path, env: dict[str, str]) -> Iterator[None]:
-    for port in (8443, 8444, 8445):
+    for port in (8443, 8444, 8445, 8446):
         check_port(port)
     root = work / "tls"
     root.mkdir(mode=0o700)
@@ -1232,7 +1253,17 @@ http {
  ssl_certificate leaf.pem;
  ssl_certificate_key leaf.key;
  server {
+  listen 127.0.0.1:8446 ssl;
+  location / {
+   proxy_pass http://127.0.0.1:7890;
+   proxy_set_header Host 127.0.0.1:7890;
+   proxy_next_upstream off;
+  }
+ }
+ map $uri $pairing { default 0; /v1/identity/device/begin 1; }
+ server {
   listen 127.0.0.1:8443 ssl;
+  access_log begin.log outcome if=$pairing;
   location / {
    proxy_pass http://127.0.0.1:7891;
    proxy_http_version 1.1;

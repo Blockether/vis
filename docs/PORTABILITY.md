@@ -76,6 +76,87 @@ HTTP listener private on numeric loopback. Vis cannot verify TLS at the proxy
 or identify the proxy by these headers. Trust the host and the proxy. This
 origin replaces the loopback authority; direct loopback clients cannot use it.
 
+### REMOTE behind HTTPS (development only)
+
+Use a dedicated hostname and a trusted proxy on the gateway machine. Keep
+access private. The proxy can see decrypted requests. Do not log request
+headers, bodies, query strings, pairing links or tickets. A network ACL does
+not replace Vis device approval. Do not share an origin with another app.
+
+1. Choose one HTTPS origin, for example `https://office.example`. Use the
+   canonical hostname and omit port 443. Obtain a matching certificate trusted
+   by the browser and the LOCAL agent host. Do not disable verification.
+2. For a fresh REMOTE, set `VIS_GATEWAY_ADVERTISE` to that origin **only**
+   for the offline `vis identity invite-owner --key-store=passphrase` step.
+   Keep the invitation private. For an existing installation skip this step.
+3. Start the pinned development binary using the protected operator pipe
+   (exact passphrase bytes on stdin, EOF, no newline). Example arguments:
+
+   ```sh
+   vis gateway start --identity=remote --key-store=passphrase \
+     --host 127.0.0.1 --port 7891 --advertise https://office.example --db PATH
+   ```
+
+4. Route the whole origin to `http://127.0.0.1:7891`. Reject other hosts.
+   Keep request paths, queries, `Host`, `Origin` and `Authorization` intact.
+   Do not derive the origin from forwarding headers. Disable caching, retries,
+   redirects and response buffering. Allow long idle intervals for SSE.
+   Example nginx location inside a dedicated TLS virtual host:
+
+   ```nginx
+   location / {
+       access_log off;
+       proxy_pass http://127.0.0.1:7891;
+       proxy_http_version 1.1;
+       proxy_set_header Host $http_host;
+       proxy_set_header Connection "";
+       proxy_set_header Forwarded "";
+       proxy_set_header X-Forwarded-Host "";
+       proxy_set_header X-Forwarded-Proto "";
+       proxy_set_header X-Forwarded-For "";
+       proxy_buffering off;
+       proxy_cache off;
+       proxy_next_upstream off;
+       proxy_read_timeout 1h;
+   }
+   ```
+
+5. Check `curl --fail https://office.example/healthz` without `-k` or `-L`.
+   Expect HTTP 200, not a redirect. Health is public; confirm a signed login,
+   project listing and a streaming turn separately. On a host or origin
+   refusal, check the forwarded authority and advertised port. Never relax
+   ingress checks. Identity browser voice WSS is unsupported: the browser upgrade
+   cannot set the required Authorization header. The CLI agent does not
+   forward WebSocket upgrades. Do not remove authentication to enable voice.
+
+#### Tailscale Serve instead of nginx
+
+Use a dedicated tailnet node with MagicDNS, HTTPS certificates and restrictive
+access rules. Certificate issuance makes the DNS name visible in public
+certificate transparency logs. Use the actual node FQDN, for example
+`https://office.example-tailnet.ts.net`, **everywhere** above. Inspect existing
+Serve routes before changing anything. On a dedicated node with port 443 free:
+
+```sh
+tailscale serve status
+tailscale serve --bg --https=443 http://127.0.0.1:7891
+tailscale serve status
+```
+
+Check that the reported URL matches the configured origin. Run step 5 from
+an allowed tailnet client. Serve may add forwarding or user headers; Vis
+ignores them for authentication. Do not use Funnel. To remove just this
+dedicated listener run `tailscale serve --https=443 off`, then check status.
+For nginx remove the dedicated route instead. Removing a route does not revoke
+a paired device. Revoke it separately in Companion.
+
+### REMOTE clients
+
+The Python Native SDK needs a trusted host pinned to the same canonical
+origin and identities. The host verifies TLS and owns keys and tickets.
+See [the Native host contract](../crates/gateway/vis-python-runtime/sdk/DEVELOPMENT.md).
+The HTTPS browser and CLI tests do not establish end-to-end SDK transport.
+
 For REMOTE CLI, unlock LOCAL on the client. Companion copies its HTTPS
 origin or the numeric loopback address and port for HTTP. Check the first field of the
 pairing offer against the expected HTTPS origin before submitting it. The

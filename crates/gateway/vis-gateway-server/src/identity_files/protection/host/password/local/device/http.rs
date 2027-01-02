@@ -140,6 +140,13 @@ fn identity_e2e_fixture() {
         crate::gateway_runtime()
             .unwrap()
             .block_on(sdk::exercise(addr, &device, &target));
+        if checks == 0 {
+            crate::gateway_runtime().unwrap().block_on(sdk::exercise_at(
+                "https://localhost:8446",
+                &device,
+                &target,
+            ));
+        }
         println!("SDK_OK");
         checks += 1;
     }
@@ -391,7 +398,7 @@ fn gateway_commands(scenario: Scenario) {
                     .body(http_body_util::Full::new(hyper::body::Bytes::new()))
                     .unwrap();
                 assert_eq!(contract::exchange(address, health).await.0, 200);
-                let http = Http::Gateway(address);
+                let http = Http::Gateway(crate::endpoint::RemoteEndpoint::Loopback(address));
                 let login = login(
                     &http,
                     &Device {
