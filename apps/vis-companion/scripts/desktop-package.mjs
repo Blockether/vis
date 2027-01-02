@@ -40,6 +40,7 @@ import { spawnSync } from 'node:child_process';
 import { copyFileSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { xSearchPlan } from '../src/plugins/x-search.ts';
 import { browserScript } from './browser-script.ts';
 import { withBrowserExchange } from './browser-exchange.mjs';
 import { checkDesktopDist, checkDesktopPake, runAuditedPake } from './desktop-license.mjs';
@@ -381,6 +382,7 @@ export function prepareDesktopHost({ npmCli, toolsDir, env, windowsSigning = fal
     const source = readFileSync(new URL(`../native/desktop/${name}`, import.meta.url), 'utf8');
     writeFileSync(join(sourceDir, name), name === 'proxy_browser.rs' ? disableWindowDevtools(source) : source);
   }
+  writeFileSync(join(sourceDir, 'browser_x.js'), xSearchPlan().reader);
   writeFileSync(join(sourceDir, 'browser_control.js'), browserScript());
   const configPath = join(pakeDir, 'src-tauri', 'tauri.windows.conf.json');
   const config = JSON.parse(readFileSync(configPath, 'utf8'));

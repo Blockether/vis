@@ -1,3 +1,4 @@
+import { pageChannel } from '@/lib/page-channel';
 import type { Picker, Selection } from '@/lib/browser-annotations';
 import { nativeTab } from '@/lib/browser-profile';
 import type { BrowserCommand } from '@/lib/browser-command';
@@ -39,13 +40,6 @@ function measure(node: HTMLElement): Bounds | null {
   if (!box.width || !box.height || document.hidden) return null;
   const pixels = (value: number) => Math.round(value * window.devicePixelRatio);
   return { x: pixels(box.left), y: pixels(box.top), width: pixels(box.width), height: pixels(box.height) };
-}
-
-function pageChannel(handler: (page: PageEvent) => void) {
-  type Host = Window & { __TAURI__?: { core: { Channel: new(handler: (page: PageEvent) => void) => unknown } } };
-  const Channel = (window as Host).__TAURI__?.core.Channel;
-  if (!Channel) throw new Error('Desktop channel unavailable.');
-  return new Channel(handler);
 }
 
 export function DesktopPage({ ref, session, scope, invoke, active, menuPreview, url, userAgent, scale, onPage, onError }: Props) {

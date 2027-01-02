@@ -553,6 +553,12 @@ pub enum WebsiteData {
 #[derive(serde::Deserialize)]
 #[serde(tag = "kind", rename_all = "camelCase")]
 pub enum Action {
+    #[cfg(target_os = "macos")]
+    ReadX {
+        id: String,
+        query: String,
+        reply: JavaScriptChannelId,
+    },
     Navigate {
         url: String,
     },
@@ -685,9 +691,16 @@ pub async fn browser_panel_open(
     route: Option<ProxyRouteOptions>,
     user_agent: Option<String>,
     events: Channel<Page>,
+    background: Option<bool>,
 ) -> Result<(), String> {
+    let background = background.unwrap_or(false);
     let BrowserTab { panel, profile } = tab;
     let page = address(&url)?;
+    if background
+        && (page.origin().ascii_serialization() != "https://x.com" || page.path() != "/search")
+    {
+        return Err("Invalid background page.".into());
+    }
     if webview.get_webview(&panel.label()).is_some() {
         return Err("Browser already open.".into());
     }
@@ -702,6 +715,7 @@ pub async fn browser_panel_open(
     let document = committed.clone();
     let mut builder = WebviewBuilder::new(panel.label(), WebviewUrl::External(page))
         .devtools(true)
+        .focused(!background)
         .on_document_title_changed(move |view, title| {
             if let Some(url) = view.url().ok().filter(allowed) {
                 let _ = titles.send(Page::Title {
@@ -710,8 +724,13 @@ pub async fn browser_panel_open(
                 });
             }
         })
-        .on_download(move |view, event| downloads::handle(view, event, &download_events))
+        .on_download(move |view, event| {
+            !background && downloads::handle(view, event, &download_events)
+        })
         .on_navigation(move |url| {
+            if background {
+                return allowed(url) && url.origin().ascii_serialization() == "https://x.com";
+            }
             #[cfg(target_os = "macos")]
             if url.scheme() == "vis-browser" && url.host_str() == Some("fragment") {
                 let change = source
@@ -746,7 +765,7 @@ pub async fn browser_panel_open(
             false
         })
         .on_new_window(move |url, _| {
-            if allowed(&url) {
+            if !background && allowed(&url) {
                 if let Some(view) = app.get_webview(&panel.label()) {
                     let _ = view.navigate(url);
                 }
@@ -957,6 +976,28 @@ pub async fn browser_panel_update(
                 drop(reply);
                 view.eval(script)
             }
+        }
+        #[cfg(target_os = "macos")]
+        Action::ReadX { id, query, reply } => {
+            child()?;
+            passwords::claim(panel, passwords::Mode::Tools)?;
+            if !command_id(&id) || query.len() > 512 {
+                return Err("Invalid search request.".into());
+            }
+            let query = serde_json::to_string(&query).map_err(|error| error.to_string())?;
+            let script = format!(
+                r#"if (location.origin !== 'https://x.com') return JSON.stringify({{ok:false,text:'Unexpected X origin'}});
+                if (/^\/(login|i\/flow\/login|i\/jf\/onboarding)(\/|$)/.test(location.pathname) ||
+                    document.querySelector('[data-testid=loginButton],input[autocomplete=username]'))
+                    return JSON.stringify({{ok:false,text:'X sign-in required'}});
+                if (location.pathname !== '/search' || new URL(location.href).searchParams.get('q') !== {query})
+                    return JSON.stringify({{ok:true,text:'[]'}});
+                const rows = {};
+                if (rows.length) window.scrollBy(0,720);
+                return JSON.stringify({{ok:true,text:JSON.stringify(rows)}});"#,
+                include_str!("browser_x.js")
+            );
+            execute(&child()?, script, id, reply.channel_on(webview), false)
         }
         Action::Screenshot => {
             #[cfg(target_os = "macos")]

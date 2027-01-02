@@ -230,6 +230,9 @@ describe('desktop package', () => {
       );
       expect(file('browser_panel.rs')).toContain('fn protect');
       expect(file('browser_panel.rs')).toContain('include_str!("browser_control.js")');
+      expect(file('browser_panel.rs')).toContain('include_str!("browser_x.js")');
+      expect(file('browser_x.js')).toContain('https://x.com');
+      expect(file('browser_x.js')).toContain('article[data-testid=tweet]');
       expect(file('browser_panel.rs')).toContain('callAsyncJavaScript_arguments_inFrame_inContentWorld_completionHandler');
       expect(file('browser_capture.rs')).toContain('takeSnapshotWithConfiguration_completionHandler');
       expect(String(file('browser_control.js'))).toContain('vis.browser');
